@@ -1,0 +1,1254 @@
+// DOWNHILL - the mountain: course, surface, eroded range, flora, props and baked detail. Everything here is generated in RAM.
+#pragma once
+#include <dispatch/dispatch.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "Shared.metal"
+
+// ================================================================ small maths
+struct V3 {
+    float x, y, z;
+};
+static inline V3 v3(float x, float y, float z) {
+    return {x, y, z};
+}
+static inline V3 operator+(V3 a, V3 b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+static inline V3 operator-(V3 a, V3 b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+static inline V3 operator*(V3 a, float s) {
+    return {a.x * s, a.y * s, a.z * s};
+}
+static inline float dot(V3 a, V3 b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+static inline V3 cross(V3 a, V3 b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+static inline float len(V3 a) {
+    return std::sqrt(dot(a, a));
+}
+static inline V3 norm(V3 a) {
+    float l = len(a);
+    return l > 1e-9f ? a * (1.0f / l) : v3(0, 1, 0);
+}
+static inline V3 mixv(V3 a, V3 b, float t) {
+    return a + (b - a) * t;
+}
+static inline F4 f4(V3 a, float w) {
+    return {a.x, a.y, a.z, w};
+}
+static const V3 UP = {0, 1, 0};
+static const float PI = 3.14159265f, GRAV = 9.81f;
+static inline float wrapA(float a) {
+    while (a > PI)
+        a -= 2 * PI;
+    while (a < -PI)
+        a += 2 * PI;
+    return a;
+}
+static inline V3 rightOf(float yaw) {
+    return v3(std::cos(yaw), 0, -std::sin(yaw));
+}
+static inline V3 headOf(float yaw) {
+    return v3(std::sin(yaw), 0, std::cos(yaw));
+}
+
+struct Rng {
+    uint s;
+    float operator()() {
+        s = hashu(s + 0x9E3779B9u);
+        return u01(s);
+    }
+    float r(float a, float b) { return a + (b - a) * (*this)(); }
+};
+
+template <class F> static void par(int n, F f) {
+    dispatch_apply((size_t)n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+      f((int)i);
+    });
+}
+
+static float vnc(V3 p, uint s) { // value noise, host side
+    float fx = std::floor(p.x), fy = std::floor(p.y), fz = std::floor(p.z);
+    int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+    float u = ss(0, 1, p.x - fx), v = ss(0, 1, p.y - fy), w = ss(0, 1, p.z - fz), c[2];
+    for (int k = 0; k < 2; k++) {
+        uint q = s + hashu((uint)(iz + k) * 0xC2B2AE3Du + 7u);
+        c[k] = lrp(lrp(u01(hash2(ix, iy, q)), u01(hash2(ix + 1, iy, q)), u),
+                   lrp(u01(hash2(ix, iy + 1, q)), u01(hash2(ix + 1, iy + 1, q)), u), v);
+    }
+    return 2.0f * lrp(c[0], c[1], w) - 1.0f;
+}
+static float gnp(float x, float y, int px, int py, uint s) { // gradient noise that tiles
+    float fx = std::floor(x), fy = std::floor(y);
+    int ix = (int)fx, iy = (int)fy;
+    fx = x - fx;
+    fy = y - fy;
+    auto H = [&](int i, int j) {
+        i %= px;
+        if (i < 0)
+            i += px;
+        j %= py;
+        if (j < 0)
+            j += py;
+        return hash2(i, j, s);
+    };
+    float u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), v = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+    float a = gcorner(H(ix, iy), fx, fy), b = gcorner(H(ix + 1, iy), fx - 1, fy),
+          c = gcorner(H(ix, iy + 1), fx, fy - 1), d = gcorner(H(ix + 1, iy + 1), fx - 1, fy - 1);
+    return 1.7f * lrp(lrp(a, b, u), lrp(c, d, u), v);
+}
+
+// ================================================================ the line
+struct Key {
+    float t, v;
+};
+template <int N> static float keys(const Key (&k)[N], float t) {
+    if (t <= k[0].t)
+        return k[0].v;
+    for (int i = 0; i + 1 < N; i++)
+        if (t < k[i + 1].t)
+            return lrp(k[i].v, k[i + 1].v, ss(k[i].t, k[i + 1].t, t));
+    return k[N - 1].v;
+}
+static const float Z_FINISH = 1424.0f, Z_END = 1500.0f;
+static const Key K_SLOPE[] = {{-150, -.50f}, {-14, -.44f},  {-6, -.07f},   {5, -.10f},    {20, -.46f},   {70, -.42f},
+                              {125, -.36f},  {165, -.35f},  {215, -.46f},  {290, -.37f},  {400, -.41f},  {470, -.36f},
+                              {560, -.46f},  {640, -.38f},  {790, -.42f},  {870, -.35f},  {980, -.46f},  {1040, -.36f},
+                              {1140, -.45f}, {1200, -.36f}, {1350, -.40f}, {1430, -.24f}, {1475, -.12f}, {1530, -.12f},
+                              {1590, -.32f}, {1700, -.50f}};
+static const Key K_X[] = {{-150, 0},  {70, 0},    {165, 13}, {262, -9},  {352, -25}, {450, 0},  {540, 21},  {640, 8},
+                          {745, -17}, {845, -29}, {950, -7}, {1060, 19}, {1165, 23}, {1290, 1}, {1400, -5}, {1560, 0}};
+static const Key K_HW[] = {{-20, 9},    {40, 11},   {150, 10},     {260, 9.5f}, {350, 9},
+                           {470, 9.5f}, {540, 13},  {690, 10},     {780, 12},   {860, 9},
+                           {930, 10},   {1040, 13}, {1140, 10.5f}, {1250, 13},  {1430, 14}};
+static const Key K_BL[] = {{0, .12f},   {240, .12f}, {360, .34f},  {460, .30f},  {540, .10f}, {800, .12f},
+                           {850, .30f}, {930, .16f}, {1150, .16f}, {1220, .08f}, {1450, .12f}};
+static const Key K_BR[] = {{0, .16f},   {240, .20f}, {360, .42f},  {460, .36f},  {540, .16f}, {800, .20f},
+                           {850, .36f}, {930, .20f}, {1150, .24f}, {1220, .14f}, {1450, .16f}};
+
+struct Drop {
+    float z, lip, d, w, land, len;
+    const char* name;
+};
+static const Drop DROPS[] = {{330, -.16f, 1.4f, 3.0f, .48f, 42, "WINDLIP"},
+                             {705, -.12f, 2.6f, 3.5f, .52f, 66, "THE STEP"},
+                             {1245, -.09f, 3.0f, 4.0f, .53f, 88, "THE EDGE"}};
+static const char* const COURSE = "Halden East Face";
+static std::string dropName(int i) {
+    std::string s = DROPS[i].name;
+    for (size_t k = 1; k < s.size(); k++)
+        if (s[k - 1] != ' ' && s[k] >= 'A' && s[k] <= 'Z')
+            s[k] = (char)(s[k] + 32);
+    return s;
+}
+struct Kick {
+    float z, dx, h, L, hw;
+};
+static const Kick KICKS[] = {{172, 0, 1.35f, 12, 3.4f}, {505, 5.0f, 1.5f, 12, 3.0f},  {505, -5.6f, 2.3f, 14, 2.6f},
+                             {905, 0, 1.9f, 13, 3.4f},  {1070, 5.0f, 1.6f, 12, 3.0f}, {1070, -5.6f, 2.5f, 14, 2.6f}};
+struct GateK {
+    float z, dx;
+};
+static const GateK GATES[] = {{62, 0},   {114, -3.5f}, {156, 0},      {252, 4},  {302, -2}, {402, -3.5f}, {447, 3.5f},
+                              {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
+                              {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
+static const int NGATE = sizeof(GATES) / sizeof(GateK), NDROP = 3, NKICK = 6;
+static const float GATE_HALF = 3.6f;
+static constexpr int FORK_GATE = 7; // two openings before the twin kickers, one scoring plane
+
+struct Gate {
+    float x, y, z;
+};
+struct Obst {
+    float x, y, z, r, h;
+    int kind;
+}; // 0 tree, 1 rock
+struct Tree {
+    float x, y, z, yaw, s, tx, tz, H;
+    int var;
+};
+struct MV {
+    float p[3];
+    uint32_t n;
+    uint16_t u, v;
+    uint8_t m[4];
+}; // material, variation, occlusion, flex
+struct Mesh {
+    std::vector<MV> v;
+    std::vector<uint32_t> i;
+};
+struct Bake {
+    int w, h;
+    std::vector<std::vector<uint8_t>> mip;
+};
+
+static const float TREE_H[6] = {13.5f, 12.f, 15.f, 11.f, 4.6f, 12.5f},
+                   TREE_R[6] = {2.05f, 1.75f, 2.2f, 1.55f, 1.0f, 1.15f};
+static const float TREE_W[6] = {
+    2.70f, 2.20f, 3.0f, 2.25f,
+    1.35f, 1.30f}; // reach of the boughs as drawn. TREE_R spaces the planting, and with it the colliders, so it stays put
+
+struct World {
+    Geo G;
+    std::vector<float> T, MAP, C, AO, DYE;
+    std::vector<Tree> nearT, farT, rocks;
+    std::vector<Obst> obst;
+    std::vector<std::vector<int>> bins;
+    Gate gates[32], alternate;
+
+    // ------------------------------------------------ course and surface
+    float xc(float z) const { return tabv(T.data(), G, z, 1); }
+    F4 snowAt(float x, float z) const { return haldenSnow(x, z, x - xc(z)); }
+    float hw(float z) const { return tabv(T.data(), G, z, 2); }
+    float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
+    float H(float x, float z) const {
+        float u = (x - G.cx0) / G.ccell, v = (z - G.cz0) / G.ccell;
+        if (!C.empty() && u > 3 && v > 3 && u < G.cnx - 4 && v < G.cnz - 4)
+            return bsp(C.data(), G.cnx, G.cnz, u, v);
+        return nearH(x, z, .5f, T.data(), G);
+    }
+    void grad(float x, float z, float e, float& gx, float& gz) const {
+        gx = (H(x + e, z) - H(x - e, z)) / (2 * e);
+        gz = (H(x, z + e) - H(x, z - e)) / (2 * e);
+    }
+    // the line that threads every gate, used to keep timber off it and to steer the test rider
+    float lineX(float z) const {
+        if (z <= gates[0].z)
+            return lrp(xc(z), gates[0].x, ss(gates[0].z - 45, gates[0].z, z));
+        for (int i = 0; i + 1 < NGATE; i++)
+            if (z < gates[i + 1].z)
+                return lrp(gates[i].x, gates[i + 1].x, ss(gates[i].z, gates[i + 1].z, z));
+        return lrp(gates[NGATE - 1].x, xc(z), ss(gates[NGATE - 1].z, gates[NGATE - 1].z + 30, z));
+    }
+    float kickH(float x, float z) const {
+        float b = 0;
+        for (auto& k : KICKS) {
+            float u = (z - (k.z - k.L)) / k.L;
+            if (u <= 0 || z > k.z + 1.2f)
+                continue;
+            float lat = 1 - ss(k.hw, k.hw + 1.7f, std::fabs(x - xc(k.z) - k.dx));
+            b = mx(b, lat * k.h * (u <= 1 ? u * u : 1 - ss(0, 1.0f, z - k.z)));
+        }
+        return b;
+    }
+    void buildCourse() {
+        memset(&G, 0, sizeof G);
+        G.z0 = -160;
+        G.dz = .5f;
+        G.nz = 5900;
+        G.zEnd = Z_END;
+        T.assign((size_t)G.nz * NC, 0);
+        std::vector<double> y(G.nz);
+        double acc = 0;
+        int i0 = (int)((0 - G.z0) / G.dz);
+        for (int i = 0; i < G.nz; i++) {
+            float z = G.z0 + i * G.dz, s = keys(K_SLOPE, z), step = 0;
+            for (auto& d : DROPS) {
+                if (z <= d.z)
+                    s = lrp(s, d.lip, ss(d.z - 19, d.z - 1.5f, z));
+                else
+                    s = lrp(s, -d.land, 1 - ss(d.z + d.len, d.z + d.len + 26, z));
+                step -= d.d * ss(d.z, d.z + d.w, z);
+            }
+            y[i] = acc + step;
+            acc += s * G.dz;
+        }
+        for (int i = 0; i < G.nz; i++) {
+            float z = G.z0 + i * G.dz, *r = &T[(size_t)i * NC];
+            r[0] = (float)(y[i] - y[i0]);
+            r[1] = keys(K_X, z);
+            r[2] = keys(K_HW, z);
+            r[3] = keys(K_BL, z);
+            r[4] = keys(K_BR, z);
+        }
+        G.fx0 = -19000;
+        G.fz0 = -2000;
+        G.fcell = 36000.f / 2048;
+        G.fn = 2048;
+        G.cx0 = -160;
+        G.cz0 = -120;
+        G.ccell = .5f;
+        G.cnx = 640;
+        G.cnz = 3640;
+        G.wx0 = -2048;
+        G.wz0 = -1350;
+        G.wcell = 2;
+        G.wn = 2048;
+        for (int i = 0; i < NGATE; i++)
+            gates[i] = {xc(GATES[i].z) + GATES[i].dx, 0, GATES[i].z};
+        // Leave room for two inner flag panels without colliding. Aim uphill of the big lip.
+        alternate = {xc(gates[FORK_GATE].z) - 5.0f, 0, gates[FORK_GATE].z};
+    }
+    void buildSurface() {
+        size_t n = (size_t)G.cnx * G.cnz;
+        std::vector<float> c(n);
+        AO.assign(n, 1.f);
+        DYE.assign(n, 0.f);
+        par(G.cnz, [&, this](int j) {
+            float z = G.cz0 + j * G.ccell;
+            for (int i = 0; i < G.cnx; i++) {
+                float x = G.cx0 + i * G.ccell, dye = 0;
+                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z);
+                for (
+                    auto& k :
+                    KICKS) { // dyed lip and side rails, and the shade that gathers along the cut flanks: paint only, the shape is untouched
+                    float s = std::fabs(x - xc(k.z) - k.dx), u = (z - k.z + k.L) / k.L;
+                    if (u < 0 || u > 1.1f || s > k.hw + 4)
+                        continue;
+                    if (std::fabs(z - k.z + .9f) < .3f && s < k.hw)
+                        dye = 1;
+                    if (u > .22f && z < k.z - .6f && std::fabs(s - k.hw + .30f) < .26f)
+                        dye = mx(dye, .8f);
+                    if (s > k.hw)
+                        AO[(size_t)j * G.cnx + i] *= 1 - .38f * mn(1, u) * ss(4.0f, 1.2f, s - k.hw);
+                }
+                for (auto& d : DROPS)
+                    if (std::fabs(z - d.z + 1.2f) < .3f && std::fabs(x - xc(d.z)) < hw(d.z) * .9f &&
+                        std::fmod(std::fabs(x), 3.f) < 1.9f)
+                        dye = 1;
+                DYE[(size_t)j * G.cnx + i] = dye;
+            }
+        });
+        C.swap(c);
+        for (int i = 0; i < NGATE; i++)
+            gates[i].y = H(gates[i].x, gates[i].z);
+        alternate.y = H(alternate.x, alternate.z);
+    }
+
+    // ------------------------------------------------ planting beside the run
+    void addTree(std::vector<V3>& placed, Rng& R, float x, float z, int var, float s) {
+        float cr = TREE_R[var] * s;
+        for (size_t k = placed.size(), c = 0; k-- > 0 && c < 260; c++)
+            if (std::hypot(placed[k].x - x, placed[k].z - z) < (cr + placed[k].y) * .60f)
+                return;
+        placed.push_back(v3(x, cr, z));
+        nearT.push_back(
+            {x, H(x, z) - .20f, z, R.r(0, 6.283f), s, R.r(-.035f, .035f), R.r(-.035f, .035f), TREE_H[var] * s, var});
+    }
+    void plantNear() {
+        Rng R{4242};
+        std::vector<V3> placed;
+        // timber islands inside the corridor, nudged clear of the gate line
+        static const float ISL[][4] = {{274, -6.2f, 0, .82f},  {283, 7.2f, 1, .8f},    {419, 6.6f, 3, .75f},
+                                       {429, -7.6f, 0, .8f},   {463, -4.6f, 4, .9f},   {613, 5.4f, 1, .8f},
+                                       {620, 9.4f, 0, .95f},   {617, -8.6f, 2, .8f},   {664, -6.4f, 4, 1.0f},
+                                       {667, -8.4f, 0, .8f},   {826, 5.6f, 3, .8f},    {830, -8.4f, 1, .85f},
+                                       {866, -5.0f, 4, .85f},  {1012, 3.8f, 0, .85f},  {1017, -9.8f, 2, .8f},
+                                       {1022, 6.6f, 5, .8f},   {1160, 5.0f, 1, .8f},   {1164, -7.2f, 0, .85f},
+                                       {1208, -5.6f, 4, 1.0f}, {1384, -8.6f, 3, .85f}, {1386, 8.8f, 0, .9f}};
+        for (auto& q : ISL) {
+            float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
+            if (std::fabs(d) < 4.2f)
+                x = l + (d < 0 ? -4.2f : 4.2f);
+            addTree(placed, R, x, q[0], (int)q[2], q[3]);
+        }
+        for (float z = -34; z < 1580; z += 4.1f)
+            for (float dx = -98; dx < 98; dx += 4.1f) {
+                float zz = z + R.r(-1.8f, 1.8f), x = xc(zz) + dx + R.r(-1.8f, 1.8f), a = std::fabs(x - xc(zz)),
+                      h = hw(zz), k = R();
+                int var = R() < .06f ? 5 : R() < .15f ? 4 : (int)(R() * 3.99f);
+                float s = R.r(.45f, 1.12f);
+                if (R() < .2f)
+                    s *= .58f;
+                float den = a < h + 1.6f ? 0 : a < h + 9 ? .30f : .46f;
+                den *= ss(-.45f, .30f, gn(x * .032f, zz * .032f, 320u) + .10f);
+                if (dx < 0)
+                    den *= a > h + 20 ? .42f : .62f; // the valley side stays open
+                if (zz < 24)
+                    den *= x < 5 ? 0.f : .8f; // nothing between the start and the view
+                if (zz > 1236)
+                    den *= dx < 0 ? .35f : .7f;
+                if (k < den)
+                    addTree(placed, R, x, zz, var, s);
+            }
+        auto rock = [&](float x, float z, float s, int v, float sink) {
+            rocks.push_back({x, H(x, z) - sink * s, z, R.r(0, 6.28f), s, R.r(-.2f, .2f), R.r(-.2f, .2f), s, v});
+        };
+        for (auto& d : DROPS)
+            for (int k = 0; k < 7; k++) { // outcrops shouldering each drop
+                float side = k & 1 ? 1 : -1, dx = side * (hw(d.z) + R.r(1.8f, 8.5f)), z = d.z + R.r(-1, 5);
+                rock(xc(z) + dx, z, R.r(1.2f, 2.6f), k % 3, .45f);
+            }
+        static const float RK[][3] = {{238, 7.6f, 1.1f},  {436, 1.2f, .9f},   {655, 7.6f, 1.2f},
+                                      {838, -5.6f, 1.0f}, {1000, 7.4f, 1.2f}, {1176, -4.4f, 1.0f}};
+        for (auto& q : RK) {
+            float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
+            if (std::fabs(d) < 4.0f)
+                x = l + (d < 0 ? -4.0f : 4.0f);
+            rock(x, q[0], q[2], (int)q[0] % 3, .35f);
+        }
+        for (int i = 0; i < 170; i++) {
+            float z = R.r(20, 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
+            rock(xc(z) + dx, z, s, i % 3, R.r(.25f, .55f));
+            for (int k = 0; k < 2; k++)
+                rock(xc(z) + dx + R.r(-1.6f, 1.6f) * s, z + R.r(.7f, 1.9f) * s, s * R.r(.25f, .6f), (i + k) % 3, .4f);
+        }
+        // tall framing timber beyond the recovery boundary: never in the way, but its shade reaches the run
+        Rng Q{977};
+        for (float z = 70; z < 1400; z += 31) {
+            float zz = z + Q.r(-9, 9), k = Q(), sd = Q() < .62f ? -1.f : 1.f,
+                  x = xc(zz) + sd * (hw(zz) + Q.r(40.5f, 47)), s = Q.r(1.12f, 1.38f);
+            int var = Q() < .6f ? 0 : 2;
+            bool clear = k > .30f;
+            for (auto& t : nearT)
+                if (std::hypot(t.x - x, t.z - zz) < (TREE_R[t.var] * t.s + TREE_R[var] * s) * .60f)
+                    clear = false;
+            if (clear)
+                addTree(placed, Q, x, zz, var, s);
+        }
+        // colliders
+        for (auto& t : nearT)
+            obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
+        for (auto& t : rocks)
+            obst.push_back({t.x, t.y, t.z, .80f * t.s, .85f * t.s, 1});
+        bins.assign(220, {});
+        for (size_t i = 0; i < obst.size(); i++) {
+            int b = (int)((obst[i].z + 60) / 8);
+            if (b >= 0 && b < 220)
+                bins[b].push_back((int)i);
+        }
+        // drifts banked against trunks, and the shade that gathers under each crown
+        auto stamp = [&](float x, float z, float rad, float up, float dark) {
+            int i0 = (int)((x - rad * 2 - G.cx0) / G.ccell), i1 = (int)((x + rad * 2 - G.cx0) / G.ccell) + 1,
+                j0 = (int)((z - rad * 2 - G.cz0) / G.ccell), j1 = (int)((z + rad * 2 - G.cz0) / G.ccell) + 1;
+            for (int j = std::max(0, j0); j <= std::min(G.cnz - 1, j1); j++)
+                for (int i = std::max(0, i0); i <= std::min(G.cnx - 1, i1); i++) {
+                    float dx = G.cx0 + i * G.ccell - x, dz = G.cz0 + j * G.ccell - z,
+                          q = (dx * dx + dz * dz) / (rad * rad), e = std::exp(-q * 1.3f);
+                    size_t k = (size_t)j * G.cnx + i;
+                    C[k] += up * e;
+                    AO[k] *= 1 - dark * e;
+                }
+        };
+        for (auto& t : nearT)
+            stamp(t.x, t.z, TREE_R[t.var] * t.s * .95f, .34f * t.s, t.var == 5 ? .15f : .46f);
+        for (auto& t : rocks)
+            stamp(t.x, t.z, t.s * 1.25f, .14f * t.s, .34f);
+    }
+    void plantFar() { // forests over the rest of our mountain
+        const float cell = 6.9f;
+        int n = (int)(2700 / cell);
+        std::vector<std::vector<Tree>> rows(2 * n + 1);
+        par(2 * n + 1, [&, this](int jj) {
+            int j = jj - n;
+            for (int i = -n; i <= n; i++) { // lattice turned off the line of sight, so its rows never stack
+                uint h = hash2(i, j, 338u);
+                float a = (i + .95f * u01(h)) * cell, b0 = (j + .95f * u01(hashu(h))) * cell,
+                      x = .829f * a - .559f * b0, z = 900 + .559f * a + .829f * b0;
+                if (z < -20 || z > 2650 || std::fabs(x) > 1150)
+                    continue;
+                float dx = x - xc(z);
+                if (z < 1575 && std::fabs(dx) < 97)
+                    continue;
+                float dz = z > Z_END ? z - Z_END : 0, d = std::hypot(dx, dz), dens = d < 420 ? .58f : .44f;
+                if (u01(hashu(h + 3)) >
+                    dens * ss(-.75f, .05f, gn(x / 330, z / 330, 89u) + .5f * gn(x / 90, z / 90, 331u)))
+                    continue;
+                float y = groundW(x, z, 9, T.data(), MAP.data(), G);
+                if (std::hypot(groundW(x + 12, z, 9, T.data(), MAP.data(), G) - y,
+                               groundW(x, z + 12, 9, T.data(), MAP.data(), G) - y) /
+                        12 >
+                    1.12f)
+                    continue;
+                float q = u01(hashu(h + 4)), s = .60f + .75f * u01(hashu(h + 5));
+                int var = (int)(q * 3.99f);
+                rows[jj].push_back(
+                    {x, groundW(x, z, 4, T.data(), MAP.data(), G) - .8f, z, q * 40, s, 0, 0, TREE_H[var] * s, var});
+            }
+        });
+        for (auto& r : rows)
+            farT.insert(farT.end(), r.begin(), r.end());
+        // the wood behind the wood: tall firs, saplings and buried bushes, all past the line where a rider is brought back, so none needs a collider
+        Rng R{8181};
+        std::vector<Tree> deep;
+        for (float z = -34; z < 1572; z += 3.5f)
+            for (float dx = -96; dx < 96; dx += 3.5f) {
+                float zz = z + R.r(-1.6f, 1.6f), x = xc(zz) + dx + R.r(-1.6f, 1.6f), a = std::fabs(x - xc(zz)), k = R(),
+                      q = R(), s = R.r(.62f, 1.22f), yaw = R.r(0, 6.283f), sm = R();
+                if (a < hw(zz) + 39 || a > 96.5f)
+                    continue;
+                float den = (dx > 0 ? .60f : .30f) * ss(-.60f, .10f, gn(x * .030f, zz * .030f, 321u));
+                if (zz < 24 && x < 5)
+                    den = 0;
+                if (zz > 1236 && dx < 0)
+                    den *= .5f;
+                if (k > den)
+                    continue;
+                int var = q < .10f ? 4 : q < .13f ? 5 : (int)((q - .13f) / .87f * 3.99f);
+                if (sm < .32f)
+                    s *= .38f;
+                bool clear = true;
+                for (auto& t : nearT)
+                    if (std::fabs(t.z - zz) < 4 &&
+                        std::hypot(t.x - x, t.z - zz) < (TREE_R[t.var] * t.s + TREE_R[var] * s) * .55f) {
+                        clear = false;
+                        break;
+                    }
+                if (clear)
+                    deep.push_back({x, H(x, zz) - .22f, zz, yaw, s, 0, 0, TREE_H[var] * s, var});
+            }
+        farT.insert(farT.end(), deep.begin(), deep.end());
+        std::sort(farT.begin(), farT.end(),
+                  [](const Tree& a, const Tree& b) { return a.z < b.z; }); // nearest first when looking down the run
+    }
+
+    // ------------------------------------------------ landscape simulation, from the film
+    static float segD(float x, float z, float ax, float az, float bx, float bz) {
+        float dx = bx - ax, dz = bz - az, u = sat(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)),
+              a = x - ax - u * dx, b = z - az - u * dz;
+        return std::sqrt(a * a + b * b);
+    }
+    static float uplift(float x, float z) {
+        static const float R[][6] = {{300, 9200, 2600, 6400, 1900, .85f},     {2600, 6400, 6200, 5600, 2100, 1.0f},
+                                     {6200, 5600, 13000, 6200, 2500, .85f},   {2600, 6400, 2300, 4900, 1000, .55f},
+                                     {-9200, 2800, -12200, 9000, 2400, .72f}, {-12200, 9000, -13800, 21000, 2600, .78f},
+                                     {-3600, 15500, 3000, 13000, 2300, .72f}, {3000, 13000, 13000, 14500, 2600, .80f},
+                                     {-5200, 24500, 6500, 25500, 2800, .85f}, {-14500, 30500, 500, 32000, 2800, .95f},
+                                     {-2500, 9800, -3400, 13000, 1300, .42f}, {6500, 25500, 16000, 23000, 2800, .8f}};
+        float u = .11f;
+        for (auto& r : R) {
+            float d = segD(x, z, r[0], r[1], r[2], r[3]) / r[4];
+            if (d > 3.2f)
+                continue;
+            float e = r[5] * std::exp(-d * d);
+            u = mx(u, e) + .12f * e;
+        }
+        return mx(.03f, u * (1 + .38f * (gn(x / 2900, z / 2900, 301u) + .5f * gn(x / 1300, z / 1300, 302u))));
+    }
+    static float valleyD(float x, float z) {
+        static const float V[][2] = {{17500, 1500}, {6000, 1950},   {0, 2300},     {-3300, 4300},
+                                     {-6200, 9500}, {-8000, 17000}, {-9500, 34500}};
+        float d = 1e9f;
+        for (int i = 0; i < 6; i++)
+            d = mn(d, segD(x, z, V[i][0], V[i][1], V[i + 1][0], V[i + 1][1]));
+        return d + 170 * gn(x / 900, z / 900, 303u);
+    }
+    // implicit stream-power incision with a talus limit: dendritic valleys, true ridgelines
+    void erode(std::vector<float>& h, int n, float dx, int iters) const {
+        const float K = .42f, up = 42;
+        int N = n * n;
+        std::vector<float> U(N), A(N);
+        std::vector<int> rec(N), nd(N + 1), don(N), q(N), at(N + 1);
+        std::vector<uint8_t> fix(N);
+        par(n, [&, this](int j) {
+            for (int i = 0; i < n; i++) {
+                float x = G.fx0 + i * dx, z = G.fz0 + j * dx;
+                int k = j * n + i;
+                U[k] = uplift(x, z) * up;
+                fix[k] = i < 2 || j < 2 || i > n - 3 || j > n - 3 || valleyD(x, z) < 190;
+                if (fix[k])
+                    h[k] = 0;
+            }
+        });
+        const int ox[8] = {1, -1, 0, 0, 1, 1, -1, -1}, oz[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+        for (int it = 0; it < iters; it++) {
+            par(n, [&](int j) {
+                for (int i = 0; i < n; i++) {
+                    int k = j * n + i;
+                    rec[k] = k;
+                    if (fix[k])
+                        continue;
+                    float b = 0;
+                    for (int c = 0; c < 8; c++) {
+                        int m = k + oz[c] * n + ox[c];
+                        float s = (h[k] - h[m]) * (c < 4 ? 1.f : .70710678f);
+                        if (s > b) {
+                            b = s;
+                            rec[k] = m;
+                        }
+                    }
+                }
+            });
+            std::fill(nd.begin(), nd.end(), 0);
+            std::fill(A.begin(), A.end(), dx * dx);
+            for (int k = 0; k < N; k++)
+                if (rec[k] != k)
+                    nd[rec[k] + 1]++;
+            for (int k = 0; k < N; k++)
+                nd[k + 1] += nd[k];
+            std::copy(nd.begin(), nd.end(), at.begin());
+            for (int k = 0; k < N; k++)
+                if (rec[k] != k)
+                    don[at[rec[k]]++] = k;
+            int e = 0;
+            for (int k = 0; k < N; k++)
+                if (rec[k] == k)
+                    q[e++] = k;
+            for (int i = 0; i < e; i++)
+                for (int d = nd[q[i]]; d < nd[q[i] + 1]; d++)
+                    q[e++] = don[d];
+            for (int i = e - 1; i >= 0; i--)
+                if (rec[q[i]] != q[i])
+                    A[rec[q[i]]] += A[q[i]];
+            for (int i = 0; i < e; i++) {
+                int k = q[i], r = rec[k];
+                if (fix[k])
+                    continue;
+                if (r == k) {
+                    h[k] += U[k];
+                    continue;
+                }
+                int d = std::abs(k - r);
+                float dist = (d == 1 || d == n) ? dx : dx * 1.41421356f, F = K * std::sqrt(A[k]) / dist;
+                h[k] = mn((h[k] + U[k] + F * h[r]) / (1 + F), h[r] + .94f * dist);
+            }
+        }
+    }
+    void buildRange() {
+        const float W = 36000;
+        int n = 512;
+        std::vector<float> h((size_t)n * n);
+        par(n, [&, this](int j) {
+            for (int i = 0; i < n; i++) {
+                float x = G.fx0 + i * W / n, z = G.fz0 + j * W / n;
+                h[j * n + i] =
+                    mx(0, 160 * uplift(x, z) + 45 * gn(x / 700, z / 700, 310u) + 20 * gn(x / 240, z / 240, 311u) + 30);
+            }
+        });
+        erode(h, n, W / n, 60);
+        for (int lv = 0; lv < 2; lv++) {
+            int m = n * 2;
+            std::vector<float> g((size_t)m * m);
+            par(m, [&](int j) {
+                for (int i = 0; i < m; i++) {
+                    float u = mn(i * .5f, n - 1.001f), v = mn(j * .5f, n - 1.001f);
+                    int a = (int)u, b = (int)v;
+                    float fu = u - a, fv = v - b;
+                    float y = lrp(lrp(h[b * n + a], h[b * n + a + 1], fu),
+                                  lrp(h[(b + 1) * n + a], h[(b + 1) * n + a + 1], fu), fv);
+                    g[(size_t)j * m + i] = y + (lv ? 5.f : 12.f) * gn(i * .37f, j * .37f, 312u + lv) * sat(y / 120);
+                }
+            });
+            h.swap(g);
+            n = m;
+            erode(h, n, W / n, lv ? 3 : 11);
+        }
+        const float fc = G.fcell;
+        auto top = [&]() {
+            float t = 1;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) {
+                    float a = G.fx0 + i * fc - 2700, b = G.fz0 + j * fc - 6300;
+                    if (a * a + b * b < 2600.f * 2600.f)
+                        t = mx(t, h[j * n + i]);
+                }
+            return t;
+        };
+        float sc = 1350 / top();
+        par(n, [&, this](int j) {
+            for (int i = 0; i < n; i++) {
+                float x = G.fx0 + i * fc, z = G.fz0 + j * fc, e = mx(0, mn(1.2f, (uplift(x, z) - .10f) / .9f)),
+                      &v = h[j * n + i];
+                v = v * sc + 1150 * std::pow(e, 1.2f) * ss(120, 1500, valleyD(x, z));
+            }
+        });
+        // eroded ribs ride on broad shoulders, so high ground opens into snowfields instead of spikes
+        std::vector<float> b(h.size()), sm(h.size()), rib(h.size());
+        const float sg = 3.2f;
+        const int Rk = 9;
+        float w[Rk + 1], s = 0;
+        for (int i = 0; i <= Rk; i++) {
+            w[i] = std::exp(-.5f * i * i / (sg * sg));
+            s += i ? 2 * w[i] : w[i];
+        }
+        for (float& q : w)
+            q /= s;
+        const float* wp = w;
+        par(n, [&, wp](int j) {
+            for (int i = 0; i < n; i++) {
+                float q = 0;
+                for (int d = -Rk; d <= Rk; d++)
+                    q += wp[std::abs(d)] * h[j * n + std::max(0, std::min(n - 1, i + d))];
+                b[j * n + i] = q;
+            }
+        });
+        par(n, [&, wp](int j) {
+            float* o = &sm[(size_t)j * n];
+            std::fill(o, o + n, 0.f);
+            for (int d = -Rk; d <= Rk; d++) {
+                const float* src = &b[(size_t)std::max(0, std::min(n - 1, j + d)) * n];
+                float q = wp[std::abs(d)];
+                for (int i = 0; i < n; i++)
+                    o[i] += q * src[i];
+            }
+        });
+        par(n, [&](int j) {
+            for (int i = 0; i < n; i++) {
+                int k = j * n + i;
+                rib[k] = h[k] - sm[k];
+                h[k] = sm[k] + lrp(.17f, .58f, ss(-.32f, .38f, gn(i * .019f, j * .019f, 316u))) * rib[k];
+            }
+        });
+        float s2 = 2450 / top();
+        for (float& v : h)
+            v *= s2;
+        // cliff exposure: steep ground and convex ribs shed snow, gullies and benches keep it
+        std::vector<float> m(h.size(), 0.f), pick;
+        par(n - 4, [&](int jj) {
+            int j = jj + 2;
+            for (int i = 2; i < n - 2; i++) {
+                int k = j * n + i;
+                float gx = (h[k + 2] - h[k - 2]) / (4 * fc), gz = (h[k + 2 * n] - h[k - 2 * n]) / (4 * fc);
+                m[k] = std::sqrt(gx * gx + gz * gz) + .009f * rib[k] + .20f * gn(i * .11f, j * .11f, 314u) +
+                       .13f * gn(i * .31f, j * .31f, 315u) + .28f * gn(i * .021f, j * .021f, 317u);
+            }
+        });
+        for (size_t k = 0; k < h.size(); k += 37)
+            if (h[k] > 950)
+                pick.push_back(m[k]);
+        float th = 1.0f;
+        if (pick.size() > 100) {
+            size_t q = (size_t)(pick.size() * .64);
+            std::nth_element(pick.begin(), pick.begin() + q, pick.end());
+            th = pick[q];
+        }
+        size_t N2 = h.size();
+        MAP.resize(2 * N2);
+        par(n, [&, this](int j) {
+            for (int i = 0; i < n; i++) {
+                size_t k = (size_t)j * n + i;
+                MAP[k] = h[k] - 1000;
+                MAP[N2 + k] = ss(th - .17f, th + .17f, m[k]);
+            }
+        });
+    }
+};
+
+// ================================================================ meshes
+static uint32_t oct(V3 n) {
+    float s = std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z);
+    if (s < 1e-9f)
+        return 0x7fff0000u;
+    n = n * (1 / s);
+    float x = n.x, y = n.y;
+    if (n.z < 0) {
+        x = (1 - std::fabs(n.y)) * (n.x >= 0 ? 1.f : -1.f);
+        y = (1 - std::fabs(n.x)) * (n.y >= 0 ? 1.f : -1.f);
+    }
+    int a = (int)std::lround(x * 32767), b = (int)std::lround(y * 32767);
+    return ((uint32_t)a & 0xffffu) | ((uint32_t)(b & 0xffff) << 16);
+}
+static uint32_t vtx(Mesh& m, V3 p, V3 n, int mat, float var, float ao, float u = 0, float v = 0, float flex = 0) {
+    MV q;
+    q.p[0] = p.x;
+    q.p[1] = p.y;
+    q.p[2] = p.z;
+    q.n = oct(n);
+    q.u = (uint16_t)(sat(u) * 65535);
+    q.v = (uint16_t)(sat(v) * 65535);
+    q.m[0] = (uint8_t)mat;
+    q.m[1] = (uint8_t)(sat(var) * 255);
+    q.m[2] = (uint8_t)(sat(ao) * 255);
+    q.m[3] = (uint8_t)(sat(flex) * 255);
+    m.v.push_back(q);
+    return (uint32_t)m.v.size() - 1;
+}
+static void tri3(Mesh& m, uint32_t a, uint32_t b, uint32_t c) {
+    m.i.push_back(a);
+    m.i.push_back(b);
+    m.i.push_back(c);
+}
+static void quad4(Mesh& m, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    tri3(m, a, b, d);
+    tri3(m, a, d, c);
+} // a b over c d
+static void sheet(Mesh& m, const std::vector<V3>& p, const std::vector<V3>& spine, int nu, int nv, int mat, float var,
+                  float ao0, float ao1) { // closed tube of rings
+    uint32_t base = (uint32_t)m.v.size();
+    for (int i = 0; i < nu; i++)
+        for (int j = 0; j < nv; j++) {
+            V3 q = cross(p[std::min(nu - 1, i + 1) * nv + j] - p[std::max(0, i - 1) * nv + j],
+                         p[i * nv + (j + 1) % nv] - p[i * nv + (j + nv - 1) % nv]),
+               o = p[i * nv + j] - spine[i];
+            if (len(q) < 1e-10f)
+                q = o;
+            q = norm(q);
+            if (dot(q, o) < 0)
+                q = q * -1.f;
+            vtx(m, p[i * nv + j], q, mat, var, lrp(ao0, ao1, (float)i / (nu - 1)));
+        }
+    for (int i = 0; i + 1 < nu; i++)
+        for (int j = 0; j < nv; j++)
+            quad4(m, base + i * nv + j, base + (i + 1) * nv + j, base + i * nv + (j + 1) % nv,
+                  base + (i + 1) * nv + (j + 1) % nv);
+}
+static void tube(Mesh& m, const std::vector<V3>& c, const std::vector<float>& r, int nv, int mat, float var,
+                 float rough, uint seed, float ao = 1) {
+    int nu = (int)c.size();
+    std::vector<V3> p(nu * nv);
+    for (int i = 0; i < nu; i++) {
+        V3 t = norm(c[std::min(nu - 1, i + 1)] - c[std::max(0, i - 1)]),
+           s = norm(cross(std::fabs(t.y) > .9f ? v3(1, 0, 0) : UP, t)), u = cross(t, s);
+        for (int j = 0; j < nv; j++) {
+            float a = 2 * PI * j / nv;
+            V3 d = s * std::cos(a) + u * std::sin(a);
+            p[i * nv + j] = c[i] + d * (r[i] * (1 + rough * vnc((c[i] + d * .4f) * 4.f, seed)));
+        }
+    }
+    sheet(m, p, c, nu, nv, mat, var, ao, ao);
+}
+enum { FIR, GHOST, SNAG };
+// textured, drooping fans under heavy sculpted snow, round a dark ragged heart. Anything further off is a portrait of lod 0
+static Mesh makeTree(int lod, int kind, uint seed, float H, float Rm) {
+    Mesh m;
+    Rng R{seed * 7919u + 13u};
+    float bx = R.r(-.35f, .35f), bz = R.r(-.35f, .35f), ph = R.r(0, 6);
+    auto axis = [&](float y) {
+        float u = y / H, c = kind == SNAG ? .17f * mn(1, y * .4f) : 0;
+        return v3(bx * u * u + .07f * std::sin(y * .9f + ph) + c * std::sin(y * .62f + 2 * ph), y,
+                  bz * u * u + .07f * std::cos(y * .7f + ph) + c * std::cos(y * .47f + ph));
+    };
+    {
+        int n = lod == 0 ? 16 : 8;
+        std::vector<V3> c;
+        std::vector<float> r;
+        float tr = kind == SNAG ? .21f : .19f;
+        for (int i = 0; i <= n; i++) {
+            float u = (float)i / n, y = -1.2f + (H + 1.2f) * u;
+            c.push_back(axis(mx(y, 0)) + v3(0, mn(y, 0), 0));
+            r.push_back(tr * std::pow(1.02f - u, .8f) + .10f * std::exp(-mx(y, 0) * 2.5f) + .006f);
+        }
+        tube(m, c, r, lod == 0 ? 10 : 6, kind == SNAG ? M_DEAD : M_BARK, .5f, .16f, seed, kind == SNAG ? .95f : .55f);
+    }
+    if (kind != SNAG) { // the unlit inside of the crown, so no daylight shows through it
+        const int nu = 14, nv = lod == 0 ? 12 : 8;
+        std::vector<V3> p(nu * nv), sp(nu);
+        for (int i = 0; i < nu; i++) {
+            float u = (float)i / (nu - 1), y = H * (.05f + .90f * u),
+                  rr = Rm * std::pow(1 - u, .82f) * .40f * (i & 1 ? 1.12f : .74f) + .03f;
+            sp[i] = axis(y);
+            for (int j = 0; j < nv; j++) {
+                float a = 2 * PI * (j + .5f * (i & 1)) / nv;
+                V3 d = v3(std::cos(a), 0, std::sin(a));
+                p[i * nv + j] = sp[i] + d * (rr * (1 + .45f * vnc((sp[i] + d) * 2.7f, seed + 21))) - UP * (.25f * rr);
+            }
+        }
+        sheet(m, p, sp, nu, nv, M_NEEDLE, .12f, .16f, .42f);
+    }
+    static const int NB[3][2] = {{152, 86}, {74, 48}, {50, 30}};
+    int nb = NB[kind][lod];
+    const float burden =
+        .78f + .55f * u01(hashu(seed * 31u + 5u)); // some firs carry far more snow than their neighbours
+    for (int b = 0; b < nb; b++) {
+        float u = (b + R()) / nb, y = H * (.035f + .955f * u),
+              prof = std::pow(mx(0, 1 - u), .72f) * (1 - .20f * std::exp(-u * 14));
+        float L = Rm * prof * R.r(.66f, 1.18f) + .24f, az = b * 2.39996f + R.r(-.45f, .45f);
+        if (kind == SNAG)
+            L = Rm * R.r(.12f, .62f) * (1.1f - u);
+        V3 out = v3(std::cos(az), 0, std::sin(az)), side = v3(-out.z, 0, out.x), b0 = axis(y);
+        float drop = (kind == GHOST ? .95f : .56f + .32f * (1 - u)) * R.r(.65f, 1.3f),
+              lift = R.r(.02f, .28f) * (u > .75f ? 2.2f : 1.f), hook = R.r(-.12f, .12f), crook = R.r(-.10f, .10f);
+        auto P = [&](float q) {
+            return b0 + out * (L * q * (1 - .12f * drop * q)) + side * (L * (hook * q * q + crook * std::sin(q * 5))) +
+                   UP * (L * (lift * q - drop * q * q + .22f * drop * q * q * q));
+        };
+        auto Wd = [&](float q) {
+            return L * .40f * std::pow(mx(0, std::sin(PI * mn(1, q * .86f + .10f))), .75f) + .02f;
+        };
+        float bvar = R.r(.1f, .8f);
+        if (kind == SNAG) {
+            std::vector<V3> c;
+            std::vector<float> r;
+            int n = lod == 0 ? 6 : lod == 1 ? 3 : 2;
+            for (int i = 0; i <= n; i++) {
+                float q = (float)i / n;
+                c.push_back(P(q));
+                r.push_back(lrp(.028f, .006f, q));
+            }
+            tube(m, c, r, lod == 0 ? 5 : 3, M_DEAD, .5f, .1f, seed + b);
+        } else {
+            int ns = lod == 0 ? 5 : 3;
+            float W = L * .54f + .09f, roll = R.r(-.22f, .22f), ends = R.r(.42f, .72f);
+            uint32_t a = (uint32_t)m.v.size();
+            float ao0 = .26f + .25f * u;
+            for (int i = 0; i <= ns; i++) { // the fan itself, folded along its stem
+                float q = .03f + 1.02f * i / ns;
+                V3 c = P(q);
+                float ao = lrp(ao0, 1, std::pow(sat(q), .8f));
+                vtx(m, c - side * (W * .93f) - UP * (W * (.34f + roll)), norm(UP * .7f - side * .55f + out * .3f),
+                    M_FAN, bvar, ao, 0, q, q);
+                vtx(m, c + UP * .015f, norm(UP * .85f + out * .4f), M_FAN, bvar, ao * .85f, .5f, q, q);
+                vtx(m, c + side * (W * .93f) - UP * (W * (.34f - roll)), norm(UP * .7f + side * .55f + out * .3f),
+                    M_FAN, bvar, ao, 1, q, q);
+            }
+            for (int i = 0; i < ns; i++)
+                for (int j = 0; j < 2; j++)
+                    quad4(m, a + i * 3 + j, a + i * 3 + j + 1, a + i * 3 + 3 + j, a + i * 3 + 4 + j);
+            for (int sd = -1; sd <= 1; sd += 2) { // twigs hanging beneath it
+                if (lod == 1 && sd > 0)
+                    break;
+                float f = lod == 1 ? 0.f : (float)sd;
+                a = (uint32_t)m.v.size();
+                for (int i = 0; i <= ns; i++) {
+                    float q = .06f + .95f * i / ns;
+                    V3 c = P(q), n = norm(side * (f * .8f) + out * .55f + UP * .2f);
+                    float ao = lrp(ao0, .85f, q);
+                    vtx(m, c + side * (f * W * .20f) - UP * (.05f * W), n, M_FAN, bvar * .8f, ao, .5f, q, q);
+                    vtx(m, c + side * (f * W * .52f) - UP * (W * ends * (1.15f - .5f * q)), n, M_FAN, bvar * .8f,
+                        ao * .8f, sd > 0 ? 1.f : 0.f, q, q);
+                }
+                for (int i = 0; i < ns; i++)
+                    quad4(m, a + i * 2, a + i * 2 + 1, a + i * 2 + 2, a + i * 2 + 3);
+            }
+            if (lod == 0) {
+                std::vector<V3> c;
+                std::vector<float> r;
+                for (int i = 0; i <= 3; i++) {
+                    float q = i / 3.f;
+                    c.push_back(P(q));
+                    r.push_back(lrp(.018f + .008f * L, .003f, q));
+                }
+                tube(m, c, r, 3, M_BARK, .5f, 0, seed + b, .5f);
+            }
+        }
+        // settled snow draped along the fan, broken by dark gaps
+        if (R() < (kind == GHOST ? .99f : kind == SNAG ? .35f : .90f)) {
+            float at = R.r(.05f, .26f), load = kind == GHOST ? 1.6f : kind == SNAG ? .22f : burden;
+            int parts = 0;
+            while (at < .86f && parts++ < 3) {
+                float end = mn(1.0f, at + R.r(.24f, .66f)), th = load * R.r(.08f, .23f) * mn(1, .35f + L * .50f),
+                      wf = kind == SNAG    ? .12f
+                           : kind == GHOST ? R.r(.75f, 1.05f)
+                                           : R.r(.50f, .98f);
+                int nu = lod == 0 ? 8 : 5, nv = lod == 0 ? 8 : 6;
+                std::vector<V3> p(nu * nv), sp(nu);
+                float sd = R.r(-.22f, .22f);
+                for (int i = 0; i < nu; i++) {
+                    float q = (float)i / (nu - 1), w = lrp(at, end, q),
+                          pr = std::pow(mx(0, std::sin(PI * lrp(.02f, .98f, q))), .50f);
+                    V3 o = P(w), t = norm(P(w + .03f) - P(w - .03f)), s = norm(cross(UP, t)), n = cross(t, s);
+                    float hw = Wd(w) * wf * pr + .006f;
+                    o = o + s * (sd * hw);
+                    sp[i] = o + n * (th * pr * .3f);
+                    for (int j = 0; j < nv; j++) {
+                        float a = 2 * PI * j / nv, ca = std::cos(a), sa = std::sin(a),
+                              k = 1 + .34f * vnc((o + s * (ca * hw)) * 5.5f, seed + 3) +
+                                  .24f * vnc((o + s * (ca * hw) + n * (sa * .1f)) * 14.f, seed + 4);
+                        p[i * nv + j] = o + s * (ca * hw * k) +
+                                        n * (sa > 0 ? sa * th * pr * k + .014f : sa * th * pr * .20f) -
+                                        UP * (.36f * hw * ca * ca);
+                    }
+                }
+                sheet(m, p, sp, nu, nv, M_SNOW, 0, lrp(.5f, 1, at), 1);
+                at = end + R.r(.04f, .20f);
+            }
+        }
+    }
+    if (kind != SNAG) {
+        std::vector<V3> c;
+        std::vector<float> r;
+        for (int i = 0; i <= 5; i++) {
+            float q = i / 5.f;
+            c.push_back(axis(H - .5f + .62f * q));
+            r.push_back(.105f * std::sqrt(mx(0, std::sin(PI * lrp(.06f, .99f, q)))) * (kind == GHOST ? 1.9f : 1.f));
+        }
+        tube(m, c, r, 7, M_SNOW, 0, .4f, seed + 9);
+    }
+    return m;
+}
+static Mesh makeRock(uint seed, int nu, int nv) {
+    Mesh m;
+    Rng R{seed};
+    V3 pn[17];
+    float pd[17];
+    for (int i = 0; i < 17; i++) {
+        pn[i] = norm(v3(R.r(-1, 1), R.r(-.8f, 1), R.r(-1, 1)));
+        pd[i] = R.r(.62f, 1.0f);
+    }
+    std::vector<V3> p(nu * nv), sp(nu, v3(0, 0, 0));
+    for (int i = 0; i < nu; i++)
+        for (int j = 0; j < nv; j++) {
+            float a = PI * lrp(.002f, .998f, (float)i / (nu - 1)), b = 2 * PI * j / nv;
+            V3 d = v3(std::sin(a) * std::cos(b), std::cos(a), std::sin(a) * std::sin(b));
+            float r = 1.25f;
+            for (int k = 0; k < 17; k++) {
+                float c = dot(d, pn[k]);
+                if (c > .05f)
+                    r = mn(r, pd[k] / c);
+            }
+            r *= 1 + .07f * vnc(d * 3.1f, seed) - .05f * std::fabs(vnc(d * 7.f, seed + 1)) +
+                 .025f * vnc(v3(d.x * 9, d.y * 26, d.z * 9), seed + 2);
+            p[i * nv + j] = v3(d.x * r, d.y * r * .92f, d.z * r);
+        }
+    sheet(m, p, sp, nu, nv, M_ROCK, 0, 1, .5f);
+    for (int i = 0; i < nu; i++)
+        for (int j = 0; j < nv; j++) { // deep settled snow over the crown
+            V3 q = p[i * nv + j];
+            float r = len(q);
+            V3 d = q * (1 / r);
+            float c = ss(.34f, .74f, d.y + .20f * vnc(d * 2.6f, seed + 7) + .09f * vnc(d * 7.f, seed + 8)),
+                  th = -.07f + .33f * std::sqrt(c) * (1 + .22f * vnc(d * 4.f, seed + 9));
+            p[i * nv + j] = d * lrp(r, .5f * (r + .84f), .55f * c) + v3(0, th * .72f, 0) + d * (th * .45f);
+        }
+    sheet(m, p, sp, nu, nv, M_SNOW, 0, 1, 1);
+    return m;
+}
+
+// gates, lip markers and the finish, in world space
+static Mesh makeProps(const World& W) {
+    Mesh m;
+    auto pole = [&](V3 b, float h, float r, float var) {
+        tube(m, {b - UP * .5f, b + UP * (h * .5f), b + UP * h}, {r, r, r * .8f}, 7, M_POLE, var, 0, 1);
+    };
+    auto cloth = [&](V3 a, V3 b, float y0, float y1, int nx, int ny, int mat, float var, float flex) {
+        uint32_t s = (uint32_t)m.v.size();
+        V3 n = norm(cross(UP, b - a));
+        for (int j = 0; j <= ny; j++)
+            for (int i = 0; i <= nx; i++) {
+                float u = (float)i / nx, v = (float)j / ny;
+                vtx(m, mixv(a, b, u) + UP * lrp(y1, y0, v), n, mat, var, 1, u, v, flex * std::sin(PI * u));
+            }
+        for (int j = 0; j < ny; j++)
+            for (int i = 0; i < nx; i++) {
+                uint32_t a0 = s + j * (nx + 1) + i;
+                quad4(m, a0, a0 + 1, a0 + nx + 1, a0 + nx + 2);
+            }
+    };
+    auto gateFlags = [&](const Gate& gate, int g) {
+        for (int sd = -1; sd <= 1; sd += 2) {
+            float z = gate.z, x0 = gate.x + sd * GATE_HALF, x1 = x0 + sd * 1.0f;
+            V3 a = v3(x0, W.H(x0, z), z), b = v3(x1, W.H(x1, z), z);
+            a.y = b.y = mx(a.y, b.y);
+            pole(a, 2.15f, .020f, .2f);
+            pole(b, 2.15f, .020f, .2f);
+            cloth(a, b, .95f, 1.95f, 6, 4, M_FLAG, (g + .5f) / 255.f, .5f);
+        }
+    };
+    for (int g = 0; g < NGATE; g++)
+        gateFlags(W.gates[g], g);
+    gateFlags(W.alternate, FORK_GATE + 128);           // high bit selects the freestyle flags
+    auto block = [&](V3 c, V3 s, float yaw, uint sd) { // a shovel-cut block of snow, corners worn round
+        const int nu = 8, nv = 12;
+        std::vector<V3> p(nu * nv), sp(nu, c);
+        V3 r = rightOf(yaw), f = headOf(yaw);
+        for (int i = 0; i < nu; i++)
+            for (int j = 0; j < nv; j++) {
+                float a = PI * lrp(.03f, .97f, (float)i / (nu - 1)), b = 2 * PI * j / nv;
+                V3 d = v3(std::sin(a) * std::cos(b), std::cos(a), std::sin(a) * std::sin(b));
+                auto p5 = [](float q) {
+                    q = std::fabs(q);
+                    return q * q * q * q * q;
+                };
+                float k = std::pow(p5(d.x) + p5(d.y) + p5(d.z), -.2f) * (1 + .11f * vnc(d * 2.3f, sd));
+                p[i * nv + j] = c + r * (d.x * k * s.x) + UP * (d.y * k * s.y) + f * (d.z * k * s.z);
+            }
+        sheet(m, p, sp, nu, nv, M_SNOW, 0, 1, .5f);
+    };
+    Rng Q{5150};
+    for (auto& k : KICKS)
+        for (int sd = -1; sd <= 1; sd += 2)
+            for (float z = k.z - k.L * .74f; z < k.z - .2f;
+                 z += Q.r(.86f, 1.02f)) { // both flanks faced with blocks, stepping up to the lip
+                float u = (z - k.z + k.L) / k.L, x = W.xc(k.z) + k.dx + sd * (k.hw + .62f + Q.r(-.05f, .08f)),
+                      h = .16f + .20f * u;
+                block(v3(x, W.H(x, z) + h * .55f, z), v3(.34f + .10f * u, h, .45f), Q.r(-.10f, .10f), Q.s);
+                if (u > .55f) {
+                    x += sd * Q.r(.62f, .80f);
+                    block(v3(x, W.H(x, z) + h * .35f, z + Q.r(-.2f, .2f)), v3(.38f, h * .95f, .44f), Q.r(-.25f, .25f),
+                          Q.s);
+                }
+            }
+    for (auto& k : KICKS)
+        for (int sd = -1; sd <= 1; sd += 2) {
+            float x = W.xc(k.z) + k.dx + sd * (k.hw + .25f), z = k.z - .8f;
+            V3 a = v3(x, W.H(x, z), z);
+            pole(a, 1.35f, .014f, .8f);
+            cloth(a, a + v3(sd * .34f, 0, 0), 1.02f, 1.32f, 3, 2, M_FLAG, 254.5f / 255.f, .3f);
+        }
+    {
+        float z = Z_FINISH, c = W.xc(z), hw = 9.5f;
+        V3 a = v3(c - hw, W.H(c - hw, z), z), b = v3(c + hw, W.H(c + hw, z), z);
+        float y = mx(a.y, b.y);
+        pole(a, y - a.y + 6.4f, .11f, .0f);
+        pole(b, y - b.y + 6.4f, .11f, .0f);
+        a.y = b.y = y;
+        cloth(a, b, 4.5f, 6.2f, 30, 4, M_BANNER, 0, .4f);
+    }
+    return m;
+}
+
+// ================================================================ baked textures
+// one fir bough seen flat: stem, paired twigs, thousands of separate needles. R shade, G lodged rime, B depth, A cover
+static Bake makeBough() {
+    const int W = 512, H = 1024;
+    Bake t;
+    t.w = W;
+    t.h = H;
+    std::vector<float> a((size_t)W * H, 0.f), sh((size_t)W * H, .35f), rm((size_t)W * H, 0.f), dp((size_t)W * H, .5f);
+    Rng R{777};
+    const float SX = W / .96f, SY = (float)H; // pixels per branch length, across and along
+    auto line = [&](float x0, float y0, float x1, float y1, float w0, float w1, float shade, float rime, float depth) {
+        float px0 = x0 * SX + W * .5f, py0 = y0 * SY, px1 = x1 * SX + W * .5f, py1 = y1 * SY, dx = px1 - px0,
+              dy = py1 - py0, l2 = dx * dx + dy * dy + 1e-6f, mw = mx(w0, w1) * SY + 1.5f;
+        int i0 = std::max(0, (int)(mn(px0, px1) - mw)), i1 = std::min(W - 1, (int)(mx(px0, px1) + mw)),
+            j0 = std::max(0, (int)(mn(py0, py1) - mw)), j1 = std::min(H - 1, (int)(mx(py0, py1) + mw));
+        for (int j = j0; j <= j1; j++)
+            for (int i = i0; i <= i1; i++) {
+                float u = sat(((i + .5f - px0) * dx + (j + .5f - py0) * dy) / l2), ex = i + .5f - px0 - u * dx,
+                      ey = j + .5f - py0 - u * dy,
+                      c = sat(lrp(w0, w1, u) * SY * .5f + .5f - std::sqrt(ex * ex + ey * ey));
+                if (c <= .02f)
+                    continue;
+                size_t k = (size_t)j * W + i;
+                if (c >= a[k] * .7f) {
+                    sh[k] = lrp(sh[k], shade * (.75f + .35f * u), c);
+                    rm[k] = lrp(rm[k], rime * u, c);
+                    dp[k] = lrp(dp[k], depth, c);
+                }
+                a[k] = mx(a[k], c);
+            }
+    };
+    line(0, 0, 0, .97f, .016f, .004f, .22f, 0, .5f);
+    struct Tw {
+        float x, y, dx, dy, l;
+    };
+    std::vector<Tw> tw;
+    for (int k = 0; k < 30; k++)
+        for (int s = -1; s <= 1; s += 2) {
+            float v = .03f + .90f * (k + R.r(.1f, .9f)) / 30,
+                  l = .44f * std::pow(mx(0, std::sin(PI * mn(1, v * .84f + .12f))), .72f) * R.r(.78f, 1.10f) + .03f,
+                  an = R.r(.62f, 1.02f);
+            tw.push_back({0, v, s * std::sin(an), std::cos(an), l});
+            for (int c = 0; c < 3; c++) {
+                float q = R.r(.25f, .8f), a2 = an + R.r(-.75f, .75f);
+                tw.push_back({s * std::sin(an) * l * q, v + std::cos(an) * l * q, s * std::sin(a2), std::cos(a2),
+                              l * R.r(.25f, .5f)});
+            }
+        }
+    tw.push_back({0, .80f, 0, 1, .19f});
+    std::sort(tw.begin(), tw.end(), [](const Tw& p, const Tw& q) { return p.l < q.l; });
+    for (auto& t2 : tw) {
+        float depth = R.r(.35f, 1.f), snowy = R() < .42f ? R.r(.3f, 1.f) : 0;
+        line(t2.x, t2.y, t2.x + t2.dx * t2.l, t2.y + t2.dy * t2.l, .0055f, .0025f, .20f, 0, depth);
+        int n = (int)(t2.l / .0052f);
+        for (int i = 0; i < n; i++)
+            for (int s = -1; s <= 1; s += 2) {
+                float q = (i + R()) / n, an = R.r(.45f, 1.05f) * s, ca = std::cos(an), sa = std::sin(an),
+                      nl = R.r(.020f, .036f) * (1.05f - .45f * q), ox = t2.x + t2.dx * t2.l * q,
+                      oy = t2.y + t2.dy * t2.l * q;
+                line(ox, oy, ox + (t2.dx * ca - t2.dy * sa) * nl, oy + (t2.dx * sa + t2.dy * ca) * nl, .0030f, .0014f,
+                     depth * R.r(.45f, 1.f), snowy * R(), depth);
+            }
+    }
+    // chain of mips that keeps its cover, so distant boughs do not dissolve
+    std::vector<float> px((size_t)W * H * 4);
+    double ms = 0, mr = 0, md = 0, ma = 0, cov = 0;
+    for (size_t k = 0; k < a.size(); k++) {
+        ms += sh[k] * a[k];
+        mr += rm[k] * a[k];
+        md += dp[k] * a[k];
+        ma += a[k];
+        cov += a[k] > .5f;
+    }
+    ms /= ma;
+    mr /= ma;
+    md /= ma;
+    cov /= a.size();
+    for (size_t k = 0; k < a.size(); k++) {
+        float e = mn(1, a[k] * 3);
+        px[k * 4] = lrp((float)ms, sh[k], e);
+        px[k * 4 + 1] = lrp((float)mr, rm[k], e);
+        px[k * 4 + 2] = lrp((float)md, dp[k], e);
+        px[k * 4 + 3] = a[k];
+    }
+    int w = W, h = H;
+    while (true) {
+        size_t n = (size_t)w * h;
+        float sc = 1;
+        if (w < W) {
+            float lo = .3f, hi = 8;
+            for (int it = 0; it < 14; it++) {
+                sc = .5f * (lo + hi);
+                size_t c = 0;
+                for (size_t k = 0; k < n; k++)
+                    c += px[k * 4 + 3] * sc > .5f;
+                if ((double)c / n < cov)
+                    lo = sc;
+                else
+                    hi = sc;
+            }
+        }
+        std::vector<uint8_t> o(n * 4);
+        for (size_t k = 0; k < n; k++)
+            for (int c = 0; c < 4; c++)
+                o[k * 4 + c] = (uint8_t)(sat(px[k * 4 + c] * (c == 3 ? sc : 1)) * 255 + .5f);
+        t.mip.push_back(o);
+        if (w == 1 && h == 1)
+            break;
+        int w2 = std::max(1, w / 2), h2 = std::max(1, h / 2);
+        std::vector<float> q((size_t)w2 * h2 * 4);
+        for (int j = 0; j < h2; j++)
+            for (int i = 0; i < w2; i++)
+                for (int c = 0; c < 4; c++) {
+                    int a0 = std::min(w - 1, i * 2), a1 = std::min(w - 1, i * 2 + 1), b0 = std::min(h - 1, j * 2),
+                        b1 = std::min(h - 1, j * 2 + 1);
+                    q[((size_t)j * w2 + i) * 4 + c] =
+                        .25f * (px[((size_t)b0 * w + a0) * 4 + c] + px[((size_t)b0 * w + a1) * 4 + c] +
+                                px[((size_t)b1 * w + a0) * 4 + c] + px[((size_t)b1 * w + a1) * 4 + c]);
+                }
+        px.swap(q);
+        w = w2;
+        h = h2;
+    }
+    return t;
+}
+// twelve metres of wind-worked snow that tiles: slopes, height, crust. a runs across the wind, b along it
+static std::vector<__fp16> makeSnowTile(int N) {
+    std::vector<float> h((size_t)N * N), c((size_t)N * N);
+    par(N, [&](int j) {
+        for (int i = 0; i < N; i++) {
+            float U = (i + .5f) / N, V = (j + .5f) / N, pt = .25f + .75f * ss(-.25f, .45f, gnp(3 * U, 2 * V, 3, 2, 4u)),
+                  y = 0;
+            float q = gnp(18 * U + .5f * gnp(8 * V, 8 * U, 8, 8, 5u), 5 * V, 18, 5, 6u);
+            y += .046f * pt * (.5f - std::fabs(q));
+            y += .017f * (.30f + .70f * pt) * (.45f - std::fabs(gnp(35 * U + .6f * q, 9 * V, 35, 9, 20u)));
+            y += .032f * (1.15f - pt) * gnp(10 * U + .7f * gnp(3 * V, 4 * U, 3, 4, 18u), 2 * V, 10, 2, 19u);
+            y += .013f * pt * gnp(62 * U, 15 * V, 62, 15, 7u);
+            y +=
+                .034f * pt * (ss(-.05f, .06f, gnp(7 * U + .6f * gnp(6 * V, 6 * U, 6, 6, 14u), 2 * V, 7, 2, 15u)) - .5f);
+            y += .012f * pt *
+                 (ss(-.07f, .07f, gnp(23 * U + .5f * gnp(17 * V, 17 * U, 17, 17, 16u), 7 * V, 23, 7, 17u)) - .5f);
+            y += .0036f * gnp(204 * U, 108 * V, 204, 108, 8u) + .0016f * gnp(400 * U, 400 * V, 400, 400, 9u);
+            h[(size_t)j * N + i] = y;
+            c[(size_t)j * N + i] = gnp(11 * U + 6 * V, 4 * V, 11, 4, 164u) + .4f * gnp(49 * U, 27 * V, 49, 27, 165u);
+        }
+    });
+    std::vector<__fp16> o((size_t)N * N * 4);
+    float k = N / 24.f;
+    par(N, [&](int j) {
+        for (int i = 0; i < N; i++) {
+            size_t p = ((size_t)j * N + i) * 4;
+            int l = (i + N - 1) % N, r = (i + 1) % N, u = (j + N - 1) % N, d = (j + 1) % N;
+            o[p] = (h[(size_t)j * N + r] - h[(size_t)j * N + l]) * k;
+            o[p + 1] = (h[(size_t)d * N + i] - h[(size_t)u * N + i]) * k;
+            o[p + 2] = h[(size_t)j * N + i];
+            o[p + 3] = c[(size_t)j * N + i];
+        }
+    });
+    return o;
+}
+static std::vector<__fp16> makeFbm(int N) { // four independent tiling fields for mist, lanes and drift
+    std::vector<__fp16> o((size_t)N * N * 4);
+    par(N, [&](int j) {
+        for (int i = 0; i < N; i++)
+            for (int c = 0; c < 4; c++) {
+                float s = 0, a = 1;
+                int f = 4;
+                for (int k = 0; k < 6; k++) {
+                    s += a * gnp(f * (i + .5f) / N, f * (j + .5f) / N, f, f, 500u + c * 16 + k);
+                    a *= .54f;
+                    f *= 2;
+                }
+                o[((size_t)j * N + i) * 4 + c] = s;
+            }
+    });
+    return o;
+}

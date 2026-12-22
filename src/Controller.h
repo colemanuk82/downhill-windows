@@ -1,0 +1,135 @@
+// DOWNHILL - controller input and the screen actions shared by keyboard, mouse and gamepad.
+#pragma once
+#ifdef __OBJC__
+#import <GameController/GameController.h>
+#endif
+#include "Sim.h"
+
+enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
+enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT };
+
+struct PadLabels {
+    const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip;
+};
+inline constexpr PadLabels xbox = {"A", "B", "Menu", "LT", "RT", "LB", "RB"};
+inline constexpr PadLabels playstation = {"Cross", "Circle", "Options", "L2", "R2", "L1", "R1"};
+
+struct PadReport {
+    enum Key : unsigned {
+        Jump = 1,
+        Back = 2,
+        Menu = 4,
+        Backflip = 8,
+        Frontflip = 16,
+        Left = 32,
+        Right = 64,
+        Up = 128,
+        Down = 256,
+        NavUp = 512,
+        NavDown = 1024,
+        Watch = 2048,
+        Save = 4096
+    };
+    float x = 0, y = 0, brake = 0, tuck = 0;
+    unsigned keys = 0;
+};
+
+#ifdef __OBJC__
+inline const PadLabels* padLabels(GCController* device) {
+    NSString* category = device.productCategory;
+    return
+        [category isEqualToString:GCProductCategoryDualShock4] || [category isEqualToString:GCProductCategoryDualSense]
+            ? &playstation
+            : &xbox;
+}
+
+inline PadReport readPad(GCExtendedGamepad* p) {
+    using K = PadReport;
+    return {p.leftThumbstick.xAxis.value, p.leftThumbstick.yAxis.value, p.leftTrigger.value, p.rightTrigger.value,
+            (p.buttonX.pressed ? K::Watch : 0u) | (p.buttonY.pressed ? K::Save : 0u) |
+                (p.buttonA.pressed ? K::Jump : 0u) | (p.buttonB.pressed ? K::Back : 0u) |
+                (p.buttonMenu.pressed ? K::Menu : 0u) | (p.leftShoulder.pressed ? K::Backflip : 0u) |
+                (p.rightShoulder.pressed ? K::Frontflip : 0u) | (p.dpad.left.pressed ? K::Left : 0u) |
+                (p.dpad.right.pressed ? K::Right : 0u) | (p.dpad.up.pressed ? K::Up : 0u) |
+                (p.dpad.down.pressed ? K::Down : 0u)};
+}
+#endif
+
+struct Pad {
+    using K = PadReport;
+    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT};
+    int row = 0;
+    unsigned held = 0, taps = 0, blocked = 0;
+    bool blockStick = false, blockBrake = false, blockTuck = false;
+    float steer = 0, brake = 0, tuck = 0;
+
+    // Re-arm each held control separately after focus changes, pairing or entering a new screen.
+    void reset(PadReport s = {}) {
+        *this = {};
+        blocked = s.keys;
+        blockStick = std::hypot(s.x, s.y) > .15f;
+        blockBrake = s.brake > .07f;
+        blockTuck = s.tuck > .07f;
+    }
+
+    // Called for every device event, including quick button taps entirely between two draws.
+    bool sample(PadReport s) {
+        blocked &= s.keys;
+        unsigned keys = s.keys & ~blocked;
+        const float r = std::hypot(s.x, s.y);
+        blockStick &= r > .15f;
+        const float t = blockStick ? 0 : sat((r - .15f) / .83f);
+        // Radial deadzone, fine control near centre and full lock at the rim. The sim already smooths steering.
+        const float turn = t > 0 ? (s.x / r) * t * (.65f + .35f * t) : 0;
+        if (!blockStick) {
+            if (s.y > (held & K::NavUp ? .36f : .65f))
+                keys |= K::NavUp;
+            if (s.y < (held & K::NavDown ? -.36f : -.65f))
+                keys |= K::NavDown;
+        }
+        blockBrake &= s.brake > .07f;
+        blockTuck &= s.tuck > .07f;
+        const float left = blockBrake ? 0 : sat((s.brake - .07f) / .93f);
+        const float right = blockTuck ? 0 : sat((s.tuck - .07f) / .93f);
+        const bool used = (keys & ~held) || std::fabs(turn) > .08f || left > .06f || right > .06f;
+        taps |= keys & ~held;
+        held = keys;
+        steer = turn;
+        brake = left;
+        tuck = right;
+        return used;
+    }
+
+    Act frame(Mode mode, float modeTime, Input& in) {
+        const unsigned pressed = taps, down = held | taps;
+        taps = 0;
+        if (mode == M_REPLAY)
+            return (pressed & (K::Menu | K::Back | K::Jump | K::Watch)) ? A_SKIP : A_NONE;
+        if ((mode == M_RESULTS || mode == M_PAUSE) && (pressed & K::Save))
+            return down & K::Backflip ? A_PORTRAIT : A_SAVE;
+        if (mode != M_TITLE && pressed & K::Watch)
+            return A_WATCH;
+        if (mode == M_PAUSE) {
+            if (pressed & (K::Back | K::Menu))
+                return A_RESUME;
+            if (pressed & (K::Up | K::NavUp))
+                row = std::max(0, row - 1);
+            if (pressed & (K::Down | K::NavDown))
+                row = std::min(int(std::size(rows)) - 1, row + 1);
+            return pressed & K::Jump ? rows[row] : A_NONE;
+        }
+        row = 0;
+        if (mode != M_RIDE)
+            return (mode == M_TITLE || modeTime > .5f) && (pressed & (K::Jump | K::Menu)) ? A_START : A_NONE;
+        if (pressed & K::Menu)
+            return A_PAUSE;
+        if (!in.steer)
+            in.steer = down & (K::Right | K::Left) ? float(bool(down & K::Right)) - float(bool(down & K::Left)) : steer;
+        in.brake = std::max(in.brake, down & K::Down ? 1.f : brake);
+        in.up = std::max(in.up, down & K::Up ? 1.f : tuck);
+        in.jump |= bool(down & K::Jump);
+        if (!in.flip)
+            in.flip = float(bool(down & K::Frontflip)) - float(bool(down & K::Backflip));
+        return A_NONE;
+    }
+};
