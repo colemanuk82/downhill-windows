@@ -308,7 +308,7 @@ static inline float uAz(float u) {
     float w = 2.0f * u - 1.0f;
     return sign(w) * (1.6f - sqrt(max(0.0f, 2.56f - 2.4f * fabs(w)))) / 1.2f * 0.5f * TAU;
 }
-static inline float2 polarUV(float2 xz) {
+static inline float2 polarUV(float2 xz, constant Geo& g) {
     float2 d = xz - float2(0.0f, PCZ);
     return float2(azU(atan2(d.x, d.y)), ringV(length(d)));
 }
@@ -369,7 +369,7 @@ kernel void farBake(uint2 id [[thread_position_in_grid]], constant Geo& g [[buff
                                      ss(0.42f, 0.70f, sl),
                   sp = mix(0.5f, 0.5f + 0.5f * gn(x / 17.0f, z / 17.0f, 90u), ow(17.0f, fp));
             float real = max(ss(950.0f, 1150.0f, fabs(x)),
-                             ss(2450.0f, 2650.0f, z)); // nearer than this the trees are really there, standing on snow
+                             ss(g.zFar - 200.0f, g.zFar, z)); // nearer than this the trees are really there, standing on snow
             float3 fo = mix(float3(0.009f, 0.017f, 0.021f), float3(0.040f, 0.060f, 0.070f), sp * sp);
             float k = fr * ss(-0.52f, -0.42f, mead) * chute * (1.0f - 0.95f * river) * mix(0.30f, 0.97f, real),
                   crown = ow(9.0f, fp * 1.2f);
@@ -406,7 +406,7 @@ kernel void farBake(uint2 id [[thread_position_in_grid]], constant Geo& g [[buff
                 g.lo;
             h = mix(h, -4000.0f, g.rnx > 0 ? 0.0f : 1.0f - farBlend(q.x, q.z, g));
             vis = min(vis, sat(0.5f + (q.y + 5.0f - h) / (0.012f * t + 6.0f)));
-            if (q.y > g.lo + 0.7125f * g.span || vis <= 0.0f)
+            if (q.y > g.lo + (g.rnx > 0 ? 0.97f : 0.7125f) * g.span || vis <= 0.0f)
                 break;
             t += max(16.0f, t * 0.115f);
         }
@@ -424,11 +424,11 @@ struct ShdO {
     float sd [[flat]];
 };
 vertex ShdO shadeV(uint vid [[vertex_id]], uint iid [[instance_id]], const device F4* S [[buffer(0)]],
-                   constant F4& A [[buffer(1)]]) {
+                   constant F4& A [[buffer(1)]], constant Geo& g [[buffer(2)]]) {
     F4 s = S[iid];
     float2 q = float2(vid & 1u ? 1.0f : -1.0f, float(vid >> 1)),
            p = s.xy + A.xy * (q.y * (s.z + 1.5f) - 1.5f) + float2(-A.y, A.x) * (q.x * s.w * 1.15f),
-           u = (p - float2(SDX0, SDZ0)) / float2(SDW, SDH);
+           u = (p - float2(SDX0, SDZ0)) / float2(SDW, SDH(g));
     ShdO o;
     o.pos = float4(u.x * 2.0f - 1.0f, 1.0f - u.y * 2.0f, 0.0f, 1.0f);
     o.q = q;
@@ -538,9 +538,9 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
     float3 P = in.P, v = P - F.camP.xyz;
     float t = length(v);
     float3 rd = v / t, L = F.sun.xyz;
-    float fp = t * F.camF.w, shd = SD.sample(sAni, (P.xz - float2(SDX0, SDZ0)) / float2(SDW, SDH)).x,
+    float fp = t * F.camF.w, shd = SD.sample(sAni, (P.xz - float2(SDX0, SDZ0)) / float2(SDW, SDH(G))).x,
           wc = ss(8.0f, 36.0f, courseEdge(P.xz, G));
-    float2 pu = polarUV(P.xz), pdx = dfdx(pu), pdy = dfdy(pu);
+    float2 pu = polarUV(P.xz, G), pdx = dfdx(pu), pdy = dfdy(pu);
     float4 cn = CN.sample(sAni, pisteUV(P.xz, G)), snow = Pack.sample(sAni, pisteUV(P.xz, G));
     // dx = x - xc(z). Recover its transverse gradient on a bend to align
     // the ribs and integrate their movement through the shutter during a carve.
@@ -609,9 +609,17 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
         S.alb *= 1.0f - float3(0.15f, 0.084f, 0.025f) * ds * (0.52f + 0.48f * dep);
         if (cn.w < -0.02f) {
             Surf Q = S;
-            Q.N = bump(NT, Q.N, P, 2.1f, 0.65f, 92u);
-            rockMat(Q, P, ss(0.60f, 0.84f, Q.N.y + 0.2f * vn3(NT, P * 2.4f, 91u)), NT);
             float k = ss(0.25f, 0.6f, -cn.w);
+            if (G.rnx > 0) { // whole cliffs, not a lone outcrop: buttresses first, then ledges, and cracks only where they can be seen
+                Q.N = bump(NT, Q.N, P, 0.045f, 0.75f, 92u);
+                Q.N = bump(NT, Q.N, P, 0.17f, 0.60f * ow(6.0f, fp), 93u);
+                Q.N = bump(NT, Q.N, P, 0.70f, 0.45f * ow(1.4f, fp), 94u);
+                rockMat(Q, P / 13.0f, ss(0.60f, 0.80f, Q.N.y + 0.22f * vn3(NT, P * 0.06f, 91u) + 0.12f * vn3(NT, P * 0.31f, 95u)), NT);
+                k = ss(0.20f, 0.75f, -cn.w + 0.35f * vn3(NT, P * 0.09f, 96u) + 0.15f * vn3(NT, P * 0.4f, 97u));
+            } else {
+                Q.N = bump(NT, Q.N, P, 2.1f, 0.65f, 92u);
+                rockMat(Q, P, ss(0.60f, 0.84f, Q.N.y + 0.2f * vn3(NT, P * 2.4f, 91u)), NT);
+            }
             S.alb = mix(S.alb, Q.alb, k);
             S.snow = mix(1.0f, Q.snow, k);
             S.N = normalize(mix(S.N, Q.N, k));
@@ -654,11 +662,11 @@ vertex TerO farV(uint vid [[vertex_id]], const device packed_float3* V [[buffer(
     o.pos = proj(p, F);
     return o;
 }
-fragment float4 farF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]], texture2d<float> FC [[texture(0)]],
+fragment float4 farF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]], constant Geo& G [[buffer(1)]], texture2d<float> FC [[texture(0)]],
                      texture2d<float> Fb [[texture(1)]]) {
     float3 v = in.P - F.camP.xyz;
     float t = length(v);
-    return float4(air(FC.sample(sAni, polarUV(in.P.xz)).xyz, F.camP.xyz, v / t, t, F, Fb), 1.0f);
+    return float4(air(FC.sample(sAni, polarUV(in.P.xz, G)).xyz, F.camP.xyz, v / t, t, F, Fb), 1.0f);
 }
 struct SkyO {
     float4 pos [[position]];

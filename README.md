@@ -38,13 +38,31 @@ What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk8
 - a Windows version, on Vulkan 1.3
 - NVIDIA DLSS and Frame Generation
 - more than one mountain, and a [method for building new tracks](TRACKS.md) from real laser scans
-- Bruson, the first of them, in Valais, Switzerland
+- six real Swiss mountains, from an easy forest cruise to an expert face
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
 
 | ![The rider sets off from a groomed bench with a snow-covered Swiss range ahead.](docs/bruson-start.jpg) | ![The rider is upside down over a piste cut through snow-laden firs.](docs/bruson-trees.jpg) |
 | --- | --- |
 | **Bruson.** The mountains ahead are the real ones. | **The trees** mostly stand where the scan found them. Gaps in it are filled to match the forest around. |
+
+## The mountains
+
+| | Level | Length | Drop | What it is |
+| --- | --- | --- | --- | --- |
+| **Halden East Face** | Medium | 1.42 km | 586 m | The original. Invented by ethanplusai |
+| **Grindelwald** | Easy | 2.80 km | 676 m | Forest and meadow, with the big Oberland faces above |
+| **La Dôle** | Easy | 2.80 km | 788 m | Rounded Jura forest, looking out over the lake basin |
+| **Bruson** | Medium | 1.45 km | 584 m | Open alp into larch and fir |
+| **Saas Glacier** | Medium | 2.80 km | 806 m | A long run down open, high ground. No trees |
+| **Saas Black** | Hard | 2.60 km | 1,124 m | Steep, high and fast |
+| **Zermatt** | Expert | 1.70 km | 818 m | The slopes under the Matterhorn, up to 82% steep |
+
+| ![Riding through forest under a tall dark peak.](docs/grindelwald.jpg) | ![A gate above a sea of cloud.](docs/ladole.jpg) |
+| --- | --- |
+| ![Landing on an open glacier slope.](docs/saasblue.jpg) | ![High in the air over a steep white face.](docs/saasblack.jpg) |
+
+All but Halden are real places, built from laser scans. The runs on them are not real pistes.
 
 ## Play on Windows
 

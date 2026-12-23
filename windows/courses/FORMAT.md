@@ -1,5 +1,7 @@
 # The course file, NAME.dhc
 
+This is the brief Bruson was built to, so the numbers are for a Medium run of 1.45 km. Longer runs have a longer near grid (to finish + 850 m), more gates and more kickers. Where this differs from `tools/bake_course.py`, the script is right.
+
 Local frame (metres). Origin = start point on the ground. z = straight down the chord from start to finish, x = to the rider's RIGHT
 (bearing of z is theta, bearing of x is theta + 90 deg), y = up, relative to the start's height. No mirroring: this is the real place.
 E = E0 + z*sin(theta) + x*cos(theta);  N = N0 + z*cos(theta) - x*sin(theta).   (bearing clockwise from grid north, EPSG:2056)
@@ -17,7 +19,7 @@ E = E0 + z*sin(theta) + x*cos(theta);  N = N0 + z*cos(theta) - x*sin(theta).   (
 | far.lo, far.step | 2 x f32 | |
 | far data | n*n x u16 | GLO-30 resampled with a cubic filter, y relative to the start |
 | far cliff | n*n x u8 | 0..255 = how bare of snow the rock is (steep ground and convex ribs shed snow, gullies and benches hold it). Follow the end of World::buildRange() in src/World.h: about 36 % of ground above the tree line should be bare |
-| line.n | i32 | 5900 |
+| line.n | i32 | 5900 for runs up to 1.56 km, else 2 * (finish + 1340) |
 | line.xc | n x f32 | centre line x at z = -160 + 0.5*i |
 | line.hw | n x f32 | half width of the ridden corridor there, 8.5 to 14 |
 | trees.n | i32 | |

@@ -363,6 +363,8 @@ static void listCourses() { // Halden, then whatever surveys lie in the courses 
         else
             fprintf(stderr, "Course file %ls was not understood\n", n.c_str());
     }
+    static const auto rank = [](const Course& c) { return c.level == "Easy" ? 0 : c.level == "Medium" ? 1 : c.level == "Hard" ? 2 : 3; };
+    std::stable_sort(gCourses.begin() + 1, gCourses.end(), [](const Course& a, const Course& b) { return rank(a) < rank(b); }); // gentlest first
 }
 // Reads the whole survey into play. The world has to be built afterwards.
 static bool pickCourse(int i) {
@@ -473,7 +475,7 @@ static int courseTest() {
     d.start();
     for (int i = 0; d.phase == RIDE && i < 120 * 260; i++)
         d.step(none);
-    check(a.phase == DONE && a.clock > 45 && a.clock < 110, "full run, tricks", "%.1f s, top %.0f km/h", a.clock, a.maxSpeed * 3.6f);
+    check(a.phase == DONE && a.clock > Z_FINISH * .031f && a.clock < Z_FINISH * .076f, "full run, tricks", "%.1f s, top %.0f km/h", a.clock, a.maxSpeed * 3.6f);
     check(a.crashes + a.respawns <= 1 && a.gatesHit >= NGATE - 3, "line is rideable", "%d falls, %d rescues, %d of %d gates", a.crashes, a.respawns, a.gatesHit, NGATE);
     check(a.trickScore > 1500 && a.longestAir > 1.2f, "jumps give air", "%ld points, best %s, %.2f s", a.trickScore, a.bestName.c_str(), a.longestAir);
     check(a.score == b.score && a.clock == b.clock, "deterministic", "score %ld both times", a.score);
@@ -1110,6 +1112,10 @@ static int proof(const char* dir) {
         {"16_stomp",
          [](const Sim& s, const Body&) { return s.p.z > 1290 && !s.air && s.groundT > .12f && s.groundT < .5f; }},
         {"17_finish", [](const Sim& s, const Body&) { return s.p.z > Z_FINISH - 16; }}};
+    if (CO.longRun()) // the shots above are placed for a run of the original's length
+        shots.insert(shots.end() - 1, {{"40_beyond", [](const Sim& s, const Body&) { return s.p.z > Z_FINISH * .60f; }},
+                                       {"41_lower", [](const Sim& s, const Body&) { return s.p.z > Z_FINISH * .70f && s.air && s.airT > .6f; }},
+                                       {"42_low", [](const Sim& s, const Body&) { return s.p.z > Z_FINISH * .84f && !s.air; }}});
     std::vector<float> ms;
     std::vector<std::pair<float, float>> byZ;
     size_t next = 0;
@@ -1117,7 +1123,7 @@ static int proof(const char* dir) {
     double cpu = 0;
     int cn = 0;
     int movieShots = 0;
-    while (g.mode != M_RESULTS && f < 60 * 160)
+    while (g.mode != M_RESULTS && f < 60 * 260)
         {
             g.tick(dt, demoInput(g.sim));
             f++;
@@ -1588,7 +1594,7 @@ struct App {
     void describe() {
         g.best = {(long)read(key(L"bestScore").c_str(), 0), read(key(L"bestTimeMs").c_str(), 0) / 1000.f, false};
         char b[160];
-        snprintf(b, sizeof b, "%s   ·   %.2f km   ·   %.0f m drop", CO.place.c_str(), Z_FINISH / 1000, world->H(world->xc(0), 0) - world->H(world->xc(Z_FINISH), Z_FINISH));
+        snprintf(b, sizeof b, "%s   ·   %s   ·   %.2f km   ·   %.0f m drop", CO.level.c_str(), CO.place.c_str(), Z_FINISH / 1000, world->H(world->xc(0), 0) - world->H(world->xc(Z_FINISH), Z_FINISH));
         ui.where = b;
         ui.credit = CO.credits.empty() ? "" : CO.credits[0];
         ui.courseAt = course;

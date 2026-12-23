@@ -1,0 +1,42 @@
+# La Dole: rounded Jura forest, looking to Lake Geneva.
+id = "ladole"
+name = "La Dôle"
+place = "Jura, Switzerland"
+level = "Easy"
+
+[source]
+dtm = "swissalti3d_*.tif"
+dsm = "swisssurface3d-raster_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]
+start = [2499535.0, 1143183.0]
+finish = [2501679.9, 1141383.2]
+half_width = [[-20, 13], [700, 11.5], [1400, 13.5], [2100, 12.0], [2800, 14]]
+
+[rules]                       # what this level allows; see README.md
+grade = [-0.5, -0.08]
+landing = -0.2
+kick = 0.75
+turn = 0.7
+air = 40
+
+[snow]
+treeline = 1500
+
+[light]
+sun = [16, 150]
+sunfar = [24, 165]
+
+[features]
+drop_names = ["PINE ROLL", "LAKE VIEW", "LAST ORCHARD"]
+drop_heights = [1.0, 1.3, 1.5]
+kickers = 8
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]

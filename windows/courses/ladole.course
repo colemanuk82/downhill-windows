@@ -1,0 +1,69 @@
+# La Dôle: written by bake_course.py, do not edit by hand
+id ladole
+name La Dôle
+place Jura, Switzerland
+level Easy
+finish 2800
+fork 7
+sun 16 20.0
+sunfar 24 35.0
+river -985
+treeline 44
+fog 15
+gate 60.0 0.00
+gate 123.0 -2.00
+gate 203.0 1.50
+gate 245.0 -2.00
+gate 325.0 1.50
+gate 381.0 -2.45
+gate 437.0 2.80
+gate 492.0 5.00
+gate 575.0 1.50
+gate 640.0 -2.10
+gate 705.0 2.45
+gate 770.0 -2.80
+gate 835.0 1.75
+gate 915.0 -1.50
+gate 975.0 2.10
+gate 1035.0 -2.00
+gate 1115.0 1.50
+gate 1157.0 -1.75
+gate 1237.0 1.50
+gate 1313.0 -2.10
+gate 1389.0 2.00
+gate 1469.0 -1.50
+gate 1515.0 1.75
+gate 1595.0 -1.50
+gate 1664.0 2.10
+gate 1733.0 -2.00
+gate 1813.0 1.50
+gate 1855.0 -1.75
+gate 1937.0 1.50
+gate 2019.0 -2.00
+gate 2101.0 1.50
+gate 2164.0 -2.80
+gate 2227.0 1.75
+gate 2290.0 -3.15
+gate 2352.0 2.10
+gate 2414.0 -2.45
+gate 2476.0 2.80
+gate 2538.0 -1.75
+gate 2600.0 3.15
+gate 2662.0 -2.10
+gate 2724.0 2.45
+gate 2786.0 0.00
+kick 138.0 0.0 1.01 12 3.4
+kick 510.0 5.0 1.12 12 3.0
+kick 510.0 -5.6 1.72 14 2.6
+kick 850.0 0.0 1.35 13 3.4
+kick 1050.0 0.0 1.42 13 3.2
+kick 1172.0 0.0 1.65 14 3.0
+kick 1530.0 0.0 1.72 14 3.0
+kick 1748.0 0.0 1.65 14 3.0
+kick 1870.0 0.0 1.72 14 3.0
+drop 260.0 1.0 20 PINE ROLL
+drop 1404.0 1.3 20 LAKE VIEW
+drop 2036.0 1.5 20 LAST ORCHARD
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

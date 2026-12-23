@@ -168,7 +168,7 @@ struct GateK {
 // Everything that makes one course. Halden is written here. The others are surveyed mountains, read from courses/NAME.course (text) and
 // courses/NAME.dhc (heights, range, trees); windows/tools/bake_course.py makes both.
 struct Course {
-    std::string id = "halden", name = "Halden East Face", place = "Invented, in the spirit of the high Alps";
+    std::string level = "Medium", id = "halden", name = "Halden East Face", place = "Invented, in the spirit of the high Alps";
     float finish = 1424.0f, end = 1500.0f;
     int fork = 7; // gate with two openings before the twin kickers, one scoring plane
     float sun[2] = {11.8f, -31.5f}, sunFar[2] = {22.f, -98.f}, river = -982.f, treeline = -40.f, fog = 0;
@@ -190,6 +190,7 @@ struct Course {
     };
     std::vector<Plant> trees, stones;
     bool real() const { return nnx > 0; }
+    bool longRun() const { return finish > 1560; } // the original's sizes hold up to here
 
     // The text alone, for the list of courses.
     template <class P> bool describe(const P& path) {
@@ -222,6 +223,8 @@ struct Course {
                 place = rest();
             else if (k == "credit")
                 credits.push_back(rest());
+            else if (k == "level")
+                level = rest();
             else if (k == "finish")
                 in >> finish;
             else if (k == "fork")
@@ -255,7 +258,7 @@ struct Course {
         end = finish + 76;
         if (fork >= (int)gates.size())
             fork = -1;
-        return gates.size() >= 2 && gates.size() <= 30 && finish > 200 && finish < 1560;
+        return gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 3050;
     }
     // And the mountain.
     template <class P> bool survey(const P& path) {
@@ -299,7 +302,7 @@ struct Course {
             v /= 255;
         int m = 0;
         num(m);
-        if (!f || m != 5900)
+        if (!f || m < 5900 || m > 12000)
             return false;
         xc.resize((size_t)m);
         hw.resize((size_t)m);
@@ -376,11 +379,12 @@ struct World {
     std::vector<Tree> nearT, farT, rocks;
     std::vector<Obst> obst;
     std::vector<std::vector<int>> bins;
-    Gate gates[32], alternate;
+    Gate gates[64], alternate;
 
     // ------------------------------------------------ course and surface
     float xc(float z) const { return tabv(T.data(), G, z, 1); }
     F4 snowAt(float x, float z) const { return haldenSnow(x, z, x - xc(z)); }
+    float zRun() const { return CO.longRun() ? Z_FINISH + 150 : 1575.f; } // ground looked after for the rider
     float hw(float z) const { return tabv(T.data(), G, z, 2); }
     float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
     float H(float x, float z) const {
@@ -430,7 +434,7 @@ struct World {
         memset(&G, 0, sizeof G);
         G.z0 = -160;
         G.dz = .5f;
-        G.nz = 5900;
+        G.nz = CO.real() ? (int)CO.xc.size() : 5900;
         G.zEnd = Z_END;
         T.assign((size_t)G.nz * NC, 0);
         std::vector<double> y(G.nz);
@@ -460,8 +464,13 @@ struct World {
                 r[2] = CO.hw[(size_t)i];
             }
         }
-        G.lo = CO.real() ? -1800.f : -1100.f;
-        G.span = CO.real() ? 5200.f : 4000.f;
+        G.lo = -1100;
+        G.span = 4000;
+        if (CO.real()) { // room for the lowest valley and the highest summit in sight
+            const auto [a, b] = std::minmax_element(CO.range.begin(), CO.range.end());
+            G.lo = mn(-1800, *a - 60);
+            G.span = mx(3400, *b + 60) - G.lo;
+        }
         G.river = CO.river;
         G.treeline = CO.treeline;
         if (CO.real()) {
@@ -483,11 +492,13 @@ struct World {
         G.cz0 = -120;
         G.ccell = .5f;
         G.cnx = CO.real() ? 960 : 640;
-        G.cnz = 3640;
+        G.cnz = CO.longRun() ? (int)(Z_FINISH + 396) * 2 : 3640;
         G.wx0 = -2048;
-        G.wz0 = -1350;
+        G.wz0 = CO.longRun() ? -1350 + .55f * (Z_FINISH - 1450) : -1350.f;
         G.wcell = 2;
         G.wn = 2048;
+        G.zFar = CO.longRun() ? mn(Z_FINISH + 1200, G.wz0 + 4000) : 2650.f;
+        G.pcz = CO.longRun() ? 450 + .5f * (Z_FINISH - 1450) : 450.f;
         for (int i = 0; i < NGATE; i++)
             gates[i] = {xc(GATES[(size_t)i].z) + GATES[i].dx, 0, GATES[i].z};
         // Leave room for two inner flag panels without colliding. Aim uphill of the big lip.
@@ -551,7 +562,7 @@ struct World {
         std::vector<V3> placed;
         if (CO.real()) // where the survey found them, as tall as it found them
             for (auto& t : CO.trees) {
-                if (std::fabs(t.x - xc(t.z)) > 97 || t.z < -60 || t.z > 1575)
+                if (std::fabs(t.x - xc(t.z)) > 97 || t.z < -60 || t.z > zRun())
                     continue;
                 int var;
                 float s = fitTree(t, var);
@@ -612,10 +623,10 @@ struct World {
         }
         if (CO.real())
             for (auto& t : CO.stones)
-                if (std::fabs(t.x - xc(t.z)) < 97 && std::fabs(t.x - xc(t.z)) > hw(t.z) + 1 && t.z > 10 && t.z < 1560)
+                if (std::fabs(t.x - xc(t.z)) < 97 && std::fabs(t.x - xc(t.z)) > hw(t.z) + 1 && t.z > 10 && t.z < zRun() - 15)
                     rock(t.x, t.z, t.h, (int)(R() * 2.99f), R.r(.25f, .5f));
-        for (int i = 0; i < (CO.real() ? 40 : 170); i++) {
-            float z = R.r(20, 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
+        for (int i = 0; i < (CO.real() ? (int)(Z_END / 38) : 170); i++) {
+            float z = R.r(20, CO.longRun() ? Z_END : 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
             rock(xc(z) + dx, z, s, i % 3, R.r(.25f, .55f));
             for (int k = 0; k < 2; k++)
                 rock(xc(z) + dx + R.r(-1.6f, 1.6f) * s, z + R.r(.7f, 1.9f) * s, s * R.r(.25f, .6f), (i + k) % 3, .4f);
@@ -638,10 +649,11 @@ struct World {
             obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
         for (auto& t : rocks)
             obst.push_back({t.x, t.y, t.z, .80f * t.s, .85f * t.s, 1});
-        bins.assign(220, {});
+        const int nb = CO.longRun() ? (int)(zRun() + 185) / 8 : 220;
+        bins.assign((size_t)nb, {});
         for (size_t i = 0; i < obst.size(); i++) {
             int b = (int)((obst[i].z + 60) / 8);
-            if (b >= 0 && b < 220)
+            if (b >= 0 && b < nb)
                 bins[b].push_back((int)i);
         }
         // drifts banked against trunks, and the shade that gathers under each crown
@@ -664,26 +676,28 @@ struct World {
     }
     void plantFar() { // forests over the rest of our mountain
         const float cell = 6.9f;
-        int n = (int)(2700 / cell);
+        int n = (int)((G.zFar + 50) / cell);
         std::vector<std::vector<Tree>> rows(2 * n + 1);
         par(2 * n + 1, [&, this](int jj) {
             int j = jj - n;
             for (int i = -n; i <= n; i++) { // lattice turned off the line of sight, so its rows never stack
                 uint h = hash2(i, j, 338u);
                 float a = (i + .95f * u01(h)) * cell, b0 = (j + .95f * u01(hashu(h))) * cell,
-                      x = .829f * a - .559f * b0, z = 900 + .559f * a + .829f * b0;
-                if (z < -20 || z > 2650 || std::fabs(x) > 1150)
+                      x = .829f * a - .559f * b0, z = 900 + .5f * (G.zFar - 2650) + .559f * a + .829f * b0;
+                if (z < -20 || z > G.zFar || std::fabs(x) > 1150)
                     continue;
                 if (CO.real() && farMix(x, z, G) < .5f) // the survey has the trees here
                     continue;
                 float dx = x - xc(z);
-                if (z < 1575 && std::fabs(dx) < 97)
+                if (z < zRun() && std::fabs(dx) < 97)
                     continue;
                 float dz = z > Z_END ? z - Z_END : 0, d = std::hypot(dx, dz), dens = d < 420 ? .58f : .44f;
                 if (u01(hashu(h + 3)) >
                     dens * ss(-.75f, .05f, gn(x / 330, z / 330, 89u) + .5f * gn(x / 90, z / 90, 331u)))
                     continue;
                 float y = groundW(x, z, 9, T.data(), MAP.data(), G);
+                if (CO.real() && y > G.treeline + 40 * gn(x / 90, z / 90, 332u)) // bare above the tree line
+                    continue;
                 if (std::hypot(groundW(x + 12, z, 9, T.data(), MAP.data(), G) - y,
                                groundW(x, z + 12, 9, T.data(), MAP.data(), G) - y) /
                         12 >
@@ -699,8 +713,8 @@ struct World {
             farT.insert(farT.end(), r.begin(), r.end());
         if (CO.real()) {
             for (auto& t : CO.trees) {
-                if (std::fabs(t.x) > 1150 || t.z > 2650 || farMix(t.x, t.z, G) >= .5f ||
-                    (std::fabs(t.x - xc(t.z)) <= 97 && t.z >= -60 && t.z <= 1575))
+                if (std::fabs(t.x) > 1150 || t.z > G.zFar || farMix(t.x, t.z, G) >= .5f ||
+                    (std::fabs(t.x - xc(t.z)) <= 97 && t.z >= -60 && t.z <= zRun()))
                     continue;
                 int var;
                 float s = fitTree(t, var), y = H(t.x, t.z);

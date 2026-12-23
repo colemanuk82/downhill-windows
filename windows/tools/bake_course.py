@@ -27,6 +27,29 @@ NEAR = dict(x0=-1100.0, z0=-500.0, cell=2.0, nx=1101, nz=1401)
 FAR = dict(n=2048, x0=-19000.0, z0=-2000.0, cell=36000.0 / 2048)
 LZ0, LDZ, LN = -160.0, 0.5, 5900
 ZL = LZ0 + LDZ * np.arange(LN)
+RULE = dict(grade=[-.66, -.19],     # steepest and flattest the groomed line may be
+            landing=-.31,           # flattest landing for a kicker
+            kick=1.0, turn=1.0,     # scale of kicker heights and of how far gates stand off the line
+            air=45.0)               # predicted flight past a lip; longer on steep courses
+GATES_N = (21, 24)
+
+
+def size_for(zf, rules):
+    """Runs up to 1.56 km use the original's sizes. Longer ones get more of everything along the run."""
+    global LN, ZL, AIR, APART, GATES_N, PAD_END
+    RULE.update(rules)
+    AIR = float(RULE["air"])
+    APART = AIR + SETTLE + 56
+    PAD_END = 50 + 150 * max(0.0, -RULE["grade"][0] - .66)        # a steeper start needs longer to roll over
+    if zf > 1560:
+        NEAR["nz"] = int((zf + 1350) // 2) + 1
+        LN = int(zf + 1340) * 2
+        GATES_N = (int(zf / 72), min(56, int(zf / 56)))
+    ZL = LZ0 + LDZ * np.arange(LN)
+
+
+def near_end():
+    return NEAR["z0"] + NEAR["cell"] * (NEAR["nz"] - 1)
 
 
 def ss(a, b, x):
@@ -220,7 +243,7 @@ def profile(y0, ds, zf):
     """Snow height along the line. y0 = smoothed real ground every 0.5 m, ds = path length per sample."""
     i0, i1 = int(round((0 - LZ0) / LDZ)), int(round((zf - LZ0) / LDZ))
     c = y0.copy()
-    lo, hi, lim = -.66, -.19, LDZ / 68.0
+    lo, hi, lim = *RULE["grade"], LDZ / 68.0
     # a little more pitch in the last 250 m, so that the flat run-out is half cut and half fill
     tgt = y0 - 3.0 * ss(zf - 260, zf, ZL)
     seg = slice(i0 - 60, i1 + 1)
@@ -348,7 +371,7 @@ def start_pad(yc):
 
 
 def space_gates(allowed, anchors):
-    """21..24 gates on allowed spots, 35..105 m apart, through the anchors (first, fork, last), as even as can be."""
+    """GATES_N gates on allowed spots, 35..105 m apart, through the anchors (first, fork, last), as even as can be."""
     first, fork, last = anchors
     pos = [p for p in allowed if first <= p <= last]
     for widest in (105.0, 130.0):
@@ -363,9 +386,9 @@ def space_gates(allowed, anchors):
                     continue
                 for n, (c, _) in best[j].items():
                     v = c + (gap - 63) ** 2
-                    if n < 24 and v < best[i].get(n + 1, (1e18,))[0]:
+                    if n < GATES_N[1] and v < best[i].get(n + 1, (1e18,))[0]:
                         best[i][n + 1] = (v, j)
-        ends = [(c, n) for n, (c, _) in best[-1].items() if n >= 21]
+        ends = [(c, n) for n, (c, _) in best[-1].items() if n >= GATES_N[0]]
         if ends:
             n, i, out = min(ends)[1], len(pos) - 1, []
             while i >= 0:
@@ -375,7 +398,7 @@ def space_gates(allowed, anchors):
     raise SystemExit("no gate layout fits: fewer jumps, or a longer run")
 
 
-def place_features(grade, xc, zf, nkick):
+def place_features(grade, xc, zf, nkick, ndrop=3):
     zi = lambda z: int(round((z - LZ0) / LDZ))
     d2x = np.gradient(np.gradient(xc, LDZ), LDZ)
     g1 = ndi.gaussian_filter1d(grade, 2 / LDZ)
@@ -383,13 +406,17 @@ def place_features(grade, xc, zf, nkick):
     # drops: two clear rollovers, and the longest steepest landing low down
     zs = np.arange(zf * .72, zf - 150, 2.0)             # room for gates before the finish
     last = max(zs, key=lambda z: -grade[zi(z + 5):zi(z + 80)].mean() - 12 * conv[zi(z)])
+    zones = [(230, zf * .40), (zf * .42, zf * .68)]
+    if ndrop != 3:
+        e = np.linspace(230, zf * .70, ndrop)
+        zones = [(a + (150 if i else 0), b) for i, (a, b) in enumerate(zip(e, e[1:]))]
     drops = [float(min(np.arange(lo, hi, 2.0), key=lambda z: conv[zi(z)] + .06 * grade[zi(z + 5):zi(z + 45)].mean()))
-             for lo, hi in ((230, zf * .40), (zf * .42, zf * .68))] + [float(last)]
+             for lo, hi in zones] + [float(last)]
     cands = []
     for z in np.arange(110, zf - 110, 2.0):
         land = g1[zi(z + 1):zi(z + 45)]
         straight = np.abs(d2x[zi(z - 25):zi(z + 45)]).max()
-        if land.max() <= -.31 and straight < 1 / 130:
+        if land.max() <= RULE["landing"] and straight < 1 / 130:
             cands.append((float(z), float(-land.mean() - straight * 20 - .2 * max(0, -g1[zi(z - 10)] - .45))))
     used = []
     for k in range(nkick):
@@ -398,15 +425,19 @@ def place_features(grade, xc, zf, nkick):
               if all(abs(z - o) >= APART for o in used + drops)]
         if ok:
             used.append(min(ok)[1])
+    if len(used) < 2:
+        raise SystemExit("fewer than two places for a kicker: relax rules.landing, or move the line")
     used.sort()
     fork_z = used[1]
     shapes = [(1.35, 12, 3.4), None, (1.8, 13, 3.4), (1.9, 13, 3.2), (2.2, 14, 3.0), (2.3, 14, 3.0)]
     kickers = []
     for i, z in enumerate(used):
         if i == 1:
-            kickers += [dict(z=z, dx=5.0, h=1.5, L=12, hw=3.0), dict(z=z, dx=-5.6, h=2.3, L=14, hw=2.6)]
+            kickers += [dict(z=z, dx=5.0, h=round(1.5 * RULE["kick"], 2), L=12, hw=3.0),
+                        dict(z=z, dx=-5.6, h=round(2.3 * RULE["kick"], 2), L=14, hw=2.6)]
         else:
-            h, L, w = shapes[i % len(shapes)]
+            h, L, w = shapes[i] if i < 6 else shapes[2 + i % 4]
+            h = round(h * RULE["kick"], 2)
             kickers.append(dict(z=z, dx=0.0, h=h, L=L, hw=w))
 
     # gates: none before a lip or in the air after it, one shortly before the fork, the rest evenly spaced
@@ -420,7 +451,7 @@ def place_features(grade, xc, zf, nkick):
     fork_i = gz.index(fg)
     gates, side = [], 1.0
     for i, z in enumerate(gz):
-        dx = side * [3.5, 4.0, 2.5, 4.5, 3.0][i % 5]
+        dx = side * min(5.0, [3.5, 4.0, 2.5, 4.5, 3.0][i % 5] * RULE["turn"])
         side = -side
         if i in (0, len(gz) - 1):
             dx = 0.0
@@ -457,6 +488,7 @@ def bake(cfg, tdir, odir):
     start, finish = (ln["start"], ln["finish"]) if "start" in ln else search_chord(cfg, dtm)
     fr = Frame(start, finish)
     zf = fr.zf
+    size_for(zf, cfg.get("rules", {}))
 
     # ---- far field (surround DEM, aligned to the lidar on open ground, lidar itself where there is cover)
     n = FAR["n"]
@@ -483,7 +515,7 @@ def bake(cfg, tdir, odir):
     far = np.where(wl > 0, far + wl * (lid - far), far).astype(np.float32)
 
     # ---- 1 m work grid in the course frame
-    wx0, wz0, wnx, wnz = -1100.0, -500.0, 2201, 2801
+    wx0, wz0, wnx, wnz = NEAR["x0"], NEAR["z0"], 2 * NEAR["nx"] - 1, 2 * NEAR["nz"] - 1
     WX, WZ = np.meshgrid(wx0 + np.arange(wnx), wz0 + np.arange(wnz))
     ground = dtm(*fr.world(WX, WZ))
     far_w = sample(far, WX, WZ, FAR["x0"], FAR["z0"], FAR["cell"]).astype(np.float32)
@@ -548,15 +580,18 @@ def bake(cfg, tdir, odir):
     ly = H(xc, ZL)
     grade = np.gradient(ly) / ds
     feat = cfg.get("features", {})
-    gates, fork_i, kickers, dz3, lips = place_features(grade, xc, zf, int(feat.get("kickers", 5)))
+    gates, fork_i, kickers, dz3, lips = place_features(grade, xc, zf, int(feat.get("kickers", 5)), len(feat["drop_names"]))
     drops = [dict(z=round(z, 1), h=h_, L=20, name=nm) for z, h_, nm in
-             zip(dz3, feat.get("drop_heights", [1.4, 1.9, 2.6]), feat["drop_names"])]
+             zip(dz3, feat.get("drop_heights", [1.4, 1.9, 2.6, 2.2, 2.6]), feat["drop_names"])]
 
     # ---- trees
+    tl_rel = float(cfg["snow"]["treeline"]) - ref
+    nisl = int(round(17 * zf / 1450)) if zf > 1560 else 17
     TE, TN, Th, roof_m2 = detect_trees(dtm, dsm)
     TE, TN, Th, unknown_km2 = fill_unknown(TE, TN, Th, dtm, dsm, rng)
     tx, tz = fr.local(TE, TN)
-    k = (tx > NEAR["x0"] + 4) & (tx < -NEAR["x0"] - 4) & (tz > NEAR["z0"] + 4) & (tz < 2296)
+    k = (tx > NEAR["x0"] + 4) & (tx < -NEAR["x0"] - 4) & (tz > NEAR["z0"] + 4) & (tz < near_end() - 4)
+    k &= H(np.clip(tx, -1090, 1090), np.clip(tz, NEAR["z0"] + 9, near_end() - 9)) < tl_rel + 60   # above the tree line it was a boulder or a mast
     tx, tz, Th = tx[k], tz[k], Th[k]
     lat = np.abs(tx - xcf(tz))
     hwt = np.interp(tz, ZL, hw)
@@ -570,15 +605,17 @@ def bake(cfg, tdir, odir):
                      (tz > 130) & (tz < zf - 40) & (Th < 12))[0]
     chosen = []
     for i in rng.permutation(isl):
-        if all(abs(tz[i] - tz[j]) > 38 for j in chosen) and len(chosen) < 18:
+        if all(abs(tz[i] - tz[j]) > 38 for j in chosen) and len(chosen) < nisl + 1:
             chosen.append(i)
     keep = ~(inside_c | near_line)
     keep[chosen] = True
     ix, iz, ih = [], [], []
     for z in rng.permutation(np.arange(140.0, zf - 40, 9.0)):      # plant islands if the forest gave too few
-        if len(chosen) + len(ix) >= 17:
+        if len(chosen) + len(ix) >= nisl:
             break
         if ((z > kz - 27) & (z < kz + 50)).any() or any(abs(z - a) < 38 for a in list(tz[chosen]) + iz):
+            continue
+        if float(np.interp(z, ZL, ly)) > tl_rel:       # nothing grows here
             continue
         h_ = float(np.interp(z, ZL, hw))
         for s in rng.permutation([-1.0, 1.0]):
@@ -672,7 +709,7 @@ def bake(cfg, tdir, odir):
     river = round(float(np.percentile(far_rel[np.hypot(fxx, fzz - zf) < 4500], 2.0)))
     lt = cfg["light"]
     lines = [f"# {cfg['name']}: written by bake_course.py, do not edit by hand",
-             f"id {cid}", f"name {cfg['name']}", f"place {cfg['place']}", f"finish {zf:.0f}", f"fork {fork_i}",
+             f"id {cid}", f"name {cfg['name']}", f"place {cfg['place']}", f"level {cfg.get('level', 'Medium')}", f"finish {zf:.0f}", f"fork {fork_i}",
              f"sun {lt['sun'][0]} {rel(lt['sun'][1])}", f"sunfar {lt['sunfar'][0]} {rel(lt['sunfar'][1])}",
              f"river {river}", f"treeline {treeline:.0f}", f"fog {river + 1000}"]
     lines += [f"gate {g['z']:.1f} {g['dx']:.2f}" for g in gates]
@@ -748,28 +785,28 @@ def validate(near, far, xc, hw, trees, rocks, gates, fork_i, kickers, drops, zf,
     lat = np.abs(tx - xcf(tz))
     on = (tz > -25) & (tz < zf + 140)
     lx = line_through_gates(tz, gates, xcf)
-    dline = float(np.abs(tx - lx)[on].min())
+    dline = float(np.abs(tx - lx)[on].min()) if on.any() else 99.0
     inside = int((on & (lat < np.interp(tz, ZL, hw) + 1.5)).sum())
     jt = sum(int(((tz > l) & (tz < l + 45) & (lat < np.interp(tz, ZL, hw) - 4)).sum()) for l in lips)
     # seam between near and far along the near border
     ex = np.linspace(-1100, 1100, 500)
-    ez = np.linspace(-500, 2300, 500)
+    ez = np.linspace(-500, near_end(), 500)
     bx = np.concatenate((ex, ex, ex * 0 - 1100, ex * 0 + 1100))
-    bz = np.concatenate((ez * 0 - 500, ez * 0 + 2300, ez, ez))
+    bz = np.concatenate((ez * 0 - 500, ez * 0 + near_end(), ez, ez))
     seam = float(np.abs(H(bx, bz) - sample(far.astype(np.float64), bx, bz, FAR["x0"], FAR["z0"], FAR["cell"])).max())
     med, mx = float(np.median(cross)), float(cross.max())
-    c = [("z of finish (m)", float(zf), "1400..1500", 1400 <= zf <= 1500),
+    c = [("z of finish (m)", float(zf), "1000..3000", 1000 <= zf <= 3000),
          ("max |xc| (m)", float(np.abs(xc).max()), "<= 100", np.abs(xc).max() <= 100),
          ("max |dxc/dz|", float(np.abs(dx).max()), "<= 0.28", np.abs(dx).max() <= .28),
          ("min plan radius (m)", radius, ">= 70", radius >= 70),
          ("half width range (m)", f"{hw.min():.1f}..{hw.max():.1f}", "8.5..14", hw.min() >= 8.49 and hw.max() <= 14.01),
          ("median |cross slope| in corridor", med, "< 0.05", med < .05),
          ("max |cross slope| in corridor", mx, "< 0.16", mx < .16),
-         ("steepest 10 m grade", float(g10.min()), ">= -0.75", g10.min() >= -.75),
+         ("steepest 10 m grade", float(g10.min()), ">= -0.90", g10.min() >= -.90),
          ("start pad grade, z -10..8", pad, "-0.12..-0.05", -.12 <= pad <= -.05),
-         ("flattest 10 m grade (after the pad)", float(run10.max()), "<= -0.12", run10.max() <= -.12),
+         ("flattest 10 m grade (after the pad)", float(run10.max()), f"<= {RULE['grade'][1] + .07:.2f}", run10.max() <= RULE["grade"][1] + .07),
          ("min vertical radius over 10 m (m)", vr, ">= 60", vr >= 60),
-         ("gates", len(gates), "21..24", 21 <= len(gates) <= 24),
+         ("gates", len(gates), f"{GATES_N[0]}..{GATES_N[1]}", GATES_N[0] <= len(gates) <= GATES_N[1]),
          ("first gate z", float(gz[0]), "about 60", 50 <= gz[0] <= 75),
          ("last gate to finish (m)", float(zf - gz[-1]), "<= 25", 0 <= zf - gz[-1] <= 25),
          ("gate spacing (m)", f"{sp.min():.0f}..{sp.max():.0f}", "35..105", sp.min() >= 35 and sp.max() <= 105),
@@ -777,13 +814,13 @@ def validate(near, far, xc, hw, trees, rocks, gates, fork_i, kickers, drops, zf,
          ("gate inside a kicker's -14..+12 m", str(gate_near), "False", not gate_near),
          ("gates in the air or on a landing", flying, "0", flying == 0),
          ("turn at the first gate after a jump, |dx|", after, "<= 2.5", after <= 2.5),
-         ("kickers", len(kickers), "5..6", 5 <= len(kickers) <= 6),
-         ("flattest landing grade, 45 m after lip", land, "<= -0.30", land <= -.30),
+         ("kickers", len(kickers), "4..14", 4 <= len(kickers) <= 14),
+         ("flattest landing grade, 45 m after lip", land, f"<= {RULE['landing'] + .01:.2f}", land <= RULE["landing"] + .01),
          ("tightest radius at a jump (m)", float(1 / max(straight, 1e-9)), ">= 110", straight <= 1 / 110),
          ("fork gate index", fork_i, "pair follows", 0 <= fork_i < len(gates)),
-         ("drops", len(drops), "3", len(drops) == 3),
+         ("drops", len(drops), "3..5", 3 <= len(drops) <= 5),
          ("nearest tree to gate line (m)", dline, ">= 4.5", dline >= 4.5),
-         ("tree islands in corridor", inside, "15..20", 15 <= inside <= 20),
+         ("tree islands in corridor", inside, "<= 40", inside <= 40),
          ("trees in the middle of a landing", jt, "0", jt == 0),
          ("max near/far step at border (m)", seam, "< 3", seam < 3)]
     extra = dict(length=float(s[-1]), drop=float(y[0] - y[-1]), gmin=float(g10.min()), gmax=float(g10.max()))
@@ -804,7 +841,7 @@ def render(r, out):
     xcf = lambda z: np.interp(z, ZL, xc)
 
     # plan
-    ext = [-1100, 1100, -500, 2300]
+    ext = [-1100, 1100, -500, near_end()]
     hs = LightSource(315, 45).hillshade(near, dx=2, dy=2)
     fig, ax = plt.subplots(1, 2, figsize=(18, 13), dpi=100, gridspec_kw=dict(width_ratios=[1.3, 1]))
     for a, (xl, zl, s) in zip(ax, [((-600, 600), (-200, 1800), .6), ((-160, 160), (-80, 800), 5)]):

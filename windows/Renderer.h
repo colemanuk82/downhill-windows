@@ -561,7 +561,7 @@ struct Renderer {
         base.shP = {stride, mx(ext, stride + 6), 700, ext / 4096};
         for (int k = 0; k < n; k++) {
             float ak = lo + (k + .5f) * stride, bz = 0, be = 1e9f;
-            for (float z = -80; z < 1600; z += 1) {
+            for (float z = -80; z < W->zRun() + 25; z += 1) {
                 float d = std::fabs(dot(v3(W->xc(z), W->H(W->xc(z), z), z), A) - ak);
                 if (d < be) {
                     be = d;
@@ -641,6 +641,7 @@ struct Renderer {
         r.setRenderPipelineState(pShade);
         r.setVertexBuffer(bs, 0, 0);
         r.setVertexBytes(&A, sizeof A, 1);
+        r.setVertexBytes(&w->G, sizeof w->G, 2);
         r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, sh.size());
         r.endEncoding();
         cb.generateMipmaps(tImA);
@@ -729,7 +730,7 @@ struct Renderer {
             for (auto& t : W->nearT)
                 add(t, (std::fabs(t.x - W->xc(t.z)) < 27 ? L0 : L1) + t.var);
             for (auto& t : W->farT)
-                if (t.z < 1600 && std::fabs(t.x - W->xc(t.z)) < 100)
+                if (t.z < W->zRun() + 25 && std::fabs(t.x - W->xc(t.z)) < 100)
                     add(t, L1 + t.var);
             for (auto& t : W->rocks)
                 add(t, R0 + t.var);
@@ -1349,11 +1350,12 @@ struct Renderer {
         {
             r.setRenderPipelineState(PL.far);
             r.setVertexBuffer(bFarV, 0, 1);
+            r.setFragmentBytes(&G, sizeof G, 1);
             r.setFragmentTexture(tFC, 0);
             r.setFragmentTexture(tFb, 1);
             const int SC = COLS / SECT;
             const FarLod& L = farLod[ql.farLod];
-            float rin = .90f * mn(mn(-F.clip.x, F.clip.x + F.clip.z), mn(PCZ - F.clip.y, F.clip.y + F.clip.z - PCZ));
+            float rin = .90f * mn(mn(-F.clip.x, F.clip.x + F.clip.z), mn(W->G.pcz - F.clip.y, F.clip.y + F.clip.z - W->G.pcz));
             int b0 = rin > 200 ? std::max(0, std::min(L.bands - 1, (int)(ringV(rin) * (ROWS - 1) / L.rs) - 1))
                                : 0; // rings wholly under the near terrain are never sent
             const size_t per = (SC / L.cs) * 6, ic = (L.bands - b0) * per,
@@ -1363,7 +1365,7 @@ struct Renderer {
                 for (int a = 0; a < 5 && !on; a++)
                     for (float rad : {900.f, 2500.f, 8000.f, 40000.f}) {
                         float an = ((k + a * .25f) / SECT - .5f) * 2 * PI;
-                        if (vis(rad * std::sin(an), PCZ + rad * std::cos(an), 90 + rad * .04f)) {
+                        if (vis(rad * std::sin(an), W->G.pcz + rad * std::cos(an), 90 + rad * .04f)) {
                             on = true;
                             break;
                         }

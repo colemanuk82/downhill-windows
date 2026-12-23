@@ -1,0 +1,45 @@
+# Zermatt: written by bake_course.py, do not edit by hand
+id zermatt
+name Zermatt
+place Valais, Switzerland
+level Expert
+finish 1700
+fork 4
+sun 13 65.0
+sunfar 21 75.0
+river -1347
+treeline -1125
+fog -347
+gate 60.0 0.00
+gate 108.0 -4.80
+gate 155.0 2.00
+gate 267.0 -1.50
+gate 306.0 5.00
+gate 421.0 -1.50
+gate 495.0 2.00
+gate 607.0 -1.50
+gate 667.0 5.00
+gate 727.0 -3.60
+gate 786.0 4.20
+gate 845.0 -2.00
+gate 957.0 1.50
+gate 1015.0 -5.00
+gate 1073.0 3.60
+gate 1131.0 -4.20
+gate 1188.0 4.80
+gate 1245.0 -2.00
+gate 1357.0 1.50
+gate 1437.0 -2.00
+gate 1549.0 1.50
+gate 1618.0 -4.80
+gate 1686.0 0.00
+kick 170.0 0.0 1.35 12 3.4
+kick 324.0 5.0 1.5 12 3.0
+kick 324.0 -5.6 2.3 14 2.6
+kick 1260.0 0.0 1.8 13 3.4
+drop 510.0 1.8 20 HORN ROLL
+drop 860.0 2.4 20 BLACK STEP
+drop 1452.0 3.0 20 THE PLUNGE
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

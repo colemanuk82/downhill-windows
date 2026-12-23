@@ -1,0 +1,42 @@
+# Zermatt: steep rock and snow below the Matterhorn.
+id = "zermatt"
+name = "Zermatt"
+place = "Valais, Switzerland"
+level = "Expert"
+
+[source]
+dtm = "swissalti3d_*.tif"
+dsm = "swisssurface3d-raster_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]
+start = [2616592.0, 1092626.0]
+finish = [2617894.3, 1093718.7]
+half_width = [[-20, 10], [425, 8.5], [850, 10.5], [1275, 9.0], [1700, 14]]
+
+[rules]                       # what this level allows; see README.md
+grade = [-0.8, -0.24]
+landing = -0.38
+kick = 1.0
+turn = 1.2
+air = 72
+
+[snow]
+treeline = 2250
+
+[light]
+sun = [13, 115]
+sunfar = [21, 125]
+
+[features]
+drop_names = ["HORN ROLL", "BLACK STEP", "THE PLUNGE"]
+drop_heights = [1.8, 2.4, 3.0]
+kickers = 5
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]

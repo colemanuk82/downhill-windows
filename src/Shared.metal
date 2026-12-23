@@ -26,9 +26,9 @@ struct alignas(16) F4 {
 #define NC 5        // course table: 0 height  1 centre x  2 half width  3 left bank  4 right bank
 #define FZS 1100.0f // the eroded range sits this much further down-valley than in its own frame
 #define FARZ(g) ((g).rnx > 0 ? 0.0f : FZS) // a surveyed range is already where it belongs
-#define PCZ 450.0f  // centre of the polar sheet that carries the distant world
+#define PCZ g.pcz  // centre of the polar sheet that carries the distant world
 #define NEARZ 0.08f
-#define MAXTILE 14
+#define MAXTILE 24
 #define TRAIL_N 2048
 #define TRAIL_C 0.04f
 #define TRAIL_MIPS 5 // levels kept fresh below the base
@@ -48,7 +48,7 @@ struct alignas(16) F4 {
 #define SDX0 -1160.0f // shade cast by the outer forest, one map over our own mountain
 #define SDZ0 -110.0f
 #define SDW 2320.0f
-#define SDH 2780.0f
+#define SDH(g) ((g).zFar + 130.0f)
 
 struct Geo {
     float z0, dz;
@@ -65,7 +65,7 @@ struct Geo {
     int rofs, rnx, rnz;
     float rx0, rz0, rcell;
     float lo, span;                       // range of heights in the far map
-    float river, treeline, pad3, pad4;    // heights that decide what grows and what freezes
+    float river, treeline, zFar, pcz;    // heights that decide what grows and what freezes; how far down the forest is planted; middle of the polar sheet
 };
 
 // Each tile collects a conservative superset of possible ray hits in primitive order.

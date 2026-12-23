@@ -3,6 +3,7 @@
 id = "bruson"
 name = "Bruson"
 place = "Valais, Switzerland"
+level = "Medium"
 
 [source]                      # globs are relative to --terrain
 dtm = "swissalti3d_2024_*.tif"                    # bare ground, projected metres (the course frame uses its CRS)

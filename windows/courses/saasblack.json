@@ -1,0 +1,275 @@
+{
+ "name": "Saas Black",
+ "theta": 0.5235922467951264,
+ "E0": 2633564.0,
+ "N0": 1102424.0,
+ "start_height": 3664.91357421875,
+ "z_finish": 2600.0,
+ "gates": [
+  {
+   "z": 60.0,
+   "dx": 0.0
+  },
+  {
+   "z": 108.0,
+   "dx": -4.4
+  },
+  {
+   "z": 155.0,
+   "dx": 2.0
+  },
+  {
+   "z": 257.0,
+   "dx": -1.5
+  },
+  {
+   "z": 316.0,
+   "dx": 3.3
+  },
+  {
+   "z": 375.0,
+   "dx": -3.85
+  },
+  {
+   "z": 433.0,
+   "dx": 4.4
+  },
+  {
+   "z": 491.0,
+   "dx": -2.75
+  },
+  {
+   "z": 549.0,
+   "dx": 2.0
+  },
+  {
+   "z": 651.0,
+   "dx": -1.5
+  },
+  {
+   "z": 694.0,
+   "dx": 5.0
+  },
+  {
+   "z": 799.0,
+   "dx": -1.5
+  },
+  {
+   "z": 846.0,
+   "dx": 2.75
+  },
+  {
+   "z": 893.0,
+   "dx": -2.0
+  },
+  {
+   "z": 995.0,
+   "dx": 1.5
+  },
+  {
+   "z": 1042.0,
+   "dx": -3.85
+  },
+  {
+   "z": 1089.0,
+   "dx": 2.0
+  },
+  {
+   "z": 1191.0,
+   "dx": -1.5
+  },
+  {
+   "z": 1235.0,
+   "dx": 2.0
+  },
+  {
+   "z": 1337.0,
+   "dx": -1.5
+  },
+  {
+   "z": 1392.0,
+   "dx": 3.85
+  },
+  {
+   "z": 1446.0,
+   "dx": -2.0
+  },
+  {
+   "z": 1549.0,
+   "dx": 1.5
+  },
+  {
+   "z": 1629.0,
+   "dx": -2.0
+  },
+  {
+   "z": 1731.0,
+   "dx": 1.5
+  },
+  {
+   "z": 1773.0,
+   "dx": -2.0
+  },
+  {
+   "z": 1875.0,
+   "dx": 1.5
+  },
+  {
+   "z": 1941.0,
+   "dx": -2.75
+  },
+  {
+   "z": 2007.0,
+   "dx": 2.0
+  },
+  {
+   "z": 2109.0,
+   "dx": -1.5
+  },
+  {
+   "z": 2177.0,
+   "dx": 3.85
+  },
+  {
+   "z": 2245.0,
+   "dx": -2.0
+  },
+  {
+   "z": 2347.0,
+   "dx": 1.5
+  },
+  {
+   "z": 2389.0,
+   "dx": -2.0
+  },
+  {
+   "z": 2491.0,
+   "dx": 1.5
+  },
+  {
+   "z": 2539.0,
+   "dx": -3.85
+  },
+  {
+   "z": 2586.0,
+   "dx": 0.0
+  }
+ ],
+ "fork_gate": 10,
+ "kickers": [
+  {
+   "z": 170.0,
+   "dx": 0.0,
+   "h": 1.35,
+   "L": 12,
+   "hw": 3.4
+  },
+  {
+   "z": 712.0,
+   "dx": 5.0,
+   "h": 1.5,
+   "L": 12,
+   "hw": 3.0
+  },
+  {
+   "z": 712.0,
+   "dx": -5.6,
+   "h": 2.3,
+   "L": 14,
+   "hw": 2.6
+  },
+  {
+   "z": 908.0,
+   "dx": 0.0,
+   "h": 1.8,
+   "L": 13,
+   "hw": 3.4
+  },
+  {
+   "z": 1104.0,
+   "dx": 0.0,
+   "h": 1.9,
+   "L": 13,
+   "hw": 3.2
+  },
+  {
+   "z": 1644.0,
+   "dx": 0.0,
+   "h": 2.2,
+   "L": 14,
+   "hw": 3.0
+  },
+  {
+   "z": 1788.0,
+   "dx": 0.0,
+   "h": 2.3,
+   "L": 14,
+   "hw": 3.0
+  },
+  {
+   "z": 2022.0,
+   "dx": 0.0,
+   "h": 2.2,
+   "L": 14,
+   "hw": 3.0
+  },
+  {
+   "z": 2404.0,
+   "dx": 0.0,
+   "h": 2.3,
+   "L": 14,
+   "hw": 3.0
+  }
+ ],
+ "drops": [
+  {
+   "z": 564.0,
+   "h": 1.6,
+   "L": 20,
+   "name": "HIGH FALL"
+  },
+  {
+   "z": 1250.0,
+   "h": 2.0,
+   "L": 20,
+   "name": "SERAC"
+  },
+  {
+   "z": 1462.0,
+   "h": 2.4,
+   "L": 20,
+   "name": "GREY WALL"
+  },
+  {
+   "z": 2260.0,
+   "h": 2.8,
+   "L": 20,
+   "name": "THE CHUTE"
+  }
+ ],
+ "stats": {
+  "length_m": 2630.1606393165384,
+  "drop_m": 1123.614568638156,
+  "grade_min": -0.7236672900552554,
+  "grade_max": -0.07808636333558387,
+  "trees": 651,
+  "trees_before_cap": 651,
+  "tree_cap_radius_m": null,
+  "islands_real": 0,
+  "islands_planted": 0,
+  "rocks": 782,
+  "near_quant_err_m": 0.015190348029136658,
+  "far_quant_err_m": 0.030281513929367065,
+  "far_bare_above_treeline": 0.3599498749106948,
+  "coarse_offset_m": 1.016357421875,
+  "roof_area_removed_m2": 6516655,
+  "file_bytes": 17014368,
+  "canopy_unknown_km2": 0.0
+ },
+ "notes": "Where the surface model has holes, trees are borrowed statistically from known forest at a like altitude (see stats.canopy_unknown_km2).",
+ "attribution": [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+ ]
+}

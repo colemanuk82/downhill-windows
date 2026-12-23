@@ -72,7 +72,7 @@ struct UI {
             else {
                 for (uint32_t c = 32; c < 127; c++)
                     cs.push_back(c);
-                for (const char* c = "←→↑↓·–’×"; *c;)
+                for (const char* c = "←→↑↓·–’×ÀÂÄÇÈÉÊÔÖÜàâäçèéêëîïôöùûü"; *c;)
                     cs.push_back(next(c));
             }
             for (uint32_t ch : cs) {

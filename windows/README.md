@@ -67,7 +67,7 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | Option | What it does |
 | --- | --- |
 | `--test` | Deterministic physics self-test. No GPU and no audio. Exits non-zero on failure. |
-| `--course ID` | Starts on, or tests, that mountain: `halden`, `bruson`. |
+| `--course ID` | Starts on, or tests, that mountain: `halden`, `grindelwald`, `ladole`, `bruson`, `saasblue`, `saasblack`, `zermatt`. |
 | `--proof DIR` | Writes offscreen PNG frames of the real game to `DIR`, then GPU timings on stderr. |
 | `--bench`, `--bench-hd`, `--bench-4k` | 360 live-paced ticks down the course with no window, at 1920x1080 for `--bench-hd` and 3840x2160 for `--bench-4k`. |
 | `--ride-bench N` | Rides for N seconds in a window and reports presentation times. Add `--fullscreen` for full screen, or `--behind` to stay under other windows and off the keyboard. |

@@ -15,6 +15,8 @@ The DTM should reach about 1.1 km either side of the run; beyond its edge the co
 | key | meaning |
 |---|---|
 | `id`, `name`, `place` | file name and on-screen names |
+| `level` | `Easy`, `Medium`, `Hard` or `Expert`. Shown in the game, and sorts the list |
+| `rules.*` | what the level allows; see TRACKS.md. Leave out for Medium |
 | `seed` | optional random seed |
 | `source.dtm`, `.dsm`, `.coarse` | file globs, relative to `--terrain` |
 | `source.epsg` | CRS of the DTM and DSM |
@@ -24,7 +26,7 @@ The DTM should reach about 1.1 km either side of the run; beyond its edge the co
 | `line.half_width` | `[z, metres]` pairs, 8.5 to 14 |
 | `snow.treeline` | absolute height in metres |
 | `light.sun`, `light.sunfar` | `[elevation, compass bearing]`; let it rake across the run |
-| `features.drop_names` | three, capitals, two words at most |
+| `features.drop_names` | three to five, capitals, two words at most |
 | `features.drop_heights` | wind lip heights, 1.2 to 2.6 |
 | `features.kickers` | kicker sites wanted (the second is the twin pair); fewer are placed if the ground has no room |
 | `credits.lines` | attribution printed by the game |

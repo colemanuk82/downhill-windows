@@ -1,0 +1,42 @@
+# Saas Glacier: open high glacier.
+id = "saasblue"
+name = "Saas Glacier"
+place = "Valais, Switzerland"
+level = "Medium"
+
+[source]
+dtm = "swissalti3d_*.tif"
+dsm = "swisssurface3d-raster_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]
+start = [2634601.0, 1101503.0]
+finish = [2635087.2, 1104260.5]
+half_width = [[-20, 13.5], [700, 12.0], [1400, 14.0], [2100, 12.5], [2800, 14]]
+
+[rules]                       # what this level allows; see README.md
+grade = [-0.52, -0.1]
+landing = -0.22
+kick = 1.0
+turn = 1.0
+air = 43
+
+[snow]
+treeline = 2250
+
+[light]
+sun = [14, 70]
+sunfar = [22, 80]
+
+[features]
+drop_names = ["NEVE ROLL", "ICE STEP", "MORAINE", "FEE EDGE"]
+drop_heights = [1.4, 1.7, 1.9, 2.4]
+kickers = 9
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]

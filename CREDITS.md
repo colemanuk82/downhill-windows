@@ -6,11 +6,11 @@
 
 ## The fork
 
-The Windows port, DLSS and Frame Generation, the course format, the terrain tools and the Bruson track were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
+The Windows port, DLSS and Frame Generation, the course format, the terrain tools and the six Swiss tracks were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
 
 ## Terrain
 
-Bruson is built from these, both modified:
+The six Swiss tracks are built from these, both modified:
 
 - **swissALTI3D and swissSURFACE3D Raster**: ©swisstopo. [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
 - **Copernicus GLO-30**: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
