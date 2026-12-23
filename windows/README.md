@@ -30,6 +30,8 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Action | Key |
 | --- | --- |
 | Change mountain, on the title screen | Left and right arrows |
+| Balance on a rail | Left and right arrows |
+| Slide a rail instead of grinding it | Hold the down arrow as you land on it |
 | Full screen | F11 or Alt+Enter |
 | Cycle DLSS mode | F2 |
 | Frame Generation on or off | F3 |
@@ -67,7 +69,7 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | Option | What it does |
 | --- | --- |
 | `--test` | Deterministic physics self-test. No GPU and no audio. Exits non-zero on failure. |
-| `--course ID` | Starts on, or tests, that mountain: `halden`, `grindelwald`, `ladole`, `bruson`, `saasblue`, `saasblack`, `zermatt`. |
+| `--course ID` | Starts on, or tests, that mountain: `halden`, `grindelwald`, `ladole`, `bruson`, `saasblue`, `saasblack`, `zermatt`, `lantern`, `amberwood`, `gulch`, `scrapyard`, `moonpipe`, `skyhook`. |
 | `--proof DIR` | Writes offscreen PNG frames of the real game to `DIR`, then GPU timings on stderr. |
 | `--bench`, `--bench-hd`, `--bench-4k` | 360 live-paced ticks down the course with no window, at 1920x1080 for `--bench-hd` and 3840x2160 for `--bench-4k`. |
 | `--ride-bench N` | Rides for N seconds in a window and reports presentation times. Add `--fullscreen` for full screen, or `--behind` to stay under other windows and off the keyboard. |

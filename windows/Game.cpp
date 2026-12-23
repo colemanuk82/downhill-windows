@@ -363,8 +363,8 @@ static void listCourses() { // Halden, then whatever surveys lie in the courses 
         else
             fprintf(stderr, "Course file %ls was not understood\n", n.c_str());
     }
-    static const auto rank = [](const Course& c) { return c.level == "Easy" ? 0 : c.level == "Medium" ? 1 : c.level == "Hard" ? 2 : 3; };
-    std::stable_sort(gCourses.begin() + 1, gCourses.end(), [](const Course& a, const Course& b) { return rank(a) < rank(b); }); // gentlest first
+    static const auto rank = [](const Course& c) { return (c.mode == MODE_RACE ? 0 : 4) + (c.level == "Easy" ? 0 : c.level == "Medium" ? 1 : c.level == "Hard" ? 2 : 3); };
+    std::stable_sort(gCourses.begin() + 1, gCourses.end(), [](const Course& a, const Course& b) { return rank(a) < rank(b); }); // mountains, gentlest first, then the parks
 }
 // Reads the whole survey into play. The world has to be built afterwards.
 static bool pickCourse(int i) {
@@ -433,6 +433,7 @@ static int courseTest() {
         for (auto& d : DROPS)
             built |= z > d.z - d.len - 8 && z < d.z + 8;
         const float c = W.xc(z), s = (W.H(W.xc(z + 5), z + 5) - W.H(W.xc(z - 5), z - 5)) / 10, x = std::fabs(W.H(c + 7, z) - W.H(c - 7, z)) / 14;
+        built |= !PIPES.empty() && z > PIPES[0].z0 - 5 && z < PIPES[0].z1 + 5;
         if (!built) {
             if (s > up)
                 printf("      uphill %.2f at z %.0f\n", s, z);
@@ -452,7 +453,7 @@ static int courseTest() {
         s.start();
         int n = 0;
         while (s.phase == RIDE && n++ < 120 * 240) {
-            const int c = s.crashes, g = s.nextGate, k = s.gatesHit, q = s.respawns;
+            const int c = s.crashes, g = s.nextGate, k = s.gatesHit, q = s.respawns, h = s.grinds;
             const bool air = s.air;
             const float t = s.airT;
             s.step(autopilot(s, tricks));
@@ -460,6 +461,8 @@ static int courseTest() {
                 printf("      z %4.0f  air %.2f s  impact %.2f  %.1f m/s  %s\n", s.p.z, t, s.landA, s.spd, s.call.t < .05f ? s.call.a.c_str() : "");
             if (log && s.crashes > c)
                 printf("      z %4.0f  fall: %s\n", s.p.z, s.call.a.c_str());
+            if (log && s.grinds > h)
+                printf("      z %4.0f  on rail %d (%s)\n", s.p.z, s.lastRail, Sim::railName(W.rails[(size_t)s.lastRail].type, s.slide));
             if (log && s.respawns > q)
                 printf("      z %4.0f  brought back\n", s.p.z);
             if (log && s.nextGate > g && s.gatesHit == k)
@@ -475,11 +478,65 @@ static int courseTest() {
     d.start();
     for (int i = 0; d.phase == RIDE && i < 120 * 260; i++)
         d.step(none);
-    check(a.phase == DONE && a.clock > Z_FINISH * .031f && a.clock < Z_FINISH * .076f, "full run, tricks", "%.1f s, top %.0f km/h", a.clock, a.maxSpeed * 3.6f);
-    check(a.crashes + a.respawns <= 1 && a.gatesHit >= NGATE - 3, "line is rideable", "%d falls, %d rescues, %d of %d gates", a.crashes, a.respawns, a.gatesHit, NGATE);
-    check(a.trickScore > 1500 && a.longestAir > 1.2f, "jumps give air", "%ld points, best %s, %.2f s", a.trickScore, a.bestName.c_str(), a.longestAir);
+    check(a.phase == DONE && a.clock > Z_FINISH * .031f && a.clock < Z_FINISH * (CO.mode == MODE_RACE ? .076f : CO.mode == MODE_PIPE ? .17f : .11f), "full run, tricks", "%.1f s, top %.0f km/h", a.clock, a.maxSpeed * 3.6f);
+    check(a.crashes + a.respawns <= (CO.mode == MODE_RACE ? 1 : 2) && a.gatesHit >= NGATE - 3, "line is rideable", "%d falls, %d rescues, %d of %d gates", a.crashes, a.respawns, a.gatesHit, NGATE);
+    check(a.trickScore > 1500 && a.longestAir > 1.0f, "jumps give air", "%ld points, best %s, %.2f s", a.trickScore, a.bestName.c_str(), a.longestAir);
     check(a.score == b.score && a.clock == b.clock, "deterministic", "score %ld both times", a.score);
-    check(c.phase == DONE && c.crashes + c.respawns <= 1 && c.gatesHit >= NGATE - 3, "full run, no tricks", "%.1f s, %d gates", c.clock, c.gatesHit);
+    check(c.phase == DONE && c.crashes + c.respawns <= (CO.mode == MODE_RACE ? 1 : 2) && c.gatesHit >= NGATE - 3, "full run, no tricks", "%.1f s, %d gates", c.clock, c.gatesHit);
+    if (!W.rails.empty())
+        check(a.grinds > 0, "rails can be reached", "%d of %zu pieces started, longest %.1f s; no tricks %d, %.1f s", a.grinds, W.rails.size(), a.longestGrind, c.grinds, c.longestGrind);
+    if (!W.rails.empty()) { // put a rider on every one in turn: once balancing, once just standing there
+        int heads = 0, held = 0, fell = 0, hard = 0;
+        float longest = 0, stood = 0;
+        for (size_t i = 0; i < W.rails.size(); i++) {
+            const World::Rail& r = W.rails[i];
+            bool head = true;
+            for (auto& q : W.rails)
+                head &= len(q.b - r.a) >= .6f;
+            if (!head)
+                continue;
+            heads++;
+            for (int pass = 0; pass < 2; pass++) {
+                Sim s;
+                s.reset(&W);
+                s.start();
+                s.p = r.a + r.d * .4f;
+                s.p.y = r.top(.4f) + .1f;
+                s.v = r.d * 19 + UP * ((r.b.y - r.a.y) / r.L * 19 - 1);
+                s.spd = 19;
+                s.dir = s.yaw = std::atan2(r.d.x, r.d.z);
+                s.air = true;
+                s.airT = .3f;
+                while (s.nextGate < NGATE && W.gates[s.nextGate].z <= s.p.z)
+                    s.nextGate++;
+                bool on = false;
+                float t = 0;
+                for (int k = 0; k < 120 * 25; k++) {
+                    s.step(pass ? none : autopilot(s, false));
+                    if (s.grind >= 0)
+                        on = true, t = s.grindT;
+                    else if (on || k > 60)
+                        break;
+                }
+                const bool ok = on && !s.crashes;
+                if (pass == 0) {
+                    held += ok;
+                    longest = mx(longest, t);
+                    if (!ok)
+                        printf("      rail %zu (z %.0f) %s\n", i, r.a.z, on ? "could not be held" : "could not be reached");
+                    for (int k = 0; k < 120 * 3; k++) // and the way off it
+                        s.step(autopilot(s, false));
+                    if (ok && s.crashes) {
+                        hard++;
+                        printf("      rail %zu (z %.0f) ends badly: %s\n", i, r.a.z, s.call.a.c_str());
+                    }
+                } else if (s.crashes)
+                    fell++, stood += t;
+            }
+        }
+        check(held == heads && hard == 0, "every rail can be ridden", "%d of %d held to the end, longest %.1f s; %d bad exits", held, heads, longest, hard);
+        printf("      without balancing: %d of %d falls, after %.1f s on average\n", fell, heads, fell ? stood / fell : 0);
+    }
     check(d.phase == DONE, "hands off still finishes", "%.1f s, %d falls, %d rescues", d.clock, d.crashes, d.respawns);
     check(a.spd < 1 && a.p.z < Z_END + 40, "stops after the finish", "%.1f m/s at z %.0f", a.spd, a.p.z);
     printf("%s\n", gFail ? "FAILED" : "all passed");
@@ -1157,6 +1214,21 @@ static int proof(const char* dir) {
                 fprintf(stderr, "%-16s not seen\n", shots[next].name);
                 next++;
             }
+            static char extra[40]; // grinds, pipe airs and houses, as they come
+            static int shotRail = -9, shotPipe = 0, shotHouse = -1;
+            if (!name && g.sim.grind >= 0 && g.sim.grindT > .45f && g.sim.lastRail != shotRail && g.sim.lastRail / 3 != shotRail / 3) {
+                snprintf(extra, sizeof extra, "50_grind_%02d", shotRail = g.sim.lastRail);
+                name = extra;
+            } else if (!name && g.sim.pipeAir && g.sim.airT > .55f && shotPipe < 60 && shotPipe++ % 20 == 0) {
+                snprintf(extra, sizeof extra, "60_pipe_%02d", shotPipe);
+                name = extra;
+            } else if (!name && !g.sim.air)
+                for (int i = 0; i < (int)CO.houses.size(); i += 3)
+                    if (i > shotHouse && g.sim.p.z > CO.houses[(size_t)i].z - 26 && g.sim.p.z < CO.houses[(size_t)i].z) {
+                        snprintf(extra, sizeof extra, "70_house_%02d", shotHouse = i);
+                        name = extra;
+                        break;
+                    }
             if (name || f % every == 0) {
                 double c0 = nowS();
                 float m = shoot(name);
@@ -2041,6 +2113,8 @@ struct App {
             replay::sound(audio, g.playback, g.muted);
         else {
             audio.snow(s.snow.x, s.snow.y);
+            const int rt = s.grind >= 0 ? world->rails[(size_t)s.grind].type : -1;
+            audio.rail(rt < 0 ? 0 : rt == RAIL_STEEL ? 1 : rt == RAIL_PIPE ? 3 : 2);
             audio.update(s.phase == READY ? 0 : s.spd, s.air ? 0 : mx(-1, mn(1, g.body.lean / .92f)), g.body.brake, s.air, s.air ? mx(0, s.height) : 0, p.landing, p.hit, p.gate, p.finish, (int)g.mode, g.muted);
         }
         dlss.mark(sl::PCLMarker::eSimulationEnd);

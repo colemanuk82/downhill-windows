@@ -614,7 +614,7 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
                 Q.N = bump(NT, Q.N, P, 0.045f, 0.75f, 92u);
                 Q.N = bump(NT, Q.N, P, 0.17f, 0.60f * ow(6.0f, fp), 93u);
                 Q.N = bump(NT, Q.N, P, 0.70f, 0.45f * ow(1.4f, fp), 94u);
-                rockMat(Q, P / 13.0f, ss(0.60f, 0.80f, Q.N.y + 0.22f * vn3(NT, P * 0.06f, 91u) + 0.12f * vn3(NT, P * 0.31f, 95u)), NT);
+                rockMat(Q, P / 13.0f, ss(0.50f, 0.92f, Q.N.y + 0.22f * vn3(NT, P * 0.06f, 91u) + 0.12f * vn3(NT, P * 0.31f, 95u) + 0.16f * vn3(NT, P * 1.7f, 98u) * ow(0.6f, fp) + 0.12f * vn3(NT, P * 6.3f, 99u) * ow(0.16f, fp)), NT);
                 k = ss(0.20f, 0.75f, -cn.w + 0.35f * vn3(NT, P * 0.09f, 96u) + 0.15f * vn3(NT, P * 0.4f, 97u));
             } else {
                 Q.N = bump(NT, Q.N, P, 2.1f, 0.65f, 92u);
@@ -1190,8 +1190,31 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
         S.trans = m == M_POLE ? 0.0f : 0.55f;
         S.wrap = 0.2f;
         S.sheen = 0.04f;
-        if (m == M_POLE)
+        if (m == M_POLE) {
             S.alb = in.var > 0.1f ? float3(0.05f, 0.12f, 0.34f) : float3(0.035f, 0.045f, 0.065f);
+        if (m == M_POLE && in.var > 0.3f && in.var < 0.79f) { // the park: brushed steel, a painted deck, a big rusty pipe, timber
+            float3 g = in.P;
+            if (in.var < 0.46f) {
+                S.alb = float3(0.30f, 0.32f, 0.35f) * (0.85f + 0.3f * vn3(NT, g * 9.0f, 120u));
+                S.spec = 0.55f;
+                S.gloss = 60.0f;
+            } else if (in.var < 0.57f) {
+                S.alb = mix(float3(0.62f, 0.045f, 0.020f), float3(0.75f, 0.72f, 0.66f), ss(0.30f, 0.33f, fabs(fract(g.z * 0.42f) - 0.5f)));
+                S.spec = 0.25f;
+                S.gloss = 50.0f;
+            } else if (in.var < 0.66f) {
+                float ru = vn3(NT, g * 1.3f, 121u) + 0.5f * vn3(NT, g * 6.0f, 122u);
+                S.alb = mix(float3(0.055f, 0.20f, 0.19f), float3(0.24f, 0.085f, 0.030f), ss(0.05f, 0.45f, ru));
+                S.spec = 0.16f;
+                S.gloss = 30.0f;
+            } else {
+                float pl = fract(g.y * 3.6f), gr = vn3(NT, float3(g.x * 1.2f, g.y * 14.0f, g.z * 1.2f), 123u);
+                S.alb = float3(0.20f, 0.105f, 0.050f) * (0.75f + 0.45f * gr) * (1.0f - 0.55f * ss(0.90f, 0.98f, pl) * ow(0.06f, fp));
+            }
+        } else if (m == M_POLE && in.var > 0.81f && in.var < 0.88f) { // whitewashed stone
+            S.alb = float3(0.50f, 0.46f, 0.40f) * (0.80f + 0.25f * vn3(NT, in.P * 1.9f, 124u) + 0.15f * vn3(NT, in.P * 7.0f, 125u));
+        }
+        }
         else if (m == M_FLAG) {
             float code = round(in.var * 255.0f);
             bool alt = code >= 128.0f && code < 250.0f;
@@ -1223,6 +1246,8 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
         S.alb * snowAmb(N, 0.42f + 0.25f * hgt) * mix(float3(1.0f), float3(0.86f, 0.93f, 1.0f), S.snow) * (ao * 0.95f);
     if (S.snow > 0.6f && vis > 0.0f && t < 22.0f && m == M_SNOW)
         col += SUNC * glitter(float3(in.P.x, 0.0f, in.P.z + in.P.y), N, normalize(L - rd), fp) * 3.0f * vis;
+    if (m == M_POLE && in.var > 0.9f) // a lit window
+        col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);
     return CoverO{float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f), mask};
 }
 // ---- portraits: every variety of tree, drawn at launch from its finest mesh on eight bearings. Beyond the first few rows the forest is
@@ -1984,6 +2009,11 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
              (st * 0.055f / (gl + 0.010f) * exp(-gl * 8.0f) + 0.10f * exp(-gl * 6.0f));
     }
     v *= 1.0f - U.a.z * r2;
+    if (U.n.w > 0.0f) { // golden hour, dusk or moonlight
+        float y = dot(v, float3(0.2126f, 0.7152f, 0.0722f));
+        float3 g = mix(U.n.xyz, U.m.xyz, ss(0.10f, 1.10f, y));
+        v = mix(v, mix(v, float3(y), U.m.w) * g, U.n.w);
+    }
     float3 o = film(v * U.a.x);
     float lo2 = 1.0f - dot(o, float3(0.2126f, 0.7152f, 0.0722f));
     o *= mix(float3(1.0f), float3(0.93f, 0.99f, 1.07f), lo2 * lo2);

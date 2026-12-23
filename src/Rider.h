@@ -490,7 +490,8 @@ struct CamRig {
         float vy = std::atan2(vv.x, vv.z);
         if (b.speed < 1.5f)
             vy = s.dir;
-        toA(yaw, vy * .92f + b.ant * .06f, 3.4f);
+        const bool tube = W.pipeAt(b.p.x, b.p.z, 3) != nullptr; // in a pipe, look down it and let the rider swing across the picture
+        toA(yaw, tube ? wrapA(vy - W.spineYaw(b.p.z)) * .34f + W.spineYaw(b.p.z) : vy * .92f + b.ant * .06f, tube ? 2.6f : 3.4f);
         float dist = 3.25f + .35f * sp + .42f * airS + .45f * flipA;
         if (s.phase == DONE)
             dist = lrp(dist, 4.1f, sat(s.doneT / 2));

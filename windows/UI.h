@@ -278,7 +278,10 @@ struct UI {
             snprintf(b, sizeof b, "×%.1f", s.mult());
             x += text(MED, x, 110, b, ICE, a) + 14;
         }
-        snprintf(b, sizeof b, "%d of %d gates", s.gatesHit, NGATE);
+        if (s.racing())
+            snprintf(b, sizeof b, "%d of %d gates", s.gatesHit, NGATE);
+        else
+            snprintf(b, sizeof b, s.tricks == 1 ? "%d trick" : "%d tricks", s.tricks);
         text(MED, x, 110, b, WHITE, a);
         snprintf(b, sizeof b, "%d", (int)std::lround(s.spd * 3.6f));
         float kw = text(MED, W - m, 78, "km/h", WHITE, a, 2);
@@ -317,9 +320,22 @@ struct UI {
             quad(x0 - 4, 814, lw + 8, 13, INK, a * .80f, 0, 6.5f);
             quad(x0, 818, mx(5, lw * s.load), 5, s.load > .98f ? ICE : WHITE, a, 0, 2.5f);
         } // the crouch filling up
+        if (riding && s.grind >= 0) { // balance: keep the marker off the ends
+            const float w = 300, x0 = (W - w) * .5f, y0 = 786, k = std::fabs(s.bal), hot = ss(.45f, .85f, k);
+            snprintf(b, sizeof b, "+%s", Sim::commas(std::lround((120 + s.grindPts) * s.mult() / 10) * 10).c_str());
+            pill(W * .5f, 128, Sim::railName(s.W->rails[(size_t)s.grind].type, s.slide), b, WHITE, ICE, a);
+            quad(x0 - 14, y0 - 15, w + 28, 36, INK, a * .80f, 0, 18);
+            quad(x0, y0, w, 6, WHITE, a * .28f, 0, 3);
+            quad(x0 + w * .28f, y0, w * .44f, 6, ICE, a * .75f, 0, 3);
+            quad(x0, y0, w * .10f, 6, WARM, a * .9f, 0, 3);
+            quad(x0 + w * .90f, y0, w * .10f, 6, WARM, a * .9f, 0, 3);
+            quad(W * .5f - 1, y0 - 5, 2, 16, WHITE, a * .8f, 0);
+            const float mx_ = W * .5f + mx(-1, mn(1, s.bal)) * w * .5f, r = 9 + 3 * hot;
+            quad(mx_ - r, y0 + 3 - r, 2 * r, 2 * r, hot > .5f ? WARM : WHITE, a, 0, r);
+        }
         float lat = 0;
         bool off = false;
-        if (riding && s.nextGate < NGATE) { // the next gate, pointed to only when it has left the picture
+        if (riding && s.racing() && s.grind < 0 && s.nextGate < NGATE) { // the next gate, pointed to only when it has left the picture
             const Gate& rightGate = s.W->gates[s.nextGate];
             const Gate& g =
                 s.nextGate == FORK_GATE && std::fabs(s.p.x - s.W->alternate.x) < std::fabs(s.p.x - rightGate.x)
@@ -340,6 +356,19 @@ struct UI {
         } else
             ptr = 0;
         const char* h = nullptr;
+        if (riding && s.grind >= 0 && s.grinds <= 2) {
+            snprintf(b, sizeof b, "%s to balance    Hold %s, then let go to hop off", pad ? "Left stick" : "← →", pad ? pad->jump : "Space");
+            h = b;
+        } else if (riding && s.clock < 6 && CO.mode == MODE_PIPE) {
+            snprintf(b, sizeof b, "Turn up the wall and let the lip throw you. Spin, flip and grab in the air");
+            h = b;
+        } else if (riding && s.clock < 6 && CO.mode == MODE_AIR) {
+            snprintf(b, sizeof b, "Tuck with %s. Hold %s, and let go at the lip. One jump, make it count", pad ? pad->tuck : "↑", pad ? pad->jump : "Space");
+            h = b;
+        } else if (riding && s.clock < 6 && CO.mode == MODE_PARK && !s.W->rails.empty()) {
+            snprintf(b, sizeof b, "Jump on to rails. Land with %s held, or turned sideways, to slide", pad ? pad->brake : "↓");
+            h = b;
+        } else
         if (s.offLine && riding)
             h = lat < 0 ? "Off the line. Steer left, back to the gates."
                         : "Off the line. Steer right, back to the gates.";

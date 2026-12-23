@@ -1,0 +1,75 @@
+# Scrapyard Park: written by make_park.py, do not edit by hand
+id scrapyard
+name Scrapyard Park
+place La Dôle, Jura, Switzerland
+level Easy
+mode park
+finish 1420
+sun 16 35.0
+sunfar 24 50.0
+light day
+river -954
+treeline 36
+fog 46
+gate 60.0 0.00
+gate 210.0 -2.59
+gate 354.0 2.08
+gate 527.0 1.97
+gate 690.0 -3.00
+gate 898.0 -2.56
+gate 1086.0 0.47
+gate 1236.0 0.00
+gate 1406.0 0.00
+kick 116.0 8.0 1.4 12 2.6
+kick 165.0 8.0 0.72 11 1.8
+kick 247.0 -9.0 0.72 11 1.8
+kick 272.0 8.0 2.2 14 2.6
+kick 280.0 0.0 1.3 12 2.4
+kick 327.0 8.0 0.64 11 1.8
+kick 446.0 8.0 2.5 15 2.6
+kick 505.0 8.0 0.8 11 1.8
+kick 618.0 8.0 2.6 15 2.6
+kick 622.0 0.0 1.4 12 2.4
+kick 830.0 8.0 2.5 15 2.6
+kick 895.0 8.0 0.72 11 1.8
+kick 1010.0 8.0 2.2 14 2.6
+kick 1315.0 0.0 1.7 13 3.5
+pipe 1145 1290 4.0 5 3.5
+rail box 78.0 -8.00 0.30 94.0 -8.00 0.30 0.6
+rail box 80.0 0.00 0.30 112.0 0.00 0.30 0.6
+rail rail 132.0 -8.00 0.35 148.0 -8.00 0.75 0.12
+rail rail 148.0 -8.00 0.75 172.0 -8.00 0.75 0.12
+rail pipe 168.0 8.00 0.90 208.0 8.00 0.90 0.9
+rail rail 172.0 -8.00 0.75 190.0 -8.00 0.35 0.12
+rail box 176.0 0.00 0.30 214.0 0.00 0.30 0.6
+rail pipe 250.0 -9.00 0.90 268.0 -7.00 0.80 0.9
+rail pipe 268.0 -7.00 0.80 286.0 -7.00 0.80 0.9
+rail pipe 286.0 -7.00 0.80 304.0 -9.00 0.50 0.9
+rail pipe 330.0 8.00 0.80 378.0 8.00 0.80 0.9
+rail box 362.0 0.00 0.30 402.0 0.00 0.30 0.6
+rail rail 372.0 -8.00 0.35 420.0 -8.00 0.35 0.12
+rail rail 478.0 -8.00 0.35 498.0 -8.00 1.10 0.12
+rail rail 498.0 -8.00 1.10 520.0 -8.00 1.40 0.12
+rail box 498.0 0.00 0.35 536.0 0.00 0.35 0.6
+rail pipe 508.0 8.00 1.00 546.0 8.00 1.00 0.9
+rail rail 520.0 -8.00 1.40 542.0 -8.00 1.10 0.12
+rail rail 542.0 -8.00 1.10 562.0 -8.00 0.35 0.12
+rail rail 642.0 -8.00 0.35 692.0 -8.00 0.35 0.12
+rail pipe 678.0 8.00 0.35 698.0 9.00 1.00 0.9
+rail box 698.0 0.00 0.35 744.0 0.00 0.35 0.6
+rail pipe 698.0 9.00 1.00 720.0 9.00 1.00 0.9
+rail pipe 720.0 9.00 1.00 742.0 7.50 0.40 0.9
+rail rail 762.0 -8.00 0.35 780.0 -6.50 0.70 0.12
+rail rail 780.0 -6.50 0.70 806.0 -6.50 0.70 0.12
+rail rail 806.0 -6.50 0.70 826.0 -8.50 0.70 0.12
+rail log 818.0 0.00 0.35 850.0 0.00 0.35 0.5
+rail rail 826.0 -8.50 0.70 852.0 -8.50 0.35 0.12
+rail pipe 898.0 8.00 0.90 940.0 8.00 0.90 0.9
+rail log 926.0 -8.00 0.35 956.0 -8.00 0.35 0.5
+rail box 930.0 0.00 0.30 976.0 0.00 0.30 0.6
+rail rail 1000.0 -8.00 0.30 1044.0 -8.00 0.30 0.12
+rail box 1042.0 0.00 0.30 1082.0 0.00 0.30 0.6
+rail box 1326.0 -6.00 0.30 1356.0 -6.00 0.30 0.6
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

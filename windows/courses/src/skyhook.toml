@@ -1,0 +1,45 @@
+# Skyhook: one giant jump, one trick.
+id = "skyhook"
+name = "Skyhook"
+place = "Above Saas-Fee, Switzerland"
+level = "Hard"
+mode = "air"
+base = "saasblue"   # surroundings, forest and sky come from this surveyed place
+
+[source]
+dtm = "swissalti3d_*.tif"
+dsm = "swisssurface3d-raster_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]                        # z is down the run, x to the rider's right of the chord
+start = [2634564.3, 1102677.2]
+bearing = 20
+length = 540
+centre = [[0, 0], [540, 0]]
+half_width = [[-20, 10], [130, 10], [210, 14], [540, 14]]
+grades = [[-10, -0.08], [10, -0.08], [34, -0.55], [150, -0.55], [170, -0.36], [192, -0.32], [197, -0.18], [228, -0.2], [242, -0.66], [374, -0.65], [425, -0.28], [465, -0.14], [540, -0.12]]
+smooth = 6.8
+shoulder = 3.1
+
+[snow]
+treeline = 2250
+
+[light]
+sun = [15, 75]
+sunfar = [23, 85]
+mood = "golden"
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[[kick]]
+z = 190
+dx = 0
+h = 8.0
+L = 31
+hw = 5.0

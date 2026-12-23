@@ -1147,6 +1147,7 @@ struct Renderer {
                   std::floor((b.p.z - 10.f) / GH), float(pg.first & 65535u)};
         pu.grid = F.grid;
         pg.grid = F.grid;
+        F.mood = {HOURS[CO.light].window, 0, 0, 0};
         F.misc = {(float)s.nextGate, s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
 
         // terrain patches round the rider
@@ -1539,6 +1540,9 @@ struct Renderer {
         }
         U.a = {.41f, (float)(frameNo & 1023), .14f, 1.13f};
         U.b = {sx, sy, sv, fade};
+        const Hour& hr = HOURS[CO.light];
+        U.m = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
+        U.n = {hr.lo[0], hr.lo[1], hr.lo[2], hr.amount};
         [e setBytes:&U length:sizeof U atIndex:0];
         [e setTexture:T.b0 atIndex:0];
         [e setTexture:T.b1 atIndex:1];

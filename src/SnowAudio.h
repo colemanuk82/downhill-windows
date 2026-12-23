@@ -476,6 +476,41 @@ struct Board {
     }
 };
 
+// A board on something hard: grit dragged over it, and what it is made of ringing back.
+struct Rail {
+    Rng r{0x51a7c3b1u};
+    Drift rough{r, 9.}, fine{r, 71.};
+    Band hiss{3100., .8}, low{240., 1.2}, a{640., 26.}, b{1510., 34.}, c{2680., 38.}, d{4230., 30.};
+    Glide gain;
+    int kind = 0;
+    double level = 0.;
+    void control(int k, double v) {
+        if (k)
+            kind = k;
+        gain.target = k ? .30 + .55 * std::min(1.5, v) : 0.;
+        level = v;
+        const double s = .94 + .08 * v;
+        const double m = kind == 1 ? 1. : kind == 3 ? .41 : .27;
+        a.retune(640. * m * s, kind == 2 ? 4. : 26.);
+        b.retune(1510. * m * s, kind == 2 ? 5. : 34.);
+        c.retune(2680. * m * s, kind == 2 ? 3. : 38.);
+        d.retune(4230. * m * s, kind == 2 ? 2. : 30.);
+        hiss.retune(kind == 2 ? 1300. + 500. * v : 2500. + 1500. * v, .8);
+        low.retune(kind == 3 ? 150. : 260., 1.3);
+    }
+    Stereo tick() {
+        const double g = gain.tick();
+        if (g < 1e-5)
+            return {0., 0.};
+        const double u = rough.tick(r, level), w = fine.tick(r, level), x = r.noise(), z = r.noise();
+        const double drag = x * bound(.8 + .5 * u + .4 * w, .1, 2.);
+        const double ring = 2.1 * a(drag) + 1.7 * b(drag) + 1.3 * c(drag) + .8 * d(drag);
+        const double body = .55 * hiss(drag) + .8 * low(z) * (kind == 1 ? .5 : 1.1);
+        const double y = (ring * (kind == 2 ? .5 : 1.) + body) * g * .075;
+        return {y * (1. + .08 * u), y * (1. - .08 * u)};
+    }
+};
+
 // Snow thrown off either side. It outlives edge contact by a moment.
 struct Spray {
     struct Fan {
@@ -914,7 +949,7 @@ struct Message {
 struct Controls {
     std::atomic<float> loose{0.f}, ice{0.f}, speed{0.f}, turn{0.f}, brake{0.f}, height{0.f};
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
-    std::atomic<int> mode{0};
+    std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
                   "lock-free atomics required");
 
@@ -962,6 +997,9 @@ class Engine {
     Wind wind;
     Board board;
     Spray spray;
+    Rail rail;
+    double onRail = 0.;
+    int railWas = 0;
     Cloth cloth;
     Grains grains;
     std::array<Cloud, 12> clouds{};
@@ -1151,6 +1189,15 @@ class Engine {
 
         wind.control(v, open, falling, turn, brake);
         board.control(s);
+        const int hard = riding ? controls.rail.load(relaxed) : 0;
+        rail.control(hard, v);
+        if (hard && !railWas) { // the knock as it lands
+            const double f = hard == 1 ? 830. : hard == 3 ? 210. : 150.;
+            grains.add(.16, .05, f, hard == 2 ? .03 : .11, .15);
+            grains.add(.10, -.1, f * 2.31, hard == 2 ? .016 : .08, .3);
+            grains.add(.09, 0., f * .52, .05, .1, after(.004));
+        }
+        railWas = hard;
         spray.control(s, lip);
         cloth.velocity = v;
         cloth.amount.target = .02 * std::min(1.6, v * v) * (.55 + .75 * aloft);
@@ -1174,7 +1221,8 @@ class Engine {
         for (Clump& c : clumps)
             if (c.active)
                 touch += c.tick();
-        Stereo ride = (touch * contact + spray.tick(contact) + cloth.tick()) * cg;
+        onRail += ((railWas ? 1. : 0.) - onRail) * contactRise;
+        Stereo ride = (touch * (contact * (1. - .93 * onRail)) + rail.tick() + spray.tick(contact * (1. - onRail)) + cloth.tick()) * cg;
 
         Stereo events = grains.tick();
         for (Landing& l : landings)
@@ -1247,6 +1295,7 @@ class SnowAudio {
         engine_->controls.loose.store(clean(loose, 0.f, 1.f), std::memory_order_relaxed);
         engine_->controls.ice.store(clean(ice, 0.f, 1.f), std::memory_order_relaxed);
     }
+    void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
     void update(float speedMps, float turn, float braking, bool airborne, float heightAboveGroundM, float landing,
                 bool hit, bool gate, bool finish, int mode, bool muted) {
         using snowaudio_detail::Cue;

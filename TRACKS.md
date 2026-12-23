@@ -103,6 +103,33 @@ Compare the two sets side by side. These went wrong on Bruson, and none of them 
 
 Then ride it yourself. The tests know whether a track works, not whether it is fun.
 
+## Designed maps: rails, pipes and villages
+
+`windows/tools/make_park.py` builds a map with its own line, slope and banks on scanned ground:
+
+```sh
+python3 windows/tools/make_park.py windows/courses/src/NAME.toml --terrain DIR --out windows/courses --review DIR
+```
+
+Copy `scrapyard.toml` (park), `lantern.toml` (village), `amberwood.toml` (trenches), `moonpipe.toml` or `skyhook.toml`. The `.course` file it writes is plain text, so rails can also be moved by hand:
+
+| Line | Meaning |
+| --- | --- |
+| `mode race` | or `park`, `pipe`, `air`. Outside a race there are no gates to chase and no time bonus |
+| `light day` | or `golden`, `dusk`, `night` |
+| `rail TYPE z0 dx0 h0 z1 dx1 h1 w` | something to grind, from one end to the other. `TYPE` is `rail`, `box`, `log`, `pipe`, `fence` or `roof`. `dx` is metres right of the centre line, `h` the height above the snow |
+| `pipe z0 z1 flat radius height` | a superpipe on the centre line |
+| `house z dx yaw w d h` | a solid building |
+
+What works, from riding them:
+
+- A rider does about 20 metres a second. A 15 m rail is over before it starts, so use 28 to 50 m.
+- Pieces whose ends meet within 0.6 m are one long rail. Keep each bend under 12 degrees, because a bend throws the rider outwards.
+- A rail that starts lower than 0.36 m can be ridden straight on to. A higher one needs a gentle kicker 3 m before it.
+- Leave 25 m clear after the end.
+- A grind past a gate counts as making the gate.
+- A superpipe wants a slope of 25 to 30% and 15 to 20 metres a second on the way in.
+
 ## 7. Credit it
 
 Put the attribution the data's licence asks for in `credits.lines` (the game shows the first line on its title screen) and all of it in [CREDITS.md](CREDITS.md).

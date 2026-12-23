@@ -1,0 +1,246 @@
+# Amber Wood: walled snow trenches through a golden forest, long fallen logs and two forks.
+id = "amberwood"
+name = "Amber Wood"
+place = "Bruson woods, Switzerland"
+level = "Hard"
+mode = "race"
+base = "bruson"   # surroundings, forest and sky come from this surveyed place
+min_grind = 10
+
+[source]
+dtm = "swissalti3d_2024_*.tif"
+dsm = "swisssurface3d-raster_2021_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]                        # z is down the run, x to the rider's right of the chord
+start = [2580734.4, 1099559.2]
+bearing = 35
+length = 1750
+centre = [[0, 0], [90, 0], [180, 13], [270, -12], [360, 12], [470, 0], [640, 0], [720, -15], [810, 14], [900, -13], [990, 8], [1080, 0], [1260, 0], [1345, 17], [1445, -13], [1545, 10], [1650, 0], [1750, 0]]
+half_width = [[-20, 11], [60, 9.5], [465, 9.5], [505, 13], [615, 13], [660, 9.5], [1095, 9.5], [1135, 13], [1250, 13], [1290, 9.5], [1660, 10], [1750, 13]]
+grades = [[-10, -0.08], [10, -0.08], [40, -0.3], [200, -0.3], [260, -0.38], [380, -0.38], [470, -0.28], [640, -0.3], [690, -0.34], [860, -0.4], [960, -0.3], [1100, -0.28], [1290, -0.3], [1400, -0.4], [1550, -0.3], [1700, -0.27], [1750, -0.15]]
+bank = [14.0, 0.32]
+cut = 1.0
+forest = 0.45
+gate_step = 46
+guide = [[0, 0], [60, 2.5], [105, -2.5], [180, 2], [240, -3], [340, 2.5], [440, -2], [505, 2.4], [610, 2.4], [680, -2], [820, 2.5], [950, -2.5], [1040, -2], [1135, -2.4], [1245, -2.4], [1300, 0], [1450, -2], [1540, 2.5], [1680, 0], [1750, 0]]
+
+[snow]
+treeline = 2150
+
+[light]
+sun = [15, 50]
+sunfar = [21, 60]
+mood = "golden"
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[wood]
+density = 0.3
+
+[[walls]]
+z0 = 55
+z1 = 485
+h = 3.6
+w = 5.5
+
+[[walls]]
+z0 = 460
+z1 = 660
+h = 2.0
+w = 5.0
+
+[[walls]]
+z0 = 635
+z1 = 1115
+h = 3.8
+w = 5.5
+
+[[walls]]
+z0 = 1090
+z1 = 1300
+h = 2.0
+w = 5.0
+
+[[walls]]
+z0 = 1275
+z1 = 1680
+h = 3.6
+w = 5.5
+
+[[mound]]
+z = 565
+dx = 0
+h = 2.2
+len = 110
+wid = 7
+flat = 0.5
+
+[[mound]]
+z = 1198
+dx = 0
+h = 2.2
+len = 116
+wid = 7
+flat = 0.5
+
+[[kick]]
+z = 198
+dx = 0
+h = 1.2
+L = 10
+hw = 2.6
+
+[[kick]]
+z = 688
+dx = 0
+h = 1.4
+L = 11
+hw = 2.8
+
+[[kick]]
+z = 995
+dx = 0
+h = 1.6
+L = 12
+hw = 2.8
+
+[[kick]]
+z = 1332
+dx = 0
+h = 1.3
+L = 11
+hw = 2.8
+
+[[kick]]
+z = 1560
+dx = 0
+h = 1.5
+L = 12
+hw = 2.8
+
+[[rail]]
+type = "log"
+z0 = 122
+dx0 = -3
+h0 = 0.32
+z1 = 148
+dx1 = -3
+h1 = 0.32
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 236
+dx0 = 3.5
+h0 = 0.35
+z1 = 264
+dx1 = 3.5
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 322
+dx0 = -3
+h0 = 0.35
+z1 = 352
+dx1 = -3
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 412
+dx0 = 3
+h0 = 0.3
+z1 = 440
+dx1 = 3
+h1 = 0.3
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 718
+dx0 = 3
+h0 = 0.35
+z1 = 750
+dx1 = 3
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 786
+dx0 = -3
+h0 = 0.35
+z1 = 812
+dx1 = -3
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 880
+dx0 = -3.5
+h0 = 0.3
+z1 = 912
+dx1 = -3.5
+h1 = 0.3
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 1040
+dx0 = 2.5
+h0 = 0.35
+z1 = 1064
+dx1 = 2.5
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 1366
+dx0 = 3
+h0 = 0.3
+z1 = 1396
+dx1 = 3
+h1 = 0.3
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 1446
+dx0 = -3
+h0 = 0.35
+z1 = 1480
+dx1 = -3
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "log"
+z0 = 1592
+dx0 = 2
+h0 = 0.3
+z1 = 1626
+dx1 = 2
+h1 = 0.3
+w = 0.5
+
+[[chain]]
+type = "log"
+w = 0.5
+points = [[535, 0, 0.8], [552, 0, 0.7], [570, 0, 0.55], [590, 0, 0.35]]
+
+[[chain]]
+type = "log"
+w = 0.5
+points = [[1165, 0, 0.8], [1186, 0, 0.7], [1208, 0, 0.55], [1228, 0, 0.35]]

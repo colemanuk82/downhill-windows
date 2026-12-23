@@ -1,0 +1,40 @@
+{
+ "name": "Moon Pipe",
+ "mode": "pipe",
+ "level": "Medium",
+ "theta": 1.1344640137964954,
+ "E0": 2616822.9,
+ "N0": 1092506.4,
+ "start_height": 3358.235107421875,
+ "z_finish": 660.0,
+ "gates": [
+  {
+   "z": 55.0,
+   "dx": 0.0
+  },
+  {
+   "z": 646.0,
+   "dx": 0.0
+  }
+ ],
+ "kickers": [],
+ "rails": [],
+ "houses": [],
+ "stats": {
+  "length_m": 660,
+  "drop_m": 188,
+  "kickers": 0,
+  "grindables": 0,
+  "houses": 0,
+  "gates": 2,
+  "fails": [],
+  "trees": 302,
+  "rocks": 440,
+  "canopy_unknown_km2": 0.0
+ },
+ "attribution": [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+ ]
+}

@@ -1,0 +1,79 @@
+# Pipeworks Gulch: written by make_park.py, do not edit by hand
+id gulch
+name Pipeworks Gulch
+place Saas rocks, Switzerland
+level Expert
+mode race
+finish 2350
+sun 11 75.0
+sunfar 19 85.0
+light day
+river -1730
+treeline -1303
+fog -730
+gate 60.0 0.00
+gate 115.0 0.55
+gate 170.0 -2.45
+gate 337.0 -1.41
+gate 383.0 0.56
+gate 438.0 2.91
+gate 493.0 -0.97
+gate 548.0 -1.80
+gate 603.0 0.56
+gate 658.0 2.91
+gate 713.0 0.35
+gate 768.0 -2.40
+gate 823.0 -1.71
+gate 878.0 -0.06
+gate 933.0 -1.59
+gate 988.0 -2.67
+gate 1043.0 -0.38
+gate 1128.0 3.40
+gate 1181.0 6.00
+gate 1264.0 4.40
+gate 1319.0 0.73
+gate 1374.0 0.94
+gate 1429.0 2.12
+gate 1484.0 2.57
+gate 1539.0 0.90
+gate 1643.0 -2.27
+gate 1698.0 -3.94
+gate 1753.0 -0.29
+gate 1808.0 2.78
+gate 1863.0 1.24
+gate 1948.0 -1.14
+gate 2003.0 -2.68
+gate 2058.0 -3.75
+gate 2113.0 -2.06
+gate 2165.0 -0.46
+gate 2248.0 0.00
+gate 2336.0 0.00
+kick 225.0 0.0 1.6 12 3.2
+kick 1060.0 0.0 1.8 13 3.2
+kick 1196.0 -5.0 2.8 17 3.0
+kick 1196.0 6.0 1.0 10 2.6
+kick 1459.0 -5.0 0.72 11 1.8
+kick 1575.0 0.0 2.0 13 3.2
+kick 1880.0 -5.0 1.6 12 2.8
+kick 1880.0 5.0 2.4 15 2.8
+kick 2180.0 0.0 2.2 14 3.2
+rail pipe 300.0 -4.00 0.30 320.0 -2.00 0.90 0.9
+rail pipe 320.0 -2.00 0.90 340.0 1.50 1.20 0.9
+rail pipe 340.0 1.50 1.20 360.0 3.50 1.20 0.9
+rail pipe 360.0 3.50 1.20 380.0 3.00 1.20 0.9
+rail pipe 380.0 3.00 1.20 400.0 0.00 1.10 0.9
+rail pipe 400.0 0.00 1.10 420.0 -3.00 1.00 0.9
+rail pipe 420.0 -3.00 1.00 438.0 -4.00 0.45 0.9
+rail pipe 516.0 5.00 0.35 564.0 5.00 0.35 0.9
+rail pipe 628.0 -6.00 0.30 656.0 -6.00 1.20 0.9
+rail pipe 656.0 -6.00 1.20 690.0 -5.00 1.50 0.9
+rail pipe 960.0 5.00 0.35 1006.0 5.00 0.35 0.9
+rail pipe 1462.0 -5.00 0.90 1512.0 -5.00 0.70 0.9
+rail pipe 1700.0 4.00 0.30 1722.0 2.00 0.90 0.9
+rail pipe 1722.0 2.00 0.90 1746.0 -2.00 1.10 0.9
+rail pipe 1746.0 -2.00 1.10 1768.0 -4.00 1.00 0.9
+rail pipe 1768.0 -4.00 1.00 1790.0 -4.00 0.40 0.9
+rail pipe 2034.0 0.00 0.35 2088.0 0.00 0.35 0.9
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

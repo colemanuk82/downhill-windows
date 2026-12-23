@@ -1,0 +1,19 @@
+# Skyhook: written by make_park.py, do not edit by hand
+id skyhook
+name Skyhook
+place Above Saas-Fee, Switzerland
+level Hard
+mode air
+finish 540
+sun 15 55.0
+sunfar 23 65.0
+light golden
+river -1315
+treeline -939
+fog -315
+gate 55.0 0.00
+gate 526.0 0.00
+kick 190.0 0.0 8.0 31 5.0
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

@@ -1,0 +1,113 @@
+# Lantern Village: written by make_park.py, do not edit by hand
+id lantern
+name Lantern Village
+place Grindelwald, Switzerland
+level Medium
+mode race
+finish 1750
+sun 14 10.0
+sunfar 21 17.0
+light dusk
+river -732
+treeline 318
+fog 268
+gate 60.0 0.00
+gate 106.0 -0.09
+gate 152.0 -2.70
+gate 318.0 0.00
+gate 364.0 0.00
+gate 410.0 0.17
+gate 456.0 0.93
+gate 502.0 1.70
+gate 548.0 0.60
+gate 594.0 -1.70
+gate 640.0 -1.38
+gate 679.0 -0.20
+gate 763.0 1.55
+gate 814.0 -1.23
+gate 860.0 -2.00
+gate 1005.0 -1.71
+gate 1051.0 0.91
+gate 1097.0 1.66
+gate 1143.0 1.09
+gate 1239.0 -1.13
+gate 1285.0 -0.11
+gate 1331.0 0.75
+gate 1440.0 2.00
+gate 1486.0 1.11
+gate 1573.0 -2.67
+gate 1619.0 -1.52
+gate 1708.0 0.00
+gate 1736.0 0.00
+kick 182.0 0.0 1.6 12 3.0
+kick 250.0 5.0 1.5 12 2.8
+kick 297.0 -5.0 0.64 11 1.8
+kick 449.0 -4.0 0.64 11 1.8
+kick 617.0 4.0 0.64 11 1.8
+kick 679.0 -4.0 0.64 11 1.8
+kick 694.6 8.0 1.81 11 1.8
+kick 747.0 -4.0 0.64 11 1.8
+kick 827.0 4.0 0.64 11 1.8
+kick 936.6 -8.0 1.69 11 1.8
+kick 1047.0 -4.0 0.64 11 1.8
+kick 1170.6 8.0 1.77 11 1.8
+kick 1372.0 0.0 1.5 12 3.0
+kick 1427.0 -4.0 0.64 11 1.8
+kick 1505.0 0.0 1.9 13 3.2
+kick 1640.0 0.0 1.8 13 3.2
+rail fence 300.0 -5.00 0.80 340.0 -5.00 0.80 0.15
+rail box 384.0 5.00 0.35 426.0 5.00 0.35 0.6
+rail fence 452.0 -4.00 0.80 492.0 -4.00 0.80 0.15
+rail box 550.0 4.00 0.35 590.0 4.00 0.35 0.6
+rail fence 620.0 4.00 0.80 660.0 4.00 0.80 0.15
+rail fence 682.0 -4.00 0.80 722.0 -4.00 0.80 0.15
+rail roof 697.6 7.99 2.26 710.4 8.00 5.55 1.5
+rail roof 722.6 8.00 2.99 741.4 8.00 7.95 1.5
+rail fence 750.0 -4.00 0.80 770.0 -4.00 0.80 0.15
+rail fence 770.0 -4.00 0.80 790.0 -2.50 0.80 0.15
+rail fence 790.0 -2.50 0.80 810.0 -2.50 0.80 0.15
+rail fence 830.0 4.00 0.80 868.0 4.00 0.80 0.15
+rail rail 884.0 2.00 0.35 902.0 2.00 0.60 0.12
+rail rail 902.0 2.00 0.60 920.0 2.00 0.35 0.12
+rail roof 939.6 -8.00 2.11 952.4 -8.00 5.59 1.5
+rail roof 964.6 -8.00 2.99 983.4 -8.00 7.96 1.5
+rail box 986.0 3.50 0.35 1030.0 3.50 0.35 0.6
+rail fence 1050.0 -4.00 0.80 1094.0 -4.00 0.80 0.15
+rail box 1120.0 -4.00 0.35 1140.0 -4.00 0.55 0.6
+rail box 1140.0 -4.00 0.55 1160.0 -4.00 0.35 0.6
+rail roof 1173.6 8.00 2.21 1186.4 8.00 5.56 1.5
+rail roof 1198.6 8.00 2.97 1217.4 8.00 7.97 1.5
+rail box 1230.0 -4.00 0.35 1272.0 -4.00 0.35 0.6
+rail fence 1430.0 -4.00 0.80 1476.0 -4.00 0.80 0.15
+rail box 1530.0 4.00 0.35 1572.0 4.00 0.35 0.6
+house 704.0 8.0 0 5 12 2.2
+house 732.0 8.0 0 5 18 3.8
+house 946.0 -8.0 0 5 12 2.2
+house 974.0 -8.0 0 5 18 3.8
+house 1180.0 8.0 0 5 12 2.2
+house 1208.0 8.0 0 5 18 3.8
+house 548.0 -11.0 8 7 8 3.2
+house 596.0 12.0 -6 6 9 3.0
+house 645.0 -12.0 12 7 7 2.8
+house 665.0 13.0 0 6 6 2.6
+house 712.0 -11.0 -10 6 8 3.0
+house 792.0 11.0 7 7 8 3.2
+house 850.0 -12.0 0 6 9 2.8
+house 862.0 12.0 15 5 6 2.6
+house 952.0 11.0 -8 6 8 3.0
+house 1022.0 -21.0 6 7 8 3.4
+house 1070.0 12.0 10 6 7 2.8
+house 1188.0 -11.0 -7 6 9 3.0
+house 1270.0 11.0 9 7 8 3.2
+house 1300.0 -12.0 -12 6 8 2.8
+house 565.0 24.0 20 7 9 3.4
+house 690.0 -24.0 -15 8 8 3.2
+house 770.0 25.0 0 7 7 3.0
+house 880.0 -25.0 25 6 8 3.0
+house 975.0 23.0 -20 8 9 3.6
+house 1090.0 -23.0 10 7 7 3.0
+house 1210.0 -25.0 0 8 8 3.4
+house 1310.0 22.0 -18 7 9 3.0
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

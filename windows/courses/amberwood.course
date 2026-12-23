@@ -1,0 +1,72 @@
+# Amber Wood: written by make_park.py, do not edit by hand
+id amberwood
+name Amber Wood
+place Bruson woods, Switzerland
+level Hard
+mode race
+finish 1750
+sun 15 15.0
+sunfar 21 25.0
+light golden
+river -1283
+treeline 109
+fog -283
+gate 60.0 0.00
+gate 106.0 -2.44
+gate 152.0 0.32
+gate 266.0 -1.57
+gate 312.0 0.96
+gate 358.0 1.69
+gate 404.0 -0.38
+gate 450.0 -1.32
+gate 496.0 1.79
+gate 542.0 2.40
+gate 588.0 2.40
+gate 634.0 0.89
+gate 673.0 -1.56
+gate 756.0 0.44
+gate 802.0 1.92
+gate 848.0 1.42
+gate 887.0 -0.08
+gate 933.0 -1.85
+gate 979.0 -2.34
+gate 1063.0 -2.10
+gate 1109.0 -2.29
+gate 1155.0 -2.40
+gate 1201.0 -2.40
+gate 1247.0 -2.31
+gate 1293.0 -0.31
+gate 1400.0 -1.33
+gate 1438.0 -1.84
+gate 1484.0 -0.30
+gate 1530.0 2.00
+gate 1630.0 0.89
+gate 1676.0 0.07
+gate 1736.0 0.00
+kick 198.0 0.0 1.2 10 2.6
+kick 532.0 0.0 0.64 11 1.8
+kick 688.0 0.0 1.4 11 2.8
+kick 995.0 0.0 1.6 12 2.8
+kick 1162.0 0.0 0.64 11 1.8
+kick 1332.0 0.0 1.3 11 2.8
+kick 1560.0 0.0 1.5 12 2.8
+rail log 122.0 -3.00 0.32 148.0 -3.00 0.32 0.5
+rail log 236.0 3.50 0.35 264.0 3.50 0.35 0.5
+rail log 322.0 -3.00 0.35 352.0 -3.00 0.35 0.5
+rail log 412.0 3.00 0.30 440.0 3.00 0.30 0.5
+rail log 535.0 0.00 0.80 552.0 0.00 0.70 0.5
+rail log 552.0 0.00 0.70 570.0 0.00 0.55 0.5
+rail log 570.0 0.00 0.55 590.0 0.00 0.35 0.5
+rail log 718.0 3.00 0.35 750.0 3.00 0.35 0.5
+rail log 786.0 -3.00 0.35 812.0 -3.00 0.35 0.5
+rail log 880.0 -3.50 0.30 912.0 -3.50 0.30 0.5
+rail log 1040.0 2.50 0.35 1064.0 2.50 0.35 0.5
+rail log 1165.0 0.00 0.80 1186.0 0.00 0.70 0.5
+rail log 1186.0 0.00 0.70 1208.0 0.00 0.55 0.5
+rail log 1208.0 0.00 0.55 1228.0 0.00 0.35 0.5
+rail log 1366.0 3.00 0.30 1396.0 3.00 0.30 0.5
+rail log 1446.0 -3.00 0.35 1480.0 -3.00 0.35 0.5
+rail log 1592.0 2.00 0.30 1626.0 2.00 0.30 0.5
+credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

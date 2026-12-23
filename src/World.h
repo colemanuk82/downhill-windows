@@ -165,9 +165,25 @@ struct Kick {
 struct GateK {
     float z, dx;
 };
+enum RailType { RAIL_STEEL, RAIL_BOX, RAIL_LOG, RAIL_PIPE, RAIL_FENCE, RAIL_ROOF };
+struct RailK { // something to grind: from (z0, dx0) to (z1, dx1), its riding edge h0 and h1 above the snow
+    int type;
+    float z0, dx0, h0, z1, dx1, h1, w;
+};
+struct PipeK { // a superpipe on the centre line: flat bottom, round transitions, two walls
+    float z0, z1, flat, R, h;
+    float rise() const { return mn(h, .94f * R); }
+    float reach() const { return std::sqrt(mx(0, R * R - (R - rise()) * (R - rise()))); } // flat bottom to lip, across
+    float lip() const { return flat + reach(); }
+};
+struct HouseK {
+    float z, dx, yaw, w, d, h;
+};
+enum CourseMode { MODE_RACE, MODE_PARK, MODE_PIPE, MODE_AIR };
 // Everything that makes one course. Halden is written here. The others are surveyed mountains, read from courses/NAME.course (text) and
 // courses/NAME.dhc (heights, range, trees); windows/tools/bake_course.py makes both.
 struct Course {
+    int light = 0; // 0 day, 1 golden hour, 2 dusk, 3 moonlight
     std::string level = "Medium", id = "halden", name = "Halden East Face", place = "Invented, in the spirit of the high Alps";
     float finish = 1424.0f, end = 1500.0f;
     int fork = 7; // gate with two openings before the twin kickers, one scoring plane
@@ -177,6 +193,10 @@ struct Course {
                                {1245, -.09f, 3.0f, 4.0f, .53f, 88, "THE EDGE"}};
     std::vector<Kick> kicks = {{172, 0, 1.35f, 12, 3.4f}, {505, 5.0f, 1.5f, 12, 3.0f},  {505, -5.6f, 2.3f, 14, 2.6f},
                                {905, 0, 1.9f, 13, 3.4f},  {1070, 5.0f, 1.6f, 12, 3.0f}, {1070, -5.6f, 2.5f, 14, 2.6f}};
+    int mode = MODE_RACE;
+    std::vector<RailK> rails;
+    std::vector<PipeK> pipes;
+    std::vector<HouseK> houses;
     std::vector<GateK> gates = {{62, 0},   {114, -3.5f}, {156, 0},      {252, 4},  {302, -2}, {402, -3.5f}, {447, 3.5f},
                                 {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
                                 {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
@@ -243,6 +263,29 @@ struct Course {
                 GateK g{};
                 if (in >> g.z >> g.dx)
                     gates.push_back(g);
+            } else if (k == "mode") {
+                std::string s;
+                in >> s;
+                mode = s == "park" ? MODE_PARK : s == "pipe" ? MODE_PIPE : s == "air" ? MODE_AIR : MODE_RACE;
+            } else if (k == "light") {
+                std::string s;
+                in >> s;
+                light = s == "golden" ? 1 : s == "dusk" ? 2 : s == "night" ? 3 : 0;
+            } else if (k == "rail") {
+                RailK q{};
+                std::string s;
+                if (in >> s >> q.z0 >> q.dx0 >> q.h0 >> q.z1 >> q.dx1 >> q.h1 >> q.w && q.z1 > q.z0 + .5f) {
+                    q.type = s == "box" ? RAIL_BOX : s == "log" ? RAIL_LOG : s == "pipe" ? RAIL_PIPE : s == "fence" ? RAIL_FENCE : s == "roof" ? RAIL_ROOF : RAIL_STEEL;
+                    rails.push_back(q);
+                }
+            } else if (k == "pipe") {
+                PipeK q{};
+                if (in >> q.z0 >> q.z1 >> q.flat >> q.R >> q.h && q.R > 1)
+                    pipes.push_back(q);
+            } else if (k == "house") {
+                HouseK q{};
+                if (in >> q.z >> q.dx >> q.yaw >> q.w >> q.d >> q.h)
+                    houses.push_back(q);
             } else if (k == "kick") {
                 Kick q{};
                 if (in >> q.z >> q.dx >> q.h >> q.L >> q.hw)
@@ -323,11 +366,19 @@ struct Course {
     }
 };
 static Course CO; // the course in play
+struct Hour {
+    float hi[3], fade, lo[3], amount, window;
+};
+static const Hour HOURS[4] = {{{1, 1, 1}, 0, {1, 1, 1}, 0, 1},
+                              {{1.20f, .93f, .58f}, .06f, {.96f, .84f, .80f}, 1, 1.2f},
+                              {{.74f, .47f, .50f}, .22f, {.40f, .36f, .56f}, 1, 1.9f},
+                              {{.165f, .225f, .37f}, .45f, {.170f, .215f, .36f}, 1, 6.f}};
 #define Z_FINISH (CO.finish)
 #define Z_END (CO.end)
 #define DROPS (CO.drops)
 #define KICKS (CO.kicks)
 #define GATES (CO.gates)
+#define PIPES (CO.pipes)
 #define COURSE (CO.name)
 #define NGATE ((int)CO.gates.size())
 #define NDROP ((int)CO.drops.size())
@@ -380,6 +431,34 @@ struct World {
     std::vector<Obst> obst;
     std::vector<std::vector<int>> bins;
     Gate gates[64], alternate;
+    struct Rail {
+        V3 a, b;      // ends of the riding edge
+        V3 d;         // along it, in plan
+        float L, w;   // length in plan
+        int type;
+        bool rideOn;  // low enough at the start to be ridden straight on to
+        float top(float s) const { return lrp(a.y, b.y, sat(s / L)); }
+    };
+    std::vector<Rail> rails;
+    const PipeK* pipeAt(float x, float z, float pad = 0) const { // the superpipe round this point
+        for (auto& p : PIPES)
+            if (z > p.z0 + 8 && z < p.z1 - 6 && std::fabs(x - xc(z)) < p.lip() + 1.5f + pad)
+                return &p;
+        return nullptr;
+    }
+    float pipeH(float x, float z) const {
+        float b = 0;
+        for (auto& p : PIPES) {
+            if (z <= p.z0 || z >= p.z1)
+                continue;
+            const float t = ss(p.z0, p.z0 + 12, z) * (1 - ss(p.z1 - 12, p.z1, z)), r = std::fabs(x - xc(z)) - p.flat;
+            if (r <= 0)
+                continue;
+            const float w = p.reach(), top = p.rise();
+            b = mx(b, t * (r < w ? p.R - std::sqrt(p.R * p.R - r * r) : mx(0, top - mx(0, r - w - 4) / 2.4f)));
+        }
+        return b;
+    }
 
     // ------------------------------------------------ course and surface
     float xc(float z) const { return tabv(T.data(), G, z, 1); }
@@ -402,7 +481,9 @@ struct World {
         if (z <= gates[0].z)
             return lrp(xc(z), gates[0].x, ss(gates[0].z - 45, gates[0].z, z));
         for (int i = 0; i + 1 < NGATE; i++)
-            if (z < gates[i + 1].z)
+            if (z < gates[i + 1].z && gates[i + 1].z - gates[i].z > 130) // few gates: follow the course between them
+                return xc(z) + lrp(gates[i].x - xc(gates[i].z), gates[i + 1].x - xc(gates[i + 1].z), ss(gates[i].z, gates[i + 1].z, z));
+            else if (z < gates[i + 1].z)
                 return lrp(gates[i].x, gates[i + 1].x, ss(gates[i].z, gates[i + 1].z, z));
         return lrp(gates[NGATE - 1].x, xc(z), ss(gates[NGATE - 1].z, gates[NGATE - 1].z + 30, z));
     }
@@ -513,7 +594,7 @@ struct World {
             float z = G.cz0 + j * G.ccell;
             for (int i = 0; i < G.cnx; i++) {
                 float x = G.cx0 + i * G.ccell, dye = 0;
-                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z);
+                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z);
                 for (
                     auto& k :
                     KICKS) { // dyed lip and side rails, and the shade that gathers along the cut flanks: paint only, the shape is untouched
@@ -535,6 +616,21 @@ struct World {
             }
         });
         C.swap(c);
+        rails.clear();
+        for (auto& k : CO.rails) {
+            Rail r;
+            r.a = v3(xc(k.z0) + k.dx0, 0, k.z0);
+            r.b = v3(xc(k.z1) + k.dx1, 0, k.z1);
+            r.a.y = H(r.a.x, r.a.z) + k.h0;
+            r.b.y = H(r.b.x, r.b.z) + k.h1;
+            r.d = v3(r.b.x - r.a.x, 0, r.b.z - r.a.z);
+            r.L = len(r.d);
+            r.d = r.d * (1 / r.L);
+            r.w = k.w;
+            r.type = k.type;
+            r.rideOn = k.h0 <= .36f;
+            rails.push_back(r);
+        }
         for (int i = 0; i < NGATE; i++)
             gates[i].y = H(gates[i].x, gates[i].z);
         alternate.y = H(alternate.x, alternate.z);
@@ -649,6 +745,16 @@ struct World {
             obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
         for (auto& t : rocks)
             obst.push_back({t.x, t.y, t.z, .80f * t.s, .85f * t.s, 1});
+        for (auto& h : CO.houses) { // solid from the ground to the eaves: a row of rounds along the longer side
+            const float yw = h.yaw * PI / 180, a = mx(h.w, h.d), r = mn(h.w, h.d) * .5f, x = xc(h.z) + h.dx;
+            const V3 along = h.w > h.d ? rightOf(yw) : headOf(yw);
+            const int n = std::max(1, (int)std::ceil((a - 2 * r) / (r * .8f)) + 1);
+            for (int i = 0; i < n; i++) {
+                const float t = n > 1 ? lrp(-(a * .5f - r), a * .5f - r, (float)i / (n - 1)) : 0;
+                const float px = x + along.x * t, pz = h.z + along.z * t;
+                obst.push_back({px, H(px, pz), pz, r * 1.04f, h.h, 2});
+            }
+        }
         const int nb = CO.longRun() ? (int)(zRun() + 185) / 8 : 220;
         bins.assign((size_t)nb, {});
         for (size_t i = 0; i < obst.size(); i++) {
@@ -1305,6 +1411,123 @@ static Mesh makeProps(const World& W) {
             }
         sheet(m, p, sp, nu, nv, M_SNOW, 0, 1, .5f);
     };
+    // an oriented box, faces only
+    auto crate = [&](V3 c, V3 x, V3 y, V3 z, int mat, float var, float ao = 1) { // centre and three half axes
+        const V3 ax[3] = {x, y, z};
+        for (int f = 0; f < 3; f++)
+            for (int s = -1; s <= 1; s += 2) {
+                const V3 n = norm(ax[f]) * (float)s, u = ax[(f + 1) % 3], v = ax[(f + 2) % 3], o = c + ax[f] * (float)s;
+                const uint32_t a0 = vtx(m, o - u - v, n, mat, var, ao, 0, 0), a1 = vtx(m, o + u - v, n, mat, var, ao, 1, 0),
+                               a2 = vtx(m, o - u + v, n, mat, var, ao, 0, 1), a3 = vtx(m, o + u + v, n, mat, var, ao, 1, 1);
+                if (s > 0)
+                    quad4(m, a0, a1, a2, a3);
+                else
+                    quad4(m, a1, a0, a3, a2);
+            }
+    };
+    for (auto& r : W.rails) {
+        const V3 e = r.b - r.a, side = rightOf(std::atan2(r.d.x, r.d.z));
+        const int n = std::max(2, (int)std::ceil(r.L / 2.4f));
+        auto at = [&](float t) { return r.a + e * t; };
+        auto bar = [&](float down, float rad, float var, int mat, float off = 0) {
+            std::vector<V3> c;
+            std::vector<float> q;
+            for (int i = 0; i <= n; i++) {
+                c.push_back(at((float)i / n) - UP * (down + rad) + side * off);
+                q.push_back(rad);
+            }
+            tube(m, c, q, mat == M_POLE && rad < .1f ? 8 : 16, mat, var, 0, 1);
+        };
+        auto legs = [&](float every, float rad, float drop, float var, float off = 0) {
+            const int k = std::max(1, (int)std::lround(r.L / every));
+            for (int i = 0; i <= k; i++) {
+                V3 t = at(lrp(.03f, .97f, (float)i / k)) + side * off;
+                const float g = W.H(t.x, t.z);
+                t.y -= drop;
+                if (t.y > g + .05f)
+                    tube(m, {v3(t.x, g - .4f, t.z), t}, {rad, rad}, 7, M_POLE, var, 0, 1);
+            }
+        };
+        if (r.type == RAIL_STEEL) {
+            bar(0, .05f, .40f, M_POLE);
+            legs(3.2f, .035f, .06f, .40f);
+        } else if (r.type == RAIL_FENCE) {
+            bar(0, .055f, .70f, M_POLE);
+            bar(.38f, .045f, .70f, M_POLE);
+            legs(2.2f, .06f, -.12f, .70f);
+        } else if (r.type == RAIL_LOG) {
+            bar(0, mx(.18f, r.w * .5f), 0, M_DEAD);
+        } else if (r.type == RAIL_PIPE) {
+            bar(0, mx(.25f, r.w * .5f), .62f, M_POLE);
+            legs(9.f, .09f, r.w * .5f, .40f, .0f);
+        } else if (r.type == RAIL_ROOF) {
+            bar(0, .10f, .70f, M_POLE);
+        } else { // a wide deck
+            const V3 u = norm(cross(e, side)) * -1.f, up = u.y < 0 ? u * -1.f : u;
+            const float th = r.type == RAIL_BOX ? .10f : .07f;
+            crate(at(.5f) - up * th, side * (r.w * .5f), up * th, e * .5f, M_POLE, r.type == RAIL_BOX ? .52f : .70f);
+            for (int s = -1; s <= 1; s += 2)
+                crate(at(.5f) + side * (s * r.w * .5f) - up * .03f, side * .025f, up * .035f, e * .501f, M_POLE, .40f);
+            legs(2.6f, .05f, th * 2, .40f, r.w * .36f);
+            legs(2.6f, .05f, th * 2, .40f, -r.w * .36f);
+        }
+    }
+    for (auto& p : PIPES) // the lip, marked in blue as a pipe crew sprays it
+        for (int s = -1; s <= 1; s += 2)
+            for (float z = p.z0 + 14; z < p.z1 - 14; z += 12) {
+                const float x = W.xc(z) + s * (p.lip() + 3.2f);
+                V3 a = v3(x, W.H(x, z), z);
+                pole(a, 1.3f, .02f, .8f);
+                cloth(a, a + v3(0, 0, .5f), .95f, 1.25f, 3, 2, M_FLAG, 254.5f / 255.f, .3f);
+            }
+    for (auto& h : CO.houses) {
+        const float yw = h.yaw * PI / 180, cx = W.xc(h.z) + h.dx;
+        const V3 r = rightOf(yw), f = headOf(yw);
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = -1; i <= 1; i++)
+            for (int j = -1; j <= 1; j++) {
+                const V3 q = r * (i * h.w * .5f) + f * (j * h.d * .5f);
+                const float g = W.H(cx + q.x, h.z + q.z);
+                lo = mn(lo, g);
+                hi = mx(hi, g);
+            }
+        const float mid = W.H(cx, h.z), top = mid + h.h;
+        const V3 c = v3(cx, 0, h.z);
+        const float stone = mn(top - .5f, hi + .5f);
+        crate(c + UP * ((lo - .6f + stone) * .5f), r * (h.w * .5f), UP * ((stone - lo + .6f) * .5f), f * (h.d * .5f), M_POLE, .84f);
+        crate(c + UP * ((stone + top) * .5f), r * (h.w * .5f + .12f), UP * ((top - stone) * .5f), f * (h.d * .5f + .12f), M_POLE, .74f);
+        // gable roof, ridge along the depth, with a metre of snow on it
+        const float rise = h.w * .24f, ov = .9f;
+        for (int layer = 0; layer < 2; layer++)
+            for (int s = -1; s <= 1; s += 2) {
+                const V3 eave = c + UP * (top - ov * .48f + layer * .20f) + r * (s * (h.w * .5f + ov)), ridge = c + UP * (top + rise + layer * .22f);
+                const V3 slope = ridge - eave, nrm = norm(cross(f, slope)), n = nrm.y < 0 ? nrm * -1.f : nrm;
+                const float th = layer ? .24f : .09f;
+                crate((eave + ridge) * .5f + n * (layer ? .2f : 0.f), slope * (layer ? .505f : .5f), n * th, f * (h.d * .5f + ov - layer * .06f), layer ? M_SNOW : M_POLE, layer ? 0 : .70f, 1);
+            }
+        for (int s = -1; s <= 1; s += 2) { // the gable triangles, as stacked boards
+            for (int k = 0; k < 5; k++) {
+                const float t = (k + .5f) / 5;
+                crate(c + UP * (top + rise * t) + f * (s * (h.d * .5f)), r * (h.w * .5f * (1 - t)), UP * (rise * .1f), f * .1f, M_POLE, .74f);
+            }
+            const int nw = std::max(1, (int)(h.w / 2.6f));
+            for (int fl = 0; fl < (h.h > 4.6f ? 2 : 1); fl++)
+                for (int i = 0; i < nw; i++) {
+                    const float x = (i + .5f) / nw * h.w - h.w * .5f, y = top - .95f - fl * 2.4f;
+                    if (y < stone + .3f)
+                        continue;
+                    crate(c + UP * y + r * x + f * (s * (h.d * .5f + .13f)), r * .55f, UP * .60f, f * .05f, M_POLE, .70f);
+                    crate(c + UP * y + r * x + f * (s * (h.d * .5f + .17f)), r * .42f, UP * .47f, f * .05f, M_POLE, .94f);
+                }
+            const int ns = std::max(1, (int)(h.d / 3.f));
+            for (int i = 0; i < ns; i++) {
+                const float z = (i + .5f) / ns * h.d - h.d * .5f, y = top - .95f;
+                if (y < stone + .3f)
+                    continue;
+                crate(c + UP * y + f * z + r * (s * (h.w * .5f + .17f)), f * .42f, UP * .47f, r * .05f, M_POLE, .94f);
+            }
+        }
+    }
     Rng Q{5150};
     for (auto& k : KICKS)
         for (int sd = -1; sd <= 1; sd += 2)

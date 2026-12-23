@@ -101,6 +101,7 @@ struct FrameU {
     F4 cvel;          // camera velocity, w shutter seconds
     F4 misc;          // next gate, gate glow, speed 0..1, live powder on
     F4 jit;            // sub-pixel offset of this frame in clip units, z a dither shift. Zero without temporal upscaling
+    F4 mood; // x how bright lit windows look
     F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
     int W, Hh, nPrim, frame;
 };
@@ -130,6 +131,7 @@ struct TInst {
 }; // xyz scale; cos sin tiltx tiltz; seed fade height variety (-1 for props)
 struct PostU {
     F4 a, b;
+    F4 m, n; // the light of the hour: gain in the highlights, w how much colour is lost; gain in the shadows, w how much of all this
 }; // exposure, frame, vignette, desat; sun ndc xy, sun visible, fade
 struct UIQ {
     F4 r, uv, c, k;

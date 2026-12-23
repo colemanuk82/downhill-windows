@@ -1,0 +1,45 @@
+# Moon Pipe: one long superpipe.
+id = "moonpipe"
+name = "Moon Pipe"
+place = "Above Zermatt, Switzerland"
+level = "Medium"
+mode = "pipe"
+base = "zermatt"   # surroundings, forest and sky come from this surveyed place
+
+[source]
+dtm = "swissalti3d_*.tif"
+dsm = "swisssurface3d-raster_*.tif"
+coarse = "Copernicus_DSM_COG_10_*.tif"
+epsg = 2056
+
+[line]                        # z is down the run, x to the rider's right of the chord
+start = [2616822.9, 1092506.4]
+bearing = 65
+length = 660
+centre = [[0, 0], [660, 0]]
+half_width = [[-20, 12], [35, 13.5], [615, 13.5], [660, 14]]
+grades = [[-10, -0.08], [10, -0.08], [35, -0.3], [610, -0.3], [640, -0.18], [660, -0.13]]
+forest = 0.0
+shoulder = 4.6
+
+[snow]
+treeline = 2250
+
+[light]
+sun = [9, 115]
+sunfar = [17, 125]
+mood = "night"
+
+[credits]
+lines = [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[pipe]
+z0 = 45
+z1 = 605
+flat = 4.5
+radius = 6
+height = 5.5

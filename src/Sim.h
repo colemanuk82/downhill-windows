@@ -1,6 +1,7 @@
 // DOWNHILL - the ride: fixed-step, deterministic, no graphics. 120 Hz.
 #pragma once
 #include "World.h"
+#include <map>
 
 struct Input {
     float steer = 0;
@@ -109,6 +110,16 @@ struct Sim {
     int flipN = 0, flipDir = 0, flipAsk = 0,
         flips = 0; // flipN: turns committed to in this air; flips: turns landed this run
     float flipS = 0, whipS = 0, sinkS = 0, flexX = 0, flexV = 0, vyLast = 0; // picture only
+
+    // on a rail. bal runs from -1 to 1 and falls off either end; the rider holds it with left and right
+    int grind = -1, lastRail = -1, grinds = 0, tricks = 0;
+    bool slide = false; // board across the rail
+    float grindS = 0, grindT = 0, bal = 0, balV = 0, grindYaw = 0, railWait = 0, longestGrind = 0, clipT = 0, grindPts = 0;
+    V3 grindOff{};
+    std::map<std::string, int> done; // how often each trick has been landed this run; a repeat is worth less
+    const PipeK* pipe = nullptr;     // the superpipe the rider is in
+    bool pipeAir = false;
+    bool racing() const { return CO.mode == MODE_RACE; }
 
     float mult() const { return 1.f + .5f * (float)std::min(8, streak / 2); }
     void say(const std::string& a, const std::string& b, int tone) {
@@ -234,6 +245,165 @@ struct Sim {
         flipRate = r * flipDir;
         flip += flipRate * dt;
     }
+    // rails: how a board gets on, stays on and comes off
+    static const char* railName(int type, bool slide) {
+        static const char* N[][2] = {{"50-50", "Boardslide"}, {"Box glide", "Box slide"}, {"Log ride", "Log slide"}, {"Pipe ride", "Pipe slide"}, {"Fence grind", "Fence slide"}, {"Roof ride", "Roof slide"}};
+        return N[type][slide];
+    }
+    bool tryRail() {
+        if (phase != RIDE || tumbleT > 0 || railWait > 0 || invuln > 1.2f)
+            return false;
+        for (int i = 0; i < (int)W->rails.size(); i++) {
+            const World::Rail& q = W->rails[(size_t)i];
+            const float rx = p.x - q.a.x, rz = p.z - q.a.z, t = rx * q.d.x + rz * q.d.z;
+            if (t < -.3f || t > q.L - .4f)
+                continue;
+            const float lat = rx * q.d.z - rz * q.d.x, hs = std::hypot(v.x, v.z), al = hs > .1f ? (v.x * q.d.x + v.z * q.d.z) / hs : 1;
+            if (std::fabs(lat) > q.w * .5f + (air ? .75f : .5f) || al < .6f)
+                continue;
+            const float over = p.y - q.top(t), slope = (q.b.y - q.a.y) / q.L;
+            if (air) { // coming down on to it, with a little help from just above
+                const float fall = v.y - slope * hs;
+                if (fall > 1.6f || over < -.6f || over > (fall < .5f ? .55f : .25f))
+                    continue;
+            } else if (!q.rideOn || t > 2.5f)
+                continue;
+            if (air && big && !award(true))
+                return false;
+            grind = lastRail = i;
+            grindS = mx(0, t);
+            grindOff = v3(p.x - (q.a.x + q.d.x * t), over, p.z - (q.a.z + q.d.z * t));
+            const float quarter = std::round(spin / (PI / 2));
+            slide = ((int)std::fabs(quarter) & 1) || brakeS > .4f;
+            grindYaw = slide ? (spin < 0 ? -PI / 2 : PI / 2) : 0;
+            prev.spin += wrapA(spin) - spin;
+            cur.spin += wrapA(spin) - spin;
+            spin = wrapA(spin);
+            spinRate = 0;
+            dropFlip();
+            spd = mx(3.f, hs * al * std::sqrt(1 + slope * slope));
+            bal = mx(-.45f, mn(.45f, lat * .35f + wrapA(spin - grindYaw) * .22f));
+            const float tip = u01(hash2(i, (int)(p.x * 50), 77u)) - .5f; // nobody lands dead centre
+            bal += tip * .30f;
+            balV = 0;
+            grindT = 0;
+            grindPts = 0;
+            grinds++;
+            pulse.landing = mx(pulse.landing, .16f);
+            air = big = popped = false;
+            airT = 0;
+            load = 0;
+            pipeAir = false;
+            return true;
+        }
+        return false;
+    }
+    float railGrip() const { // how twitchy it is
+        const World::Rail& q = W->rails[(size_t)grind];
+        const float wide = q.type == RAIL_BOX || q.type == RAIL_ROOF ? .55f : q.type == RAIL_LOG ? .85f : q.type == RAIL_PIPE ? .75f : 1.f;
+        return wide * (slide ? 1.2f : 1.f) * (1 + .22f * mn(6.f, grindT));
+    }
+    void bankGrind() {
+        if (grindT > longestGrind)
+            longestGrind = grindT;
+        if (grindT > .18f)
+            pay(railName(W->rails[(size_t)grind].type, slide), 120 + (int)grindPts, false);
+    }
+    void leaveRail(float up, bool pop) {
+        const World::Rail& q = W->rails[(size_t)grind];
+        const float slope = (q.b.y - q.a.y) / q.L, hs = spd / std::sqrt(1 + slope * slope), keep = wrapA(spin);
+        bankGrind();
+        dir = yaw = std::atan2(q.d.x, q.d.z);
+        grind = -1;
+        railWait = .35f;
+        takeoff(hs, slope * hs + up);
+        prev.spin = cur.spin = spin = slide ? 0 : keep;
+        if (slide)
+            prev.spin = cur.spin = spin = grindYaw * .999f; // the board is still across: turn it on or back
+        popped = pop;
+    }
+    void grindStep(const Input& in, float dt) {
+        const World::Rail* q = &W->rails[(size_t)grind];
+        const float slope = (q->b.y - q->a.y) / q->L, c = 1 / std::sqrt(1 + slope * slope);
+        const float rub = q->type == RAIL_LOG ? .9f : q->type == RAIL_FENCE ? .6f : .25f;
+        spd = mx(0, spd + (-GRAV * slope * c - rub - .0035f * spd * spd - (slide ? .5f : 0)) * dt);
+        grindS += spd * c * dt;
+        grindT += dt;
+        grindPts += (slide ? 520.f : 380.f) * dt;
+        const float t = (float)time, g = railGrip();
+        // an inverted pendulum with a gust under it
+        balV += (5.4f * g * bal + 2.7f * g * (gn(t * 1.7f, lastRail * 3.1f, 140u) + .5f * gn(t * 4.3f, lastRail * 7.7f, 141u)) + 9.5f * in.steer - 1.5f * balV) * dt;
+        bal += balV * dt;
+        grindOff = grindOff * std::exp(-13 * dt);
+        while (grindS >= q->L) { // on to the next piece, if it starts where this one stops
+            int next = -1;
+            for (int i = 0; i < (int)W->rails.size(); i++)
+                if (i != grind && len(W->rails[(size_t)i].a - q->b) < .6f)
+                    next = i;
+            if (next < 0)
+                break;
+            const float over = grindS - q->L, bend = wrapA(std::atan2(W->rails[(size_t)next].d.x, W->rails[(size_t)next].d.z) - std::atan2(q->d.x, q->d.z));
+            balV -= bend * mn(20.f, spd) * .11f; // a bend throws the rider outwards
+            grind = lastRail = next;
+            q = &W->rails[(size_t)grind];
+            grindS = over;
+        }
+        const float s = mn(grindS, q->L), sl2 = (q->b.y - q->a.y) / q->L;
+        p = v3(q->a.x + q->d.x * s, q->top(s), q->a.z + q->d.z * s) + grindOff;
+        dir = yaw = std::atan2(q->d.x, q->d.z);
+        const float hs = spd / std::sqrt(1 + sl2 * sl2);
+        vy = sl2 * hs;
+        v = v3(q->d.x * hs, vy, q->d.z * hs);
+        spin += wrapA(grindYaw - spin) * (1 - std::exp(-14 * dt));
+        height = p.y - W->H(p.x, p.z);
+        groundT = 1;
+        landA = 0;
+        stampOn = false;
+        if (std::fabs(bal) > 1) {
+            const float sd = bal > 0 ? 1.f : -1.f;
+            const float up = vy + .8f;
+            grind = -1;
+            railWait = .9f;
+            takeoff(hs, up);
+            v = v + rightOf(dir) * (sd * 2.4f);
+            crash("Lost balance");
+            return;
+        }
+        const bool rel = !in.jump && prevJump && load > 0;
+        load = in.jump ? mn(1, load + dt / .30f) : 0;
+        if (rel)
+            leaveRail(2.9f + 2.1f * mx(.35f, loadLast), true);
+        else if (grindS >= q->L)
+            leaveRail(.4f, false);
+        else if (spd < 1.6f)
+            leaveRail(1.2f, false);
+        loadLast = load;
+    }
+    float loadLast = 0, railGone = 9;
+    void railSide() { // rode into the side of one
+        if (air || grind >= 0 || clipT > 0 || phase != RIDE || invuln > 0)
+            return;
+        for (auto& q : W->rails) {
+            const float rx = p.x - q.a.x, rz = p.z - q.a.z, t = rx * q.d.x + rz * q.d.z, lat = rx * q.d.z - rz * q.d.x;
+            if (t < .5f || t > q.L || std::fabs(lat) > q.w * .5f + .16f)
+                continue;
+            const float up = q.top(t) - p.y;
+            if (up < .30f || up > 1.5f + (q.type == RAIL_PIPE ? q.w : 0))
+                continue;
+            const float sd = lat < 0 ? -1.f : 1.f;
+            p.x += q.d.z * sd * .35f;
+            p.z -= q.d.x * sd * .35f;
+            p.y = W->H(p.x, p.z);
+            spd *= .74f;
+            dir += sd * .10f;
+            yaw = dir;
+            clipT = .6f;
+            pulse.hit = true;
+            say("Clipped the rail", "", 2);
+            return;
+        }
+    }
+
     void takeoff(float hs, float up) {
         if (tumbleT <= 0) {
             prev.flip -= cur.flip;
@@ -245,6 +415,17 @@ struct Sim {
         air = true;
         airT = 0;
         v = v3(std::sin(dir) * hs, up, std::cos(dir) * hs);
+        pipeAir = false;
+        if (const PipeK* q = grind < 0 ? W->pipeAt(p.x, p.z) : nullptr) { // off the lip of a pipe: up, and back down the same wall
+            const float dx = p.x - W->xc(p.z), sd = dx < 0 ? -1.f : 1.f;
+            if (std::fabs(dx) > q->flat + q->reach() * .55f && v.x * sd > -.2f) {
+                const float room = mx(0, std::fabs(dx) - (q->lip() - .75f));
+                v.x = -sd * (.22f + .5f * room);
+                if (v.y > 8)
+                    v.y = 8 + (v.y - 8) * .30f; // high enough to spin, low enough to come back to the wall
+                pipeAir = true;
+            }
+        }
         spin = 0;
         prev.spin -= cur.spin;
         cur.spin = 0;
@@ -322,6 +503,73 @@ struct Sim {
         prev = cur;
         say("Back on line", "", 0);
     }
+    struct {
+        float turned;
+        int halves, turns;
+        bool front;
+        float err, ferr;
+    } landed{};
+    // points for a trick by name. In a race repeats wear off between gates; elsewhere each trick pays best the first time
+    void pay(std::string name, int pts, bool sketchy) {
+        int worn = racing() ? std::max(1, sinceGate++) : 1 + std::min(3, done[name]++);
+        pts = std::max(1, (int)std::lround(pts * mult() / (10 * worn))) * 10;
+        score += pts;
+        trickScore += pts;
+        tricks++;
+        if (!racing() && !sketchy)
+            streak++; // a clean trick keeps the chain going
+        if (pts > bestTrick) {
+            bestTrick = pts;
+            bestName = name;
+            bestAt = dropAt;
+        }
+        say(name,
+            std::string(sketchy    ? "Sketchy  +"
+                        : worn > 1 ? "Repeat  +"
+                                   : "+") +
+                commas(pts),
+            sketchy || worn > 1 ? 0 : 1);
+    }
+    // the flight just ended, on snow or on a rail. False if it ended badly
+    bool award(bool onRail) {
+        if (onRail) {
+            const int quarters = (int)std::lround(std::fabs(spin) / (PI / 2));
+            landed = {spin, quarters / 2, (int)std::lround(std::fabs(flip) / (2 * PI)), flip > 0, 0, std::fabs(wrapA(flip))};
+            longestAir = mx(longestAir, airT);
+        }
+        const auto [turned, halves, turns, front, err, ferr] = landed;
+        if (ferr > 1.05f) {
+            crash("Under-rotated");
+            return false;
+        }
+        if (err > 1.12f) {
+            crash("Caught an edge");
+            return false;
+        }
+        static const int SP[] = {0, 250, 650, 1150, 1800, 2600, 3500, 4500, 5600}, FL[] = {0, 900, 2600, 5200};
+        int pts = SP[std::min(8, halves)] + FL[std::min(3, turns)] + (front ? 100 * turns : 0);
+        std::string name = trickName(turned, halves, turns, front, grabT > .20f);
+        if (turns && halves)
+            pts = pts * 5 / 4; // turning on two axes at once
+        if (grabT > .20f)
+            pts += 180 + (int)(grabT * 340);
+        flips += turns;
+        if (airT > .75f) {
+            pts += (int)(airT * 130);
+            if (name.empty() && !onRail)
+                name = airT > 1.7f ? "Huge air" : "Clean air";
+        }
+        if (!pts || name.empty())
+            return true;
+        bool sketchy = err > .50f || ferr > .42f;
+        if (sketchy) {
+            pts /= 2;
+            spd *= .82f;
+        } else if ((halves || turns) && err < .16f && ferr < .14f)
+            pts = pts * 23 / 20;
+        pay(name, pts, sketchy);
+        return true;
+    }
     void land() {
         float gx, gz;
         W->grad(p.x, p.z, .45f, gx, gz);
@@ -334,6 +582,15 @@ struct Sim {
         F4 surface = W->snowAt(p.x, p.z);
         spd = mx(s, hs * .8f) * (1 - (.05f + .035f * surface.x) * str);
         vy = vg;
+        if (W->pipeAt(p.x, p.z) && gx * gx > .12f) { // on the wall: the drop turns into speed down it
+            const float into = -dot(v, n);
+            const V3 along = v + n * into;
+            str = sat((into - 2.2f) / 9.5f);
+            spd = len(along) * (1 - .06f * str);
+            dir = yaw = std::atan2(along.x, along.z);
+            vy = along.y;
+        }
+        pipeAir = false;
         groundT = 0;
         lastStamp = p; // the next cut starts at touchdown, with no line drawn through the air
         stampOn = true;
@@ -362,50 +619,8 @@ struct Sim {
             load = 0;
             return;
         }
-        if (ferr > 1.05f) {
-            crash("Under-rotated");
-            return;
-        }
-        if (err > 1.12f) {
-            crash("Caught an edge");
-            return;
-        }
-        static const int SP[] = {0, 250, 650, 1150, 1800, 2600, 3500, 4500, 5600}, FL[] = {0, 900, 2600, 5200};
-        int pts = SP[std::min(8, halves)] + FL[std::min(3, turns)] + (front ? 100 * turns : 0);
-        std::string name = trickName(turned, halves, turns, front, grabT > .20f);
-        if (turns && halves)
-            pts = pts * 5 / 4; // turning on two axes at once
-        if (grabT > .20f)
-            pts += 180 + (int)(grabT * 340);
-        flips += turns;
-        if (airT > .75f) {
-            pts += (int)(airT * 130);
-            if (name.empty())
-                name = airT > 1.7f ? "Huge air" : "Clean air";
-        }
-        if (!pts)
-            return;
-        bool sketchy = err > .50f || ferr > .42f;
-        if (sketchy) {
-            pts /= 2;
-            spd *= .82f;
-        } else if ((halves || turns) && err < .16f && ferr < .14f)
-            pts = pts * 23 / 20;
-        int worn = std::max(1, sinceGate++); // two tricks per gate pay in full, then 1/2, 1/3...
-        pts = std::max(1, (int)std::lround(pts * mult() / (10 * worn))) * 10;
-        score += pts;
-        trickScore += pts;
-        if (pts > bestTrick) {
-            bestTrick = pts;
-            bestName = name;
-            bestAt = dropAt;
-        }
-        say(name,
-            std::string(sketchy    ? "Sketchy  +"
-                        : worn > 1 ? "Repeat  +"
-                                   : "+") +
-                commas(pts),
-            sketchy || worn > 1 ? 0 : 1);
+        landed = {turned, halves, turns, front, err, ferr};
+        award(false);
     }
     void groundStep(const Input& in, float dt) {
         float gx, gz;
@@ -421,6 +636,8 @@ struct Sim {
             float push = tumbleT > 0 ? 0.f : ss(.04f, .14f, contact.sink) * snow.x;
             acc += (lrp(3.0f, 4.2f, in.up) + push) * (1 - spd / 7);
         }
+        if (pipe && phase == RIDE && tumbleT <= 0 && !in.brake)
+            acc += 4.2f * mx(0, 1 - spd / 17); // pumping through the transitions
         float slip = wrapA(yaw - dir);
         acc -= std::fabs(std::sin(slip)) * spd * .50f;
         if (tumbleT > 0)
@@ -429,15 +646,24 @@ struct Sim {
             acc = -settle(spd);
         spd = mx(0, spd + acc * dt);
         float rate = lrp(2.5f, 1.30f, sat((spd - 5) / 21)) * lrp(1, .74f, tuckS) * lrp(1, 1.3f, brakeS);
+        pipe = W->pipeAt(p.x, p.z);
+        if (pipe)
+            rate = mx(rate, 2.1f);
         if (steerS * yaw > 0)
-            rate *= 1 - ss(.75f, 1.25f, std::fabs(yaw));
+            rate *= 1 - (pipe ? ss(1.25f, 1.50f, std::fabs(yaw)) : ss(.75f, 1.25f, std::fabs(yaw)));
         if (tumbleT > 0)
             rate *= .15f;
         float away = wrapA(yaw - W->spineYaw(p.z + 6));
         if (steerS * away < 0)
             rate *= 1 + .15f * sat(std::fabs(away) * 3); // coming back to the line is a touch quicker than leaving it
         yaw += steerS * rate * dt;
-        yaw += wrapA(W->spineYaw(p.z + 6) - yaw) * (1 - std::fabs(steerS)) * .75f * dt;
+        yaw += wrapA(W->spineYaw(p.z + 6) - yaw) * (1 - std::fabs(steerS)) * (pipe ? .25f : .75f) * dt;
+        if (pipe) { // the walls pull the board round and back down
+            const V3 rt = rightOf(dir);
+            const float cross = gx * rt.x + gz * rt.z, pull = -GRAV * cross / (1 + cross * cross + sl * sl) / mx(5.f, spd) * dt;
+            yaw += pull;
+            dir += pull;
+        }
         const float response = lrp(lrp(9.5f, 6.8f, sat(spd / 26)), 3.0f, brakeS);
         dir += wrapA(yaw - dir) * (1 - std::exp(-response * contact.grip * dt));
         float hs = spd * c, nx = p.x + std::sin(dir) * hs * dt, nz = p.z + std::cos(dir) * hs * dt, ny = W->H(nx, nz),
@@ -500,7 +726,8 @@ struct Sim {
         }
         airT += dt;
         v.y -= GRAV * dt;
-        v = v + rightOf(dir) * (steerS * (big ? 1.6f : 3.0f) * dt);
+        if (!pipeAir)
+            v = v + rightOf(dir) * (steerS * (big ? 1.6f : 3.0f) * dt);
         dir = std::atan2(v.x, v.z);
         yaw += wrapA(dir - yaw) * 5 * dt;
         spd = len(v);
@@ -531,6 +758,8 @@ struct Sim {
             flipStep(in, dt);
         } else
             flip *= std::exp(-dt * 7);
+        if (airT > .06f && tryRail())
+            return;
         if (p.y <= g && airT > .02f) {
             p.y = g;
             height = 0;
@@ -576,10 +805,10 @@ struct Sim {
                         pulse.hit = true;
                         streak = std::max(0, streak - 4);
                         if (phase == RIDE)
-                            say(o.kind ? "Clipped the rock" : "Brushed the trunk", "", 2);
+                            say(o.kind == 2 ? "Clipped the wall" : o.kind ? "Clipped the rock" : "Brushed the trunk", "", 2);
                     } else {
                         dir = yaw = std::atan2(W->xc(p.z + 25) - p.x, 25.f);
-                        crash(o.kind ? "Hit the rock" : "Hit the timber");
+                        crash(o.kind == 2 ? "Hit the house" : o.kind ? "Hit the rock" : "Hit the timber");
                         invuln = 2.2f;
                     }
                     return;
@@ -601,7 +830,7 @@ struct Sim {
             float t = p.z > a.z ? sat((g.z - a.z) / (p.z - a.z)) : 0, x = lrp(a.x, p.x, t);
             const bool fork = nextGate == FORK_GATE;
             const bool left = fork && std::fabs(x - W->alternate.x) < GATE_HALF + .25f;
-            const bool hit = left || std::fabs(x - g.x) < GATE_HALF + .25f;
+            const bool hit = left || std::fabs(x - g.x) < GATE_HALF + .25f || grind >= 0 || (lastRail >= 0 && railGone < .9f); // a grind past a gate is through it
             if (fork && hit)
                 forkSide = left ? -1 : 1;
             nextGate++;
@@ -629,7 +858,9 @@ struct Sim {
             doneT = 0;
             invuln = 0;
             pulse.finish = true;
-            timeBonus = (long)(mx(0, 92 - clock) * 90) / 10 * 10;
+            if (grind >= 0)
+                leaveRail(.4f, false);
+            timeBonus = racing() ? (long)(mx(0, 92 * mx(1.f, Z_FINISH / 1450) - clock) * 90) / 10 * 10 : 0;
             cleanBonus = crashes + respawns == 0 ? 2000 : 0;
             score += timeBonus + cleanBonus;
         }
@@ -639,12 +870,15 @@ struct Sim {
     void pose(float dt) {
         auto to = [&](float& a, float b, float k) { a += (b - a) * (1 - std::exp(-k * dt)); };
         bool idle = phase == READY;
+        const bool rail = grind >= 0;
         float dl = idle ? -.10f : air ? steerS * .12f : steerS * lrp(.30f, .92f, sat(spd / 17));
-        dl = lrp(dl, -.48f, brakeS * (air ? 0 : 1) * sat(spd / 6));
+        if (rail)
+            dl = bal * .62f;
+        dl = lrp(dl, -.48f, rail ? 0 : brakeS * (air ? 0 : 1) * sat(spd / 6));
         to(lean, dl, 11);
         to(ant, air ? steerS * .5f : steerS, 18);
         to(drift,
-           idle || (phase == DONE && spd < 3)
+           rail ? 0.f : idle || (phase == DONE && spd < 3)
                ? -1.12f
                : brakeS * -1.10f * (air ? 0 : 1) + .16f * lean + (air ? 0 : wrapA(yaw - dir) * .5f),
            8);
@@ -659,11 +893,11 @@ struct Sim {
                air && flipN && a > .35f && rem > 1.5f ? lrp(.55f, 1, sat((std::fabs(flipRate) - 4.5f) / 4.5f)) : 0, 9);
             to(whipS, air ? mx(-1, mn(1, flipRate / 7)) : 0, 14);
             // the legs are a damped spring under the rider's weight: they fold into rises and reach for hollows
-            const float q = !air && !idle && groundT > .06f ? mx(-28, mn(28, (vy - vyLast) / dt)) : 0;
+            const float q = !air && !rail && !idle && groundT > .06f ? mx(-28, mn(28, (vy - vyLast) / dt)) : 0;
             vyLast = vy;
             flexV += (-196 * flexX - 17 * flexV - 1.2f * q) * dt;
             flexX = mx(-.13f, mn(.06f, flexX + flexV * dt));
-            to(sinkS, air ? 0.f : contact.sink, air || groundT < .12f ? 33.f : 20.f);
+            to(sinkS, air || rail ? 0.f : contact.sink, air || groundT < .12f ? 33.f : 20.f);
         }
         float h = .60f - .165f * ss(.12f, .72f, std::fabs(lean));
         h = lrp(h, .41f, load);
@@ -673,6 +907,8 @@ struct Sim {
         h -= .09f * brakeS;
         if (air)
             h = lrp(h, .62f, sat(airT * 5));
+        if (rail)
+            h = lrp(.50f, .38f, load) - .05f * std::fabs(bal);
         h += .08f * std::exp(-popT * popT / .02f) - .28f * land;
         if (idle)
             h = .72f + .008f * std::sin((float)time * 1.7f);
@@ -687,6 +923,8 @@ struct Sim {
             float s = v.y / mx(3, std::hypot(v.x, v.z));
             n = norm(headOf(dir) * -(s * .55f + gz * .25f) + UP);
         }
+        if (rail)
+            n = norm(headOf(dir) * -(vy / mx(3, std::hypot(v.x, v.z))) + UP);
         V3 n0 = cur.n;
         if (len(n0) < .5f)
             n0 = n;
@@ -762,6 +1000,8 @@ struct Sim {
             kUp = .15f;
             src = src - UP * .02f;
         } // loose snow pouring off the tail
+        if (grind >= 0)
+            rate = .05f, str = .3f; // a dusting off the base, no more
         if (phase != READY) {
             // Airborne snow is carried off the takeoff surface, even over an ice patch.
             rate *= contact.throwRate;
@@ -845,13 +1085,22 @@ struct Sim {
         }
         prevFlip = raw.flip;
         V3 a = p;
-        if (air)
+        railWait = mx(0, railWait - dt);
+        railGone = grind >= 0 ? 0 : railGone + dt;
+        clipT = mx(0, clipT - dt);
+        if (grind >= 0)
+            grindStep(in, dt);
+        else if (air)
             airStep(in, dt);
-        else {
+        else if (!tryRail()) {
             groundStep(in, dt);
             grabS = mx(0, grabS - dt / .12f);
         }
-        obstacles();
+        if (grind < 0) {
+            obstacles();
+            railSide();
+        } else
+            grabS = mx(0, grabS - dt / .12f);
         if (phase == RIDE)
             maxSpeed = mx(maxSpeed, spd);
         gatesStep(a);
@@ -886,6 +1135,38 @@ static Input autopilot(const Sim& s, bool tricks) {
             if (f > 0 && f < 24 && std::fabs(l) < c)
                 push += (l > 0 ? -1 : 1) * (c - std::fabs(l)) * (1 - f / 26);
         }
+    if (s.grind >= 0) { // hold it steady, and hop off near the end
+        in.steer = mx(-1, mn(1, -(2.4f * s.bal + .9f * s.balV)));
+        in.jump = tricks && s.grindT > .5f && std::fmod(s.grindT, 1.f) < .4f && W.rails[(size_t)s.grind].L - s.grindS < 9;
+        return in;
+    }
+    if (const PipeK* q = W.pipeAt(s.p.x, s.p.z)) { // wall to wall
+        const float dx = s.p.x - W.xc(s.p.z);
+        if (s.air) {
+            const float left = s.est - s.airT, goal = s.est > 1.3f ? 2 * PI : PI;
+            if (tricks && s.big && std::fabs(s.spin) < goal - 1.2f && left > .35f)
+                in.steer = dx < 0 ? 1.f : -1.f;
+            in.jump = tricks && s.big && left > .45f && s.airT > .2f;
+            return in;
+        }
+        if (std::fabs(dx) < q->flat + 1.2f) {
+            const float to = std::sin(s.dir) >= 0 ? 1.f : -1.f, goal = to * (s.spd > 13 ? 1.02f : .74f);
+            in.steer = mx(-1, mn(1, wrapA(goal - s.yaw) * 3));
+        }
+        in.up = 1;
+        return in;
+    }
+    if (s.railWait <= 0 && !s.air) { // something to grind, just ahead and within reach
+        float best = 1e9f;
+        for (auto& r : W.rails) {
+            const float dz = r.a.z - s.p.z, dx = r.a.x - s.p.x;
+            if (dz > 1.5f && dz < 34 && std::fabs(dx) < 1.f + dz * .16f && std::fabs(dx) + dz * .2f < best) {
+                best = std::fabs(dx) + dz * .2f;
+                look = mx(3.f, dz);
+                tx = r.a.x;
+            }
+        }
+    }
     float want = std::atan2(tx - s.p.x, look);
     in.steer = mx(-1, mn(1, wrapA(want - s.yaw) * 3.2f + push * 1.1f));
     in.up = std::fabs(in.steer) < .35f && s.spd < 24;
@@ -895,7 +1176,7 @@ static Input autopilot(const Sim& s, bool tricks) {
             if (d.z > s.p.z)
                 lip = mn(lip, d.z - s.p.z);
         for (auto& k : KICKS)
-            if (k.z > s.p.z && std::fabs(s.p.x - W.xc(k.z) - k.dx) < k.hw + 1)
+            if (k.z > s.p.z && k.h >= 1 && std::fabs(s.p.x - W.xc(k.z) - k.dx) < k.hw + 1)
                 lip = mn(lip, k.z - s.p.z);
         in.jump = lip < 13;
         if (lip < 7)

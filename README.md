@@ -39,6 +39,7 @@ What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk8
 - NVIDIA DLSS and Frame Generation
 - more than one mountain, and a [method for building new tracks](TRACKS.md) from real laser scans
 - six real Swiss mountains, from an easy forest cruise to an expert face
+- rails, grinds with balance, a superpipe and six designed maps
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
 
@@ -63,6 +64,31 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 | ![Landing on an open glacier slope.](docs/saasblue.jpg) | ![High in the air over a steep white face.](docs/saasblack.jpg) |
 
 All but Halden are real places, built from laser scans. The runs on them are not real pistes.
+
+## The parks
+
+Six designed maps, set in the same scanned mountains, with rails, boxes, logs, big pipes, rooftops and a superpipe. They are a tribute to the snowboarding games of the late 1990s. The layouts and names are new. No map, art or code comes from any of those games.
+
+| | Type | Level | What it is |
+| --- | --- | --- | --- |
+| **Lantern Village** | Downhill | Medium | Through a village at dusk. Fences, walls and roofs to grind |
+| **Amber Wood** | Downhill | Hard | Banked bends in snow trenches at golden hour, with fallen logs |
+| **Pipeworks Gulch** | Downhill | Expert | A canyon with big bendy pipes to ride |
+| **Scrapyard Park** | Slopestyle | Easy | Three lines of rails, boxes and kickers |
+| **Moon Pipe** | Superpipe | Medium | 560 m of halfpipe by moonlight |
+| **Skyhook** | Big air | Hard | One jump |
+
+| ![A box slide past chalets with lit windows.](docs/lantern.jpg) | ![Riding a long green pipe that bends down a canyon.](docs/gulch.jpg) |
+| --- | --- |
+| ![A log ride in low golden sun.](docs/amberwood.jpg) | ![A striped box in a park among the trees.](docs/scrapyard.jpg) |
+
+### Grinding
+
+Jump on to anything long and narrow, or ride straight on where it starts low. Then **balance with left and right**: the marker drifts, faster the longer you stay on, and you fall if it reaches either end. Land with the board turned sideways, or with brake held, to slide instead of grind. That is harder and pays more. Hold jump and let go to hop off. Longer grinds pay more, and in the parks each clean trick raises the multiplier. A repeat is worth less.
+
+### In the pipe
+
+Steer up a wall and the lip throws you up and back on to the same wall. Spin, flip and grab in the air, then steer for the other side.
 
 ## Play on Windows
 
