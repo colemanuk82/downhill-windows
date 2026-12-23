@@ -1,0 +1,177 @@
+{
+ "name": "Bruson",
+ "theta": 0.7853981633973348,
+ "E0": 2580600.0,
+ "N0": 1099340.0,
+ "start_height": 2184.67578125,
+ "z_finish": 1450.0,
+ "gates": [
+  {
+   "z": 60.0,
+   "dx": 0.0
+  },
+  {
+   "z": 108.0,
+   "dx": -4.0
+  },
+  {
+   "z": 155.0,
+   "dx": 2.0
+  },
+  {
+   "z": 240.0,
+   "dx": -1.5
+  },
+  {
+   "z": 280.0,
+   "dx": 5.0
+  },
+  {
+   "z": 368.0,
+   "dx": -1.5
+  },
+  {
+   "z": 431.0,
+   "dx": 2.0
+  },
+  {
+   "z": 517.0,
+   "dx": -1.5
+  },
+  {
+   "z": 603.0,
+   "dx": 2.0
+  },
+  {
+   "z": 688.0,
+   "dx": -1.5
+  },
+  {
+   "z": 730.0,
+   "dx": 2.0
+  },
+  {
+   "z": 815.0,
+   "dx": -1.5
+  },
+  {
+   "z": 871.0,
+   "dx": 2.5
+  },
+  {
+   "z": 927.0,
+   "dx": -2.0
+  },
+  {
+   "z": 1012.0,
+   "dx": 1.5
+  },
+  {
+   "z": 1080.0,
+   "dx": -3.5
+  },
+  {
+   "z": 1148.0,
+   "dx": 4.0
+  },
+  {
+   "z": 1216.0,
+   "dx": -2.5
+  },
+  {
+   "z": 1283.0,
+   "dx": 2.0
+  },
+  {
+   "z": 1368.0,
+   "dx": -1.5
+  },
+  {
+   "z": 1436.0,
+   "dx": 0.0
+  }
+ ],
+ "fork_gate": 4,
+ "kickers": [
+  {
+   "z": 170.0,
+   "dx": 0.0,
+   "h": 1.35,
+   "L": 12,
+   "hw": 3.4
+  },
+  {
+   "z": 298.0,
+   "dx": 5.0,
+   "h": 1.5,
+   "L": 12,
+   "hw": 3.0
+  },
+  {
+   "z": 298.0,
+   "dx": -5.6,
+   "h": 2.3,
+   "L": 14,
+   "hw": 2.6
+  },
+  {
+   "z": 618.0,
+   "dx": 0.0,
+   "h": 1.8,
+   "L": 13,
+   "hw": 3.4
+  },
+  {
+   "z": 942.0,
+   "dx": 0.0,
+   "h": 1.9,
+   "L": 13,
+   "hw": 3.2
+  }
+ ],
+ "drops": [
+  {
+   "z": 446.0,
+   "h": 1.4,
+   "L": 20,
+   "name": "TSAI ROLL"
+  },
+  {
+   "z": 745.0,
+   "h": 1.9,
+   "L": 20,
+   "name": "BRUSON STEP"
+  },
+  {
+   "z": 1298.0,
+   "h": 2.6,
+   "L": 20,
+   "name": "MAYENS EDGE"
+  }
+ ],
+ "stats": {
+  "length_m": 1471.065355445613,
+  "drop_m": 584.2895580969779,
+  "grade_min": -0.6604399977375143,
+  "grade_max": -0.07901719025971399,
+  "trees": 37105,
+  "trees_before_cap": 37105,
+  "tree_cap_radius_m": null,
+  "islands_real": 6,
+  "islands_planted": 11,
+  "rocks": 701,
+  "near_quant_err_m": 0.0090104341506958,
+  "far_quant_err_m": 0.02865644171833992,
+  "far_bare_above_treeline": 0.3599007224937952,
+  "coarse_offset_m": -0.9359130859375,
+  "roof_area_removed_m2": 6622,
+  "file_bytes": 16168854,
+  "canopy_unknown_km2": 3.0
+ },
+ "notes": "Where the surface model has holes, trees are borrowed statistically from known forest at a like altitude (see stats.canopy_unknown_km2).",
+ "attribution": [
+  "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+ ]
+}

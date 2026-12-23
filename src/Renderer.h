@@ -642,8 +642,9 @@ struct Renderer {
             az *= PI / 180;
             return v3(std::sin(az) * std::cos(el), std::sin(el), std::cos(az) * std::cos(el));
         };
-        sun = dir(11.8f, -31.5f);
-        sunF = dir(22.f, -98.f);
+        sun = dir(CO.sun[0], CO.sun[1]);
+        sunF = dir(CO.sunFar[0], CO.sunFar[1]);
+        base.jit = {0, 0, 0, CO.fog};
         V3 r0 = norm(cross(UP, sun)), w0 = cross(sun, r0), s = v3(0, W->H(0, 1440) - W->H(0, 0), 1440),
            A = norm(r0 * dot(s, r0) + w0 * dot(s, w0)), B = cross(sun, A);
         float lo = 1e9f, hi = -1e9f;
@@ -770,10 +771,11 @@ struct Renderer {
         std::vector<uint16_t> hm(N);
         const float* mp = W->MAP.data();
         uint16_t* hp = hm.data();
+        const float lo = G.lo, span = G.span;
         par(G.fn, [=](int j) {
             for (int i = 0; i < G.fn; i++) {
                 size_t k = (size_t)j * G.fn + i;
-                hp[k] = (uint16_t)(sat((mp[k] + 1100) / 4000) * 65535);
+                hp[k] = (uint16_t)(sat((mp[k] - lo) / span) * 65535);
             }
         });
         id<MTLTexture> tH =
@@ -884,7 +886,7 @@ struct Renderer {
             [e setVertexTexture:tC atIndex:0];
             [e setVertexTexture:tW atIndex:1];
             [e setRenderPipelineState:pTerSh];
-            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:310 * 340 * 6];
+            [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(CO.real() ? 510 : 310) * 340 * 6];
             [e setRenderPipelineState:pTreeSh];
             [e setVertexBuffer:bMV offset:0 atIndex:1];
             [e setFragmentTexture:tBG atIndex:0];

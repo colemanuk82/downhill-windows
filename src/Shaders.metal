@@ -24,8 +24,19 @@ static inline float ign(float2 p) {
 }
 static inline float4 proj(float3 P, constant FrameU& F) {
     float3 r = P - F.camP.xyz;
-    return float4(dot(r, F.camR.xyz) / F.camR.w, dot(r, F.camU.xyz) / F.camU.w, NEARZ, dot(r, F.camF.xyz));
+    float w = dot(r, F.camF.xyz);
+    return float4(dot(r, F.camR.xyz) / F.camR.w + F.jit.x * w, dot(r, F.camU.xyz) / F.camU.w + F.jit.y * w, NEARZ, w);
 }
+#ifdef TEMPORAL
+// Where a point relative to the previous eye stood on the previous frame, minus where it stands now, in pixels.
+static inline float2 motion(float3 q, float2 n, constant FrameU& F) {
+    float w = dot(q, F.pF.xyz);
+    if (w < 0.02f)
+        return float2(0.0f);
+    float2 o = float2(dot(q, F.pR.xyz) / F.pR.w, dot(q, F.pU.xyz) / F.pU.w) / w;
+    return (o - n) * float2(0.5f * float(F.W), -0.5f * float(F.Hh));
+}
+#endif
 static inline float vn3(texture3d<float> NT, float3 p, uint s) { // value noise from a random lattice, quintic weights
     uint h = hashu(s * 7919u + 13u);
     float3 f = floor(p), u = p - f;
@@ -119,7 +130,7 @@ static float3 air(float3 c, float3 o, float3 d, float t, constant FrameU& F, tex
         const float Hs = 190.0f;
         float k = clamp(d.y * t / Hs, -14.0f, 14.0f), f = fabs(k) < 1e-3f ? 1.0f : (1.0f - exp(-k)) / k;
         float2 pe = o.xz + d.xz * min(t, 30000.0f);
-        float pt = 1.5e-4f * exp(-(o.y + 950.0f) / Hs) * t * f *
+        float pt = 1.5e-4f * exp(-(o.y + 950.0f - F.jit.w) / Hs) * t * f *
                    max(0.25f,
                        0.95f + 0.85f * Fb.sample(sRepL, pe * float2(1.0f / 6000.0f, 1.0f / 8400.0f), level(2.0f)).z),
               mu = max(dot(d, L), 0.0f);
@@ -134,7 +145,7 @@ static float3 air(float3 c, float3 o, float3 d, float t, constant FrameU& F, tex
         const float2 k = float2(1.0f / 6800.0f, 1.0f / 9400.0f);
         float yg = o.y + d.y * t;
         for (int i = 0; i < N; i++) {
-            float v = float(i) / float(N - 1), h = -985.0f + 165.0f * v, q = (h - o.y) / d.y, cl = h - yg;
+            float v = float(i) / float(N - 1), h = -985.0f + 165.0f * v + F.jit.w, q = (h - o.y) / d.y, cl = h - yg;
             if (q < 900.0f || q > 32000.0f || cl <= 0.0f)
                 continue;
             float2 p = o.xz + d.xz * q;
@@ -345,9 +356,9 @@ kernel void farBake(uint2 id [[thread_position_in_grid]], constant Geo& g [[buff
             S.alb = mix(S.alb, float3(0.47f, 0.68f, 0.84f),
                         0.70f * gl * ss(-0.08f, 0.45f, gn((x + 40.0f * n1) / 120.0f, (h0 + 0.2f * z) / 17.0f, 163u)) *
                             ow(17.0f, fp));
-        float tl = -40.0f + 150.0f * n1 + 70.0f * n2,
+        float tl = g.treeline + 150.0f * n1 + 70.0f * n2,
               fr = (1.0f - ss(tl - 60.0f, tl + 50.0f, h0)) * (1.0f - ss(1.25f, 1.70f, sl)) * b,
-              river = 1.0f - ss(-982.0f, -962.0f, h0 + 9.0f * n1);
+              river = 1.0f - ss(g.river, g.river + 20.0f, h0 + 9.0f * n1);
         if (river > 0.0f)
             S.alb = mix(S.alb, float3(0.52f, 0.70f, 0.86f),
                         0.55f * river * ss(0.20f, 0.02f, fabs(gn(x / 260.0f, z / 260.0f, 164u))));
@@ -389,13 +400,13 @@ kernel void farBake(uint2 id [[thread_position_in_grid]], constant Geo& g [[buff
         for (int i = 0; i < 40; i++) {
             float3 q = P + L * t;
             float h =
-                HM.sample(sLin, (float2(q.x - g.fx0, q.z - FZS - g.fz0) / g.fcell + 0.5f) / float(g.fn), level(0.0f))
+                HM.sample(sLin, (float2(q.x - g.fx0, q.z - FARZ(g) - g.fz0) / g.fcell + 0.5f) / float(g.fn), level(0.0f))
                         .x *
-                    4000.0f -
-                1100.0f;
-            h = mix(h, -4000.0f, 1.0f - farBlend(q.x, q.z, g));
+                    g.span +
+                g.lo;
+            h = mix(h, -4000.0f, g.rnx > 0 ? 0.0f : 1.0f - farBlend(q.x, q.z, g));
             vis = min(vis, sat(0.5f + (q.y + 5.0f - h) / (0.012f * t + 6.0f)));
-            if (q.y > 1750.0f || vis <= 0.0f)
+            if (q.y > g.lo + 0.7125f * g.span || vis <= 0.0f)
                 break;
             t += max(16.0f, t * 0.115f);
         }
@@ -660,8 +671,8 @@ vertex SkyO skyV(uint vid [[vertex_id]]) {
     return o;
 }
 fragment float4 skyF(SkyO in [[stage_in]], constant FrameU& F [[buffer(0)]], texture2d<float> SK [[texture(0)]]) {
-    float3 d = normalize(F.camF.xyz + F.camR.xyz * (in.n.x * F.camR.w) + F.camU.xyz * (in.n.y * F.camU.w)),
-           L = F.sun.xyz;
+    float2 sn = in.n - F.jit.xy;
+    float3 d = normalize(F.camF.xyz + F.camR.xyz * (sn.x * F.camR.w) + F.camU.xyz * (sn.y * F.camU.w)), L = F.sun.xyz;
     float3 c = d.y > -0.02f ? sky(d, L, F.camP.w, SK) : aerial(float3(0.5f), 60000.0f, d, L);
     return float4(c + float3(240.0f, 212.0f, 172.0f) * ss(0.999982f, 0.999991f, dot(d, L)), 1.0f);
 }
@@ -876,6 +887,7 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
     uint2 fp = min(id * 2u + 1u, uint2(F.W - 1, F.Hh - 1));
     float2 n = (float2(fp) + 0.5f) / float2(F.W, F.Hh) * 2.0f - 1.0f;
     n.y = -n.y;
+    n -= F.jit.xy;
     float3 ro = F.camP.xyz, ru = F.camF.xyz + F.camR.xyz * (n.x * F.camR.w) + F.camU.xyz * (n.y * F.camU.w);
     float rl = length(ru);
     float3 rd = ru / rl;
@@ -888,7 +900,7 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
         return;
     }
     float3 inv = 1.0f / float3(GX, GY, GZ), Ls = float3(0.0f), La = float3(0.0f);
-    float rn = ign(float2(id)), clr = clamp(length(F.rider.xyz - ro), 1.4f, 5.5f), Tr = 1.0f, wsum = 0.0f, tp = 0.0f,
+    float rn = ign(float2(id) + F.jit.z), clr = clamp(length(F.rider.xyz - ro), 1.4f, 5.5f), Tr = 1.0f, wsum = 0.0f, tp = 0.0f,
           cs = dot(rd, F.sun.xyz), hg = 0.64f / pow(1.36f - 1.2f * cs, 1.5f), hb = 0.36f / pow(1.64f - 1.6f * cs, 1.5f),
           ph = min(0.27f * hg + 0.10f * hb + 0.17f, 2.2f), t = t0;
     const int NS = QL > 0 ? 64 : 110;
@@ -1084,6 +1096,10 @@ static uint forestCoverage(float fade, float coverage, float2 pixel) {
         return 15u;
     float lo = max(0.0f, -fade), hi = fade < 0.0f ? 1.0f : fade;
     float rn = ign(pixel);
+#ifdef TEMPORAL
+    // One sample a pixel. The dither moves every frame and the upscaler gathers it.
+    return coverage > 0.5f && rn >= lo && rn < hi ? 15u : 0u;
+#endif
     uint start = uint(4.0f * lo + rn), end = uint(4.0f * mix(lo, hi, coverage) + rn);
     return (1u << end) - (1u << start);
 }
@@ -1100,7 +1116,7 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
     int m = int(in.mat);
     if (m == M_FAN)
         cov = sat((bg.w - 0.5f) / fw + 0.5f);
-    uint mask = forestCoverage(in.inst.y, cov * ss(0.27f, 1.10f, t), in.pos.xy);
+    uint mask = forestCoverage(in.inst.y, cov * ss(0.27f, 1.10f, t), in.pos.xy + F.jit.z);
     if (!mask)
         discard_fragment();
     Surf S = newSurf(N, SNOWA);
@@ -1303,7 +1319,7 @@ fragment CoverO impF(ImpO in [[stage_in]], constant FrameU& F [[buffer(0)]], tex
         b += in.k.z * B.sample(sTri, in.uv, uint(in.k.y), bias(-0.6f));
     }
     float cov = sat(a.w * 1.35f);
-    uint mask = forestCoverage(in.m.y, cov, in.pos.xy);
+    uint mask = forestCoverage(in.m.y, cov, in.pos.xy + F.jit.z);
     if (!mask || a.w <= 0.0f)
         discard_fragment();
     a.xyz /= a.w;
@@ -1357,10 +1373,10 @@ fragment void treeShF(ShaO in [[stage_in]], texture2d<float> BG [[texture(0)]]) 
 }
 vertex ShaO terShV(uint vid [[vertex_id]], constant FrameU& F [[buffer(0)]], constant Geo& G [[buffer(1)]],
                    constant F4& T [[buffer(3)]], texture2d<float> C [[texture(0)]], texture2d<float> W [[texture(1)]]) {
-    uint q = vid / 6u, c = vid % 6u, nx = 310u;
+    uint q = vid / 6u, c = vid % 6u, nx = G.rnx > 0 ? 510u : 310u; // a surveyed line swings wider
     float2 o = float2(float(q % nx), float(q / nx)) +
                float2(c == 1u || c == 2u || c == 4u ? 1.0f : 0.0f, c == 2u || c == 4u || c == 5u ? 1.0f : 0.0f);
-    float2 p = float2(-155.0f, T.w - 170.0f) + o;
+    float2 p = float2(-0.5f * float(nx), T.w - 170.0f) + o;
     ShaO r;
     r.pos = shPos(float3(p.x, groundTex(p, G, C, W) - 0.06f, p.y), F, T);
     r.uv = float2(0.0f);
@@ -1696,14 +1712,22 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
 }
 struct RidF {
     float4 c [[color(0)]];
+#ifdef TEMPORAL
+    float4 m [[color(1)]]; // motion in pixels, the depth it belongs to, 1
+#endif
     float d [[depth(any)]];
 };
 fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2)]], constant FrameU& F [[buffer(0)]],
                      DEV const Prim* P [[buffer(1)]], texture3d<float> NT [[texture(0)]],
                      depth2d_array<float> SM [[texture(1)]], texture2d<float> RS [[texture(2)]],
-                     texture3d<float> Lt [[texture(3)]]) {
+                     texture3d<float> Lt [[texture(3)]]
+#ifdef TEMPORAL
+                     , DEV const Prim* PP [[buffer(3)]]
+#endif
+) {
+    float2 rn = in.n - F.jit.xy;
     float3 o = F.camP.xyz,
-           d = normalize(F.camF.xyz + F.camR.xyz * (in.n.x * F.camR.w) + F.camU.xyz * (in.n.y * F.camU.w)),
+           d = normalize(F.camF.xyz + F.camR.xyz * (rn.x * F.camR.w) + F.camU.xyz * (rn.y * F.camU.w)),
            L = F.sun.xyz;
     float t0 = 0.05f, t1 = 60.0f, px = F.camF.w;
     if (!boxHit(o, 1.0f / d, F.bb0.xyz, F.bb1.xyz, t0, t1))
@@ -1732,6 +1756,11 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
         cov = sat(1.0f - best);
         if (cov < 0.06f)
             discard_fragment();
+#ifdef TEMPORAL
+        if (cov < 0.5f)
+            discard_fragment();
+        cov = 1.0f;
+#endif
         t = bt;
         id = bid;
     }
@@ -1761,6 +1790,13 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     RidF q;
     q.c = float4(min(c, float3(7.0f)), cov);
     q.d = NEARZ / max(NEARZ, t * dot(d, F.camF.xyz));
+#ifdef TEMPORAL
+    // The same spot on the same limb, one frame ago.
+    float3 u = Q - P[id].o.xyz;
+    float3 was = PP[id].o.xyz + PP[id].X.xyz * dot(u, P[id].X.xyz) + PP[id].Y.xyz * dot(u, P[id].Y.xyz) +
+                 PP[id].Z.xyz * dot(u, P[id].Z.xyz);
+    q.m = float4(motion(was - F.pP.xyz, rn, F), q.d, 1.0f);
+#endif
     return q;
 }
 
@@ -1787,6 +1823,42 @@ kernel void blurK(uint2 id [[thread_position_in_grid]], constant F4& U [[buffer(
     }
     O.write(float4(v / w, 1.0f), id);
 }
+#ifdef TEMPORAL
+// What the upscaler reads: colour with the powder already in it, and a motion vector for every pixel. Only the rider moves by
+// himself. Everything else follows from depth and the two cameras.
+kernel void compose(uint2 id [[thread_position_in_grid]], constant FrameU& F [[buffer(0)]],
+                    texture2d<float> H [[texture(0)]], texture2d<float> PW [[texture(1)]], depth2d<float> D [[texture(2)]],
+                    texture2d<float> RM [[texture(3)]], texture2d<float, access::write> O [[texture(4)]],
+                    texture2d<float, access::write> MV [[texture(5)]]) {
+    float2 sz = float2(float(F.W), float(F.Hh)), uv = (float2(id) + 0.5f) / sz;
+    float3 v = H.read(id).xyz;
+    if (any(PW.gather(sLin, uv, int2(0), component::w) < 0.998f)) {
+        float2 hs = float2(PW.get_width(), PW.get_height()), q = uv * hs, i0 = floor(q);
+        float dz = min(NEARZ / max(D.sample(sNear, uv), 1e-6f), 40.0f), ws = 0.0f;
+        float4 pw = float4(0.0f);
+        for (int k = 0; k < 9; k++) {
+            float2 p = clamp(i0 + float2(float(k % 3 - 1), float(k / 3 - 1)), float2(0.0f), hs - 1.0f),
+                   o = max(1.5f - fabs(p + 0.5f - q), 0.0f);
+            float zd = min(NEARZ / max(D.sample(sNear, (p * 2.0f + 1.5f) / sz), 1e-6f), 40.0f),
+                  w = o.x * o.y / (0.05f + min(fabs(zd - dz), 4.0f)) + 1e-5f;
+            pw += PW.read(uint2(p)) * w;
+            ws += w;
+        }
+        pw /= ws;
+        v = v * pw.w + pw.xyz;
+    }
+    O.write(float4(clamp(v, 0.0f, 400.0f), 1.0f), id);
+    float dp = D.read(id);
+    float2 n = uv * 2.0f - 1.0f;
+    n.y = -n.y;
+    n -= F.jit.xy;
+    float3 ray = F.camF.xyz + F.camR.xyz * (n.x * F.camR.w) + F.camU.xyz * (n.y * F.camU.w);
+    float3 q = dp > 1e-7f ? (F.camP.xyz - F.pP.xyz) + ray * (NEARZ / dp) : ray;
+    float4 own = RM.read(id);
+    float2 mv = own.w > 0.5f && fabs(own.z - dp) <= dp * 1e-5f ? own.xy : motion(q, n, F);
+    MV.write(float4(mv, 0.0f, 0.0f), id);
+}
+#endif
 // light from the sky round the sun, dragged outwards in smooth steps at a quarter of the size
 kernel void shafts(uint2 id [[thread_position_in_grid]], constant PostU& U [[buffer(0)]],
                    texture2d<float> A [[texture(0)]], texture2d<float, access::write> O [[texture(1)]]) {
@@ -1856,6 +1928,7 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
     float r2 = dot(r, r);
     const float3 lw = float3(0.299f, 0.587f, 0.114f);
     float3 M = sq(H.sample(sLin, uv).xyz);
+#ifndef TEMPORAL // the upscaler has already resolved the edges
     float3 a = sq(H.sample(sLin, uv + px * float2(-1, -1)).xyz), b = sq(H.sample(sLin, uv + px * float2(1, -1)).xyz),
            c = sq(H.sample(sLin, uv + px * float2(-1, 1)).xyz), e = sq(H.sample(sLin, uv + px * float2(1, 1)).xyz);
     float la = dot(a, lw), lb = dot(b, lw), lc = dot(c, lw), le = dot(e, lw), lm = dot(M, lw),
@@ -1870,10 +1943,12 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
         M = mix(M, (l2 < lo || l2 > hi) ? A : B, 0.45f);
     } else
         M = max(M + 0.22f * (M - 0.25f * (a + b + c + e)), 0.25f * M);
+#endif
     float3 v = usq(min(M, 0.995f));
     float3 b1 = B1.sample(sLin, uv).xyz;
     v *= clamp(pow((dot(v, lw) + 0.06f) / (dot(b1, lw) + 0.06f), 0.13f), 0.84f,
                1.20f); // local contrast against the neighbourhood
+#ifndef TEMPORAL
     if (any(PW.gather(sLin, uv, int2(0), component::w) <
             0.998f)) { // powder: three by three exactly cancels the march's own dither, and depth keeps it off the rider's edge
         float2 hs = float2(PW.get_width(), PW.get_height()), q = uv * hs, i0 = floor(q);
@@ -1890,6 +1965,7 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
         pw /= ws;
         v = v * pw.w + pw.xyz;
     }
+#endif
     v = v * 0.965f + 0.030f * b1 + float3(0.040f, 0.035f, 0.030f) * B2.sample(sLin, uv).xyz;
     if (U.b.z > 0.0f) { // the sun in the lens: shafts, and a small star when it is clear of the timber
         v += SH.sample(sLin, uv).xyz;

@@ -3,7 +3,11 @@
 #pragma once
 #include <deque>
 #include <memory>
+#ifdef _WIN32
+#include "../windows/Renderer.h"
+#else
 #include "Renderer.h"
+#endif
 
 namespace replay {
 constexpr int hz = 120;
@@ -300,7 +304,11 @@ struct Player {
     }
     Cam camera(float aspect) const { return director.camera(*scene.W, *clip, frame, aspect); }
     float fade() const { return ss(0, .20f, elapsed) * ss(0, .32f, clip->duration() - elapsed); }
+#ifdef _WIN32
+    void draw(Renderer& r, MTLCommandBuffer cb, MTLTexture target, const UIBatch& ui) {
+#else
     void draw(Renderer& r, id<MTLCommandBuffer> cb, id<MTLTexture> target, const UIBatch& ui) {
+#endif
         r.frame(cb, target, scene, body, camera(float(target.width) / target.height), simTime, simTime, fade(), ui);
     }
 };

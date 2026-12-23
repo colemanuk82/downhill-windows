@@ -464,12 +464,15 @@ struct CamRig {
         return c;
     }
     // the poised opening frame: rider on the right third, sun and range beyond
-    static void title(const Body& b, float t, V3& p, float& y, float& pt, float& r, float& th) {
+    static void title(const World& W, const Body& b, float t, V3& p, float& y, float& pt, float& r, float& th) {
         float d = .16f * std::sin(t * .11f), h = headOf(0).z;
         (void)h;
         y = b.yaw - .37f + .030f * std::sin(t * .083f);
         p = b.p + rightOf(b.yaw) * (.35f + d) - headOf(b.yaw) * 3.45f + UP * (1.30f + .05f * std::sin(t * .19f));
         pt = -.045f + .008f * std::sin(t * .13f);
+        const float lift = mx(0, W.H(p.x, p.z) + 1.0f - p.y); // a start that is steep behind the board would bury the lens
+        p.y += lift;
+        pt -= .12f * lift;
         r = .006f * std::sin(t * .17f);
         th = .80f;
     }
@@ -560,7 +563,7 @@ struct CamRig {
         if (q < 1) {
             V3 p0;
             float y0, pt0, r0, th0;
-            title(b, t, p0, y0, pt0, r0, th0);
+            title(W, b, t, p0, y0, pt0, r0, th0);
             p = mixv(p0, p, q);
             y = y0 + wrapA(y - y0) * q;
             pt = lrp(pt0, pt, q);

@@ -2,17 +2,20 @@
   <img src="docs/icon.png" width="118" height="118" alt="">
 </p>
 
-<h1 align="center">Downhill</h1>
+<h1 align="center">Downhill for Windows</h1>
 
 <p align="center">
-  <strong>Backcountry snowboarding for Mac.</strong><br>
+  <strong>Backcountry snowboarding, now on Windows, with DLSS, Frame Generation and mountains built from real terrain scans.</strong><br>
+  <strong>Vibecoded by Claude.</strong><br>
   Pick your line down Halden East Face. Land a trick and watch it back from four angles.
 </p>
 
 <p align="center">
-  <a href="#build-and-play">Play</a> ·
+  <a href="#play-on-windows">Play</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#replays">Replays</a> ·
+  <a href="TRACKS.md">Make a track</a> ·
+  <a href="CREDITS.md">Credits</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -26,7 +29,30 @@
   <sub>The Edge · Backflip 720 melon · 26,810 points</sub>
 </p>
 
-## Build and play
+## Credit where it is due
+
+**Downhill was made by [ethanplusai](https://github.com/ethanplusai). The original game is [ethanplusai/downhill](https://github.com/ethanplusai/downhill), and this is an unofficial fork of it.** The rider, the physics, the snow, the sound, the replays, the look and Halden East Face are all from the original, and so are the Mac instructions further down this page. If you like the game, star the original.
+
+What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk82](https://github.com/colemanuk82):
+
+- a Windows version, on Vulkan 1.3
+- NVIDIA DLSS and Frame Generation
+- more than one mountain, and a [method for building new tracks](TRACKS.md) from real laser scans
+- Bruson, the first of them, in Valais, Switzerland
+
+Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
+
+| ![The rider sets off from a groomed bench with a snow-covered Swiss range ahead.](docs/bruson-start.jpg) | ![The rider is upside down over a piste cut through snow-laden firs.](docs/bruson-trees.jpg) |
+| --- | --- |
+| **Bruson.** The mountains ahead are the real ones. | **The trees** mostly stand where the scan found them. Gaps in it are filled to match the forest around. |
+
+## Play on Windows
+
+You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, the **left and right arrows** change mountain.
+
+## Build and play on a Mac
+
+These are the original's instructions. The files in `src` are shared with the Windows version and have been changed for it. The Mac build of this fork **has not been tested**, so for a Mac use [the original](https://github.com/ethanplusai/downhill).
 
 You need an **Apple silicon Mac running macOS 14 or later** and Xcode or the Command Line Tools. If you need the tools, run `xcode-select --install` first.
 

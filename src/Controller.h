@@ -6,7 +6,8 @@
 #include "Sim.h"
 
 enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
-enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT };
+enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
+           A_DLSS, A_GENERATE }; // the last two on Windows only
 
 struct PadLabels {
     const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip;
@@ -57,7 +58,11 @@ inline PadReport readPad(GCExtendedGamepad* p) {
 
 struct Pad {
     using K = PadReport;
+#ifdef _WIN32
+    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT};
+#else
     static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT};
+#endif
     int row = 0;
     unsigned held = 0, taps = 0, blocked = 0;
     bool blockStick = false, blockBrake = false, blockTuck = false;

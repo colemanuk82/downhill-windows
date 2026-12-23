@@ -1,11 +1,19 @@
 // DOWNHILL - the mountain: course, surface, eroded range, flora, props and baked detail. Everything here is generated in RAM.
 #pragma once
+#ifdef _WIN32
+#include "../windows/Compat.h"
+#include <atomic>
+#include <thread>
+#else
 #include <dispatch/dispatch.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <fstream>
+#include <sstream>
 #include <vector>
 #include "Shared.metal"
 
@@ -70,9 +78,23 @@ struct Rng {
 };
 
 template <class F> static void par(int n, F f) {
+#ifdef _WIN32
+    std::atomic<int> next{0};
+    auto work = [&] {
+        for (int i; (i = next++) < n;)
+            f(i);
+    };
+    std::vector<std::thread> t;
+    for (int k = std::min(n, (int)std::max(1u, std::thread::hardware_concurrency())) - 1; k > 0; k--)
+        t.emplace_back(work);
+    work();
+    for (auto& x : t)
+        x.join();
+#else
     dispatch_apply((size_t)n, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
       f((int)i);
     });
+#endif
 }
 
 static float vnc(V3 p, uint s) { // value noise, host side
@@ -118,7 +140,6 @@ template <int N> static float keys(const Key (&k)[N], float t) {
             return lrp(k[i].v, k[i + 1].v, ss(k[i].t, k[i + 1].t, t));
     return k[N - 1].v;
 }
-static const float Z_FINISH = 1424.0f, Z_END = 1500.0f;
 static const Key K_SLOPE[] = {{-150, -.50f}, {-14, -.44f},  {-6, -.07f},   {5, -.10f},    {20, -.46f},   {70, -.42f},
                               {125, -.36f},  {165, -.35f},  {215, -.46f},  {290, -.37f},  {400, -.41f},  {470, -.36f},
                               {560, -.46f},  {640, -.38f},  {790, -.42f},  {870, -.35f},  {980, -.46f},  {1040, -.36f},
@@ -136,33 +157,186 @@ static const Key K_BR[] = {{0, .16f},   {240, .20f}, {360, .42f},  {460, .36f}, 
 
 struct Drop {
     float z, lip, d, w, land, len;
-    const char* name;
+    std::string name;
 };
-static const Drop DROPS[] = {{330, -.16f, 1.4f, 3.0f, .48f, 42, "WINDLIP"},
-                             {705, -.12f, 2.6f, 3.5f, .52f, 66, "THE STEP"},
-                             {1245, -.09f, 3.0f, 4.0f, .53f, 88, "THE EDGE"}};
-static const char* const COURSE = "Halden East Face";
+struct Kick {
+    float z, dx, h, L, hw;
+};
+struct GateK {
+    float z, dx;
+};
+// Everything that makes one course. Halden is written here. The others are surveyed mountains, read from courses/NAME.course (text) and
+// courses/NAME.dhc (heights, range, trees); windows/tools/bake_course.py makes both.
+struct Course {
+    std::string id = "halden", name = "Halden East Face", place = "Invented, in the spirit of the high Alps";
+    float finish = 1424.0f, end = 1500.0f;
+    int fork = 7; // gate with two openings before the twin kickers, one scoring plane
+    float sun[2] = {11.8f, -31.5f}, sunFar[2] = {22.f, -98.f}, river = -982.f, treeline = -40.f, fog = 0;
+    std::vector<Drop> drops = {{330, -.16f, 1.4f, 3.0f, .48f, 42, "WINDLIP"},
+                               {705, -.12f, 2.6f, 3.5f, .52f, 66, "THE STEP"},
+                               {1245, -.09f, 3.0f, 4.0f, .53f, 88, "THE EDGE"}};
+    std::vector<Kick> kicks = {{172, 0, 1.35f, 12, 3.4f}, {505, 5.0f, 1.5f, 12, 3.0f},  {505, -5.6f, 2.3f, 14, 2.6f},
+                               {905, 0, 1.9f, 13, 3.4f},  {1070, 5.0f, 1.6f, 12, 3.0f}, {1070, -5.6f, 2.5f, 14, 2.6f}};
+    std::vector<GateK> gates = {{62, 0},   {114, -3.5f}, {156, 0},      {252, 4},  {302, -2}, {402, -3.5f}, {447, 3.5f},
+                                {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
+                                {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
+    std::vector<std::string> credits;
+    // the survey
+    float nx0 = 0, nz0 = 0, ncell = 0, flo = 0;
+    int nnx = 0, nnz = 0;
+    std::vector<float> near_, range, cliff, xc, hw;
+    struct Plant {
+        float x, z, h;
+    };
+    std::vector<Plant> trees, stones;
+    bool real() const { return nnx > 0; }
+
+    // The text alone, for the list of courses.
+    template <class P> bool describe(const P& path) {
+        std::ifstream f(path);
+        if (!f)
+            return false;
+        *this = Course();
+        drops.clear();
+        kicks.clear();
+        gates.clear();
+        place.clear();
+        fork = -1;
+        std::string line, k;
+        while (std::getline(f, line)) {
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            std::istringstream in(line);
+            if (!(in >> k) || k[0] == '#')
+                continue;
+            auto rest = [&] {
+                std::string s;
+                std::getline(in >> std::ws, s);
+                return s;
+            };
+            if (k == "id")
+                in >> id;
+            else if (k == "name")
+                name = rest();
+            else if (k == "place")
+                place = rest();
+            else if (k == "credit")
+                credits.push_back(rest());
+            else if (k == "finish")
+                in >> finish;
+            else if (k == "fork")
+                in >> fork;
+            else if (k == "sun")
+                in >> sun[0] >> sun[1];
+            else if (k == "sunfar")
+                in >> sunFar[0] >> sunFar[1];
+            else if (k == "river")
+                in >> river;
+            else if (k == "treeline")
+                in >> treeline;
+            else if (k == "fog")
+                in >> fog;
+            else if (k == "gate") {
+                GateK g{};
+                if (in >> g.z >> g.dx)
+                    gates.push_back(g);
+            } else if (k == "kick") {
+                Kick q{};
+                if (in >> q.z >> q.dx >> q.h >> q.L >> q.hw)
+                    kicks.push_back(q);
+            } else if (k == "drop") {
+                Drop d{0, 0, 0, 2.2f, 0, 0, ""};
+                if (in >> d.z >> d.d >> d.len) {
+                    d.name = rest();
+                    drops.push_back(d);
+                }
+            }
+        }
+        end = finish + 76;
+        if (fork >= (int)gates.size())
+            fork = -1;
+        return gates.size() >= 2 && gates.size() <= 30 && finish > 200 && finish < 1560;
+    }
+    // And the mountain.
+    template <class P> bool survey(const P& path) {
+        std::ifstream f(path, std::ios::binary);
+        char magic[4] = {};
+        f.read(magic, 4);
+        if (!f || memcmp(magic, "DHC1", 4))
+            return false;
+        auto num = [&](auto& v) { f.read((char*)&v, sizeof v); };
+        auto heights = [&](std::vector<float>& o, size_t n) {
+            float lo = 0, step = 0;
+            num(lo);
+            num(step);
+            std::vector<uint16_t> q(n);
+            f.read((char*)q.data(), (std::streamsize)(n * 2));
+            o.resize(n);
+            for (size_t i = 0; i < n; i++)
+                o[i] = lo + step * q[i];
+        };
+        int nx = 0, nz = 0, n = 0;
+        num(nx0);
+        num(nz0);
+        num(ncell);
+        num(nx);
+        num(nz);
+        if (!f || nx < 64 || nz < 64 || nx > 8192 || nz > 8192 || ncell <= 0)
+            return false;
+        heights(near_, (size_t)nx * nz);
+        float x0 = 0, z0 = 0, cell = 0;
+        num(n);
+        num(x0);
+        num(z0);
+        num(cell);
+        if (!f || n != 2048 || x0 != -19000 || z0 != -2000)
+            return false;
+        heights(range, (size_t)n * n);
+        std::vector<uint8_t> c((size_t)n * n);
+        f.read((char*)c.data(), (std::streamsize)c.size());
+        cliff.assign(c.begin(), c.end());
+        for (float& v : cliff)
+            v /= 255;
+        int m = 0;
+        num(m);
+        if (!f || m != 5900)
+            return false;
+        xc.resize((size_t)m);
+        hw.resize((size_t)m);
+        f.read((char*)xc.data(), m * 4);
+        f.read((char*)hw.data(), m * 4);
+        for (auto* p : {&trees, &stones}) {
+            num(m);
+            if (!f || m < 0 || m > 200000)
+                return false;
+            p->resize((size_t)m);
+            f.read((char*)p->data(), m * (std::streamsize)sizeof(Plant));
+        }
+        if (!f)
+            return false;
+        nnx = nx;
+        nnz = nz;
+        return true;
+    }
+};
+static Course CO; // the course in play
+#define Z_FINISH (CO.finish)
+#define Z_END (CO.end)
+#define DROPS (CO.drops)
+#define KICKS (CO.kicks)
+#define GATES (CO.gates)
+#define COURSE (CO.name)
+#define NGATE ((int)CO.gates.size())
+#define NDROP ((int)CO.drops.size())
+#define FORK_GATE (CO.fork)
 static std::string dropName(int i) {
-    std::string s = DROPS[i].name;
+    std::string s = DROPS[(size_t)i].name;
     for (size_t k = 1; k < s.size(); k++)
         if (s[k - 1] != ' ' && s[k] >= 'A' && s[k] <= 'Z')
             s[k] = (char)(s[k] + 32);
     return s;
 }
-struct Kick {
-    float z, dx, h, L, hw;
-};
-static const Kick KICKS[] = {{172, 0, 1.35f, 12, 3.4f}, {505, 5.0f, 1.5f, 12, 3.0f},  {505, -5.6f, 2.3f, 14, 2.6f},
-                             {905, 0, 1.9f, 13, 3.4f},  {1070, 5.0f, 1.6f, 12, 3.0f}, {1070, -5.6f, 2.5f, 14, 2.6f}};
-struct GateK {
-    float z, dx;
-};
-static const GateK GATES[] = {{62, 0},   {114, -3.5f}, {156, 0},      {252, 4},  {302, -2}, {402, -3.5f}, {447, 3.5f},
-                              {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
-                              {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
-static const int NGATE = sizeof(GATES) / sizeof(GateK), NDROP = 3, NKICK = 6;
 static const float GATE_HALF = 3.6f;
-static constexpr int FORK_GATE = 7; // two openings before the twin kickers, one scoring plane
 
 struct Gate {
     float x, y, z;
@@ -239,6 +413,19 @@ struct World {
         }
         return b;
     }
+    // on a surveyed course the named drops are wind lips built where the ground really rolls over
+    float lipH(float x, float z) const {
+        float b = 0;
+        if (CO.real())
+            for (auto& d : DROPS) {
+                float u = (z - (d.z - d.len)) / d.len;
+                if (u <= 0 || z > d.z + d.w)
+                    continue;
+                float e = hw(d.z) * .85f, lat = 1 - ss(e, e + 3.5f, std::fabs(x - xc(d.z)));
+                b = mx(b, lat * d.d * (u <= 1 ? u * u : 1 - ss(0, d.w, z - d.z)));
+            }
+        return b;
+    }
     void buildCourse() {
         memset(&G, 0, sizeof G);
         G.z0 = -160;
@@ -268,24 +455,43 @@ struct World {
             r[2] = keys(K_HW, z);
             r[3] = keys(K_BL, z);
             r[4] = keys(K_BR, z);
+            if (CO.real()) {
+                r[1] = CO.xc[(size_t)i];
+                r[2] = CO.hw[(size_t)i];
+            }
+        }
+        G.lo = CO.real() ? -1800.f : -1100.f;
+        G.span = CO.real() ? 5200.f : 4000.f;
+        G.river = CO.river;
+        G.treeline = CO.treeline;
+        if (CO.real()) {
+            G.rofs = (int)T.size();
+            G.rnx = CO.nnx;
+            G.rnz = CO.nnz;
+            G.rx0 = CO.nx0;
+            G.rz0 = CO.nz0;
+            G.rcell = CO.ncell;
+            T.insert(T.end(), CO.near_.begin(), CO.near_.end());
+            for (int i = 0; i < G.nz; i++) // the profile, for whoever asks the table
+                T[(size_t)i * NC] = realH(T[(size_t)i * NC + 1], G.z0 + i * G.dz, .5f, T.data(), G);
         }
         G.fx0 = -19000;
         G.fz0 = -2000;
         G.fcell = 36000.f / 2048;
         G.fn = 2048;
-        G.cx0 = -160;
+        G.cx0 = CO.real() ? -240.f : -160.f;
         G.cz0 = -120;
         G.ccell = .5f;
-        G.cnx = 640;
+        G.cnx = CO.real() ? 960 : 640;
         G.cnz = 3640;
         G.wx0 = -2048;
         G.wz0 = -1350;
         G.wcell = 2;
         G.wn = 2048;
         for (int i = 0; i < NGATE; i++)
-            gates[i] = {xc(GATES[i].z) + GATES[i].dx, 0, GATES[i].z};
+            gates[i] = {xc(GATES[(size_t)i].z) + GATES[i].dx, 0, GATES[i].z};
         // Leave room for two inner flag panels without colliding. Aim uphill of the big lip.
-        alternate = {xc(gates[FORK_GATE].z) - 5.0f, 0, gates[FORK_GATE].z};
+        alternate = FORK_GATE < 0 ? Gate{0, 0, -500} : Gate{xc(gates[FORK_GATE].z) - 5.0f, 0, gates[FORK_GATE].z};
     }
     void buildSurface() {
         size_t n = (size_t)G.cnx * G.cnz;
@@ -296,7 +502,7 @@ struct World {
             float z = G.cz0 + j * G.ccell;
             for (int i = 0; i < G.cnx; i++) {
                 float x = G.cx0 + i * G.ccell, dye = 0;
-                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z);
+                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z);
                 for (
                     auto& k :
                     KICKS) { // dyed lip and side rails, and the shade that gathers along the cut flanks: paint only, the shape is untouched
@@ -333,9 +539,24 @@ struct World {
         nearT.push_back(
             {x, H(x, z) - .20f, z, R.r(0, 6.283f), s, R.r(-.035f, .035f), R.r(-.035f, .035f), TREE_H[var] * s, var});
     }
+    // the drawn tree nearest to a surveyed height, and the scale that makes it right
+    static float fitTree(const Course::Plant& t, int& var) {
+        uint h = hash2((int)(t.x * 8), (int)(t.z * 8), 77u);
+        float k = u01(h);
+        var = t.h < 5.5f ? (k < .35f ? 4 : (int)(k * 3.99f)) : k < .05f ? 5 : (int)(u01(hashu(h)) * 3.99f);
+        return mx(.22f, mn(1.75f, t.h / TREE_H[var]));
+    }
     void plantNear() {
         Rng R{4242};
         std::vector<V3> placed;
+        if (CO.real()) // where the survey found them, as tall as it found them
+            for (auto& t : CO.trees) {
+                if (std::fabs(t.x - xc(t.z)) > 97 || t.z < -60 || t.z > 1575)
+                    continue;
+                int var;
+                float s = fitTree(t, var);
+                addTree(placed, R, t.x, t.z, var, s);
+            }
         // timber islands inside the corridor, nudged clear of the gate line
         static const float ISL[][4] = {{274, -6.2f, 0, .82f},  {283, 7.2f, 1, .8f},    {419, 6.6f, 3, .75f},
                                        {429, -7.6f, 0, .8f},   {463, -4.6f, 4, .9f},   {613, 5.4f, 1, .8f},
@@ -345,12 +566,14 @@ struct World {
                                        {1022, 6.6f, 5, .8f},   {1160, 5.0f, 1, .8f},   {1164, -7.2f, 0, .85f},
                                        {1208, -5.6f, 4, 1.0f}, {1384, -8.6f, 3, .85f}, {1386, 8.8f, 0, .9f}};
         for (auto& q : ISL) {
+            if (CO.real())
+                break;
             float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
             if (std::fabs(d) < 4.2f)
                 x = l + (d < 0 ? -4.2f : 4.2f);
             addTree(placed, R, x, q[0], (int)q[2], q[3]);
         }
-        for (float z = -34; z < 1580; z += 4.1f)
+        for (float z = -34; z < 1580 && !CO.real(); z += 4.1f)
             for (float dx = -98; dx < 98; dx += 4.1f) {
                 float zz = z + R.r(-1.8f, 1.8f), x = xc(zz) + dx + R.r(-1.8f, 1.8f), a = std::fabs(x - xc(zz)),
                       h = hw(zz), k = R();
@@ -380,12 +603,18 @@ struct World {
         static const float RK[][3] = {{238, 7.6f, 1.1f},  {436, 1.2f, .9f},   {655, 7.6f, 1.2f},
                                       {838, -5.6f, 1.0f}, {1000, 7.4f, 1.2f}, {1176, -4.4f, 1.0f}};
         for (auto& q : RK) {
+            if (CO.real())
+                break;
             float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
             if (std::fabs(d) < 4.0f)
                 x = l + (d < 0 ? -4.0f : 4.0f);
             rock(x, q[0], q[2], (int)q[0] % 3, .35f);
         }
-        for (int i = 0; i < 170; i++) {
+        if (CO.real())
+            for (auto& t : CO.stones)
+                if (std::fabs(t.x - xc(t.z)) < 97 && std::fabs(t.x - xc(t.z)) > hw(t.z) + 1 && t.z > 10 && t.z < 1560)
+                    rock(t.x, t.z, t.h, (int)(R() * 2.99f), R.r(.25f, .5f));
+        for (int i = 0; i < (CO.real() ? 40 : 170); i++) {
             float z = R.r(20, 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
             rock(xc(z) + dx, z, s, i % 3, R.r(.25f, .55f));
             for (int k = 0; k < 2; k++)
@@ -393,7 +622,7 @@ struct World {
         }
         // tall framing timber beyond the recovery boundary: never in the way, but its shade reaches the run
         Rng Q{977};
-        for (float z = 70; z < 1400; z += 31) {
+        for (float z = 70; z < 1400 && !CO.real(); z += 31) {
             float zz = z + Q.r(-9, 9), k = Q(), sd = Q() < .62f ? -1.f : 1.f,
                   x = xc(zz) + sd * (hw(zz) + Q.r(40.5f, 47)), s = Q.r(1.12f, 1.38f);
             int var = Q() < .6f ? 0 : 2;
@@ -445,6 +674,8 @@ struct World {
                       x = .829f * a - .559f * b0, z = 900 + .559f * a + .829f * b0;
                 if (z < -20 || z > 2650 || std::fabs(x) > 1150)
                     continue;
+                if (CO.real() && farMix(x, z, G) < .5f) // the survey has the trees here
+                    continue;
                 float dx = x - xc(z);
                 if (z < 1575 && std::fabs(dx) < 97)
                     continue;
@@ -466,6 +697,18 @@ struct World {
         });
         for (auto& r : rows)
             farT.insert(farT.end(), r.begin(), r.end());
+        if (CO.real()) {
+            for (auto& t : CO.trees) {
+                if (std::fabs(t.x) > 1150 || t.z > 2650 || farMix(t.x, t.z, G) >= .5f ||
+                    (std::fabs(t.x - xc(t.z)) <= 97 && t.z >= -60 && t.z <= 1575))
+                    continue;
+                int var;
+                float s = fitTree(t, var), y = H(t.x, t.z);
+                farT.push_back({t.x, y - .35f, t.z, u01(hash2((int)t.x, (int)t.z, 5u)) * 6.283f, s, 0, 0, TREE_H[var] * s, var});
+            }
+            std::sort(farT.begin(), farT.end(), [](const Tree& a, const Tree& b) { return a.z < b.z; });
+            return;
+        }
         // the wood behind the wood: tall firs, saplings and buried bushes, all past the line where a rider is brought back, so none needs a collider
         Rng R{8181};
         std::vector<Tree> deep;
@@ -603,6 +846,11 @@ struct World {
         }
     }
     void buildRange() {
+        if (CO.real()) { // surveyed too
+            MAP = CO.range;
+            MAP.insert(MAP.end(), CO.cliff.begin(), CO.cliff.end());
+            return;
+        }
         const float W = 36000;
         int n = 512;
         std::vector<float> h((size_t)n * n);
@@ -1024,7 +1272,8 @@ static Mesh makeProps(const World& W) {
     };
     for (int g = 0; g < NGATE; g++)
         gateFlags(W.gates[g], g);
-    gateFlags(W.alternate, FORK_GATE + 128);           // high bit selects the freestyle flags
+    if (FORK_GATE >= 0)
+        gateFlags(W.alternate, FORK_GATE + 128);           // high bit selects the freestyle flags
     auto block = [&](V3 c, V3 s, float yaw, uint sd) { // a shovel-cut block of snow, corners worn round
         const int nu = 8, nv = 12;
         std::vector<V3> p(nu * nv), sp(nu, c);

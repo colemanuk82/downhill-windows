@@ -1,0 +1,108 @@
+# Downhill for Windows
+
+This is the Windows version of [Downhill](https://github.com/ethanplusai/downhill), the backcountry snowboarding game by [ethanplusai](https://github.com/ethanplusai). The port was vibecoded by Claude. The ride, the course, the rider, the replays and the sound come from the Mac game's files in `../src`. This folder holds the Windows side. For the game itself, see the [main README](../README.md).
+
+## What you need
+
+- Windows 10 (version 2004) or Windows 11.
+- A graphics card and driver with **Vulkan 1.3**. If the game says it needs Vulkan 1.3, update the driver.
+- **DLSS** needs a GeForce RTX card.
+- **Frame Generation** needs a GeForce RTX 40 series card or later, with hardware GPU scheduling switched on, and the NVIDIA files below.
+
+DLSS and Frame Generation go through NVIDIA Streamline 2.10. Its DLLs are NVIDIA's, not this repository's. Put these beside `Downhill.exe`:
+
+- sl.interposer.dll
+- sl.common.dll
+- sl.dlss.dll
+- sl.dlss_g.dll
+- sl.reflex.dll
+- sl.pcl.dll
+- nvngx_dlss.dll
+- nvngx_dlssg.dll
+- NvLowLatencyVk.dll
+
+The game runs without them, just without DLSS. Streamline loads only when its DLLs sit beside the game and carry NVIDIA's signature.
+
+## Controls
+
+These keys are specific to Windows. The rest of the controls are in the [main README](../README.md#controls).
+
+| Action | Key |
+| --- | --- |
+| Change mountain, on the title screen | Left and right arrows |
+| Full screen | F11 or Alt+Enter |
+| Cycle DLSS mode | F2 |
+| Frame Generation on or off | F3 |
+| Adaptive detail, without DLSS | Ctrl+1 |
+| Maximum detail, without DLSS | Ctrl+2 |
+| Show frame rate | Ctrl+I |
+| Hide the riding HUD | Ctrl+J |
+| Quit | Alt+F4 |
+
+Right-click in a menu for all the settings: the DLSS modes, Frame Generation, full screen, the HUD, the frame rate, and controller vibration. Right-clicking does nothing during a ride.
+
+## Where things are kept
+
+- Settings: `%APPDATA%\Downhill\settings.ini`
+- Replays: `Downloads\Downhill Replays`
+
+## Building
+
+Build with MinGW-w64 on Linux, in WSL or in MSYS2. Nothing has to be installed on the PC that runs the game.
+
+```sh
+VULKAN_HEADERS=/path/to/folder/that/holds/vulkan windows/build.sh
+```
+
+`VULKAN_HEADERS` is the folder that contains `vulkan/vulkan.h`. The script writes `build/windows/Downhill.exe` with `LICENSE.txt` and `FONTS.txt` beside it. Pass another folder as the first argument to change the output. `CXX`, `WINDRES` and `CXXFLAGS` override the compiler settings.
+
+The shaders are already translated and committed in `Shaders.inc`, so an ordinary build needs no shader compiler. Run the shader tool only after a change to the `.metal` files:
+
+```sh
+python3 windows/tools/shaders.py --slangc path/to/slangc
+```
+
+## Tests and tools
+
+| Option | What it does |
+| --- | --- |
+| `--test` | Deterministic physics self-test. No GPU and no audio. Exits non-zero on failure. |
+| `--course ID` | Starts on, or tests, that mountain: `halden`, `bruson`. |
+| `--proof DIR` | Writes offscreen PNG frames of the real game to `DIR`, then GPU timings on stderr. |
+| `--bench`, `--bench-hd`, `--bench-4k` | 360 live-paced ticks down the course with no window, at 1920x1080 for `--bench-hd` and 3840x2160 for `--bench-4k`. |
+| `--ride-bench N` | Rides for N seconds in a window and reports presentation times. Add `--fullscreen` for full screen, or `--behind` to stay under other windows and off the keyboard. |
+| `--highlight FILE.mp4 [--vertical]` | Renders the winning trick from a deterministic descent. |
+| `--dlss N` | 0 off, 1 DLAA, 2 Quality, 3 Balanced, 4 Performance, 5 Ultra performance. |
+| `--framegen 0\|1` | Frame generation in the window. |
+| `--stats` | Plays, with frame rate, GPU time and internal resolution on stderr every two seconds. |
+| `--tier N` | Holds one quality tier, from 0 (finest) to 8 (lightest). |
+
+## How it is put together
+
+| File | What it does | Mac file it follows |
+| --- | --- | --- |
+| `Game.cpp` | The window, the game's states, the offline modes, and settings | `src/Game.mm` |
+| `Gpu.h` | Vulkan 1.3, under the Metal names the renderer uses | None. It stands in for Metal. |
+| `Renderer.h` | Launch bakes, per-frame culling and encoding, adaptive resolution, and the DLSS path | `src/Renderer.h` |
+| `Dlss.h` | DLSS, Frame Generation and Reflex through NVIDIA Streamline | None. New on Windows. |
+| `UI.h` | Titles, HUD, pause and results | `src/UI.h` |
+| `Font.h` | Lettering, with Jost and Nunito Sans | `src/UI.h` and `src/Renderer.h` |
+| `Wasapi.h` | Sound output at 48 kHz stereo | `src/SnowAudio.h` |
+| `Movie.h` | H.264 and AAC export through Media Foundation | `src/Movie.h` |
+| `FilmExport.h` | Offline render of a replay clip | `src/FilmExport.h` |
+| `Pads.h` | Xbox pads through XInput, and DualShock 4 and DualSense through raw HID | `src/Controller.h` and `src/ControllerHaptics.h` |
+| `Compat.h` | Win32 headers, in an order that keeps the short names in `Shared.metal` clear of the system's | None |
+| `tools/shaders.py` | Translates the Metal shaders to Slang, then to SPIR-V in `Shaders.inc` | `src/Shared.metal` and `src/Shaders.metal` |
+| `build.sh` | Builds `Downhill.exe` with MinGW-w64 | None |
+
+## Mountains
+
+Halden East Face is generated by the program, as in the original. Every other mountain is a pair of files in `courses`, beside the game. See [TRACKS.md](../TRACKS.md) for how to make one.
+
+## Known limits
+
+- There is no vibration on PlayStation pads. Vibration works through XInput pads only.
+- Futura and Avenir Next are replaced by Jost and Nunito Sans. Both are under the Open Font License.
+- With Frame Generation on, vsync is off. The frame rate is capped just under the display's rate instead.
+- Saving replays needs the Media Feature Pack on Windows N. The game still starts without it.
+- Controllers have been checked only with synthetic input reports, not with real hardware.

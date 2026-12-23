@@ -25,6 +25,7 @@ struct alignas(16) F4 {
 // ---------------------------------------------------------------- constants
 #define NC 5        // course table: 0 height  1 centre x  2 half width  3 left bank  4 right bank
 #define FZS 1100.0f // the eroded range sits this much further down-valley than in its own frame
+#define FARZ(g) ((g).rnx > 0 ? 0.0f : FZS) // a surveyed range is already where it belongs
 #define PCZ 450.0f  // centre of the polar sheet that carries the distant world
 #define NEARZ 0.08f
 #define MAXTILE 14
@@ -60,6 +61,11 @@ struct Geo {
     int cnz;
     float wx0, wz0, wcell; // wide grid around our own mountain
     int wn, pad0, pad1, pad2;
+    // A surveyed course: a grid of real heights follows the course table. rnx is 0 on Halden, which is made up from start to finish.
+    int rofs, rnx, rnz;
+    float rx0, rz0, rcell;
+    float lo, span;                       // range of heights in the far map
+    float river, treeline, pad3, pad4;    // heights that decide what grows and what freezes
 };
 
 // Each tile collects a conservative superset of possible ray hits in primitive order.
@@ -94,6 +100,8 @@ struct FrameU {
     F4 rider;         // position, how sunlit the snow round it is
     F4 cvel;          // camera velocity, w shutter seconds
     F4 misc;          // next gate, gate glow, speed 0..1, live powder on
+    F4 jit;            // sub-pixel offset of this frame in clip units, z a dither shift. Zero without temporal upscaling
+    F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
     int W, Hh, nPrim, frame;
 };
 
@@ -264,8 +272,25 @@ FN float tabP(DEV const float* T, GEOREF g, float z) {
     return ext + b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a)));
 }
 
+FN float bsp(DEV const float* M, int nx, int nz, float u, float v);
+FN float snowRelief(float x, float z, float w, float out) { // what the wind does to a surveyed slope, finer than the survey
+    float y = (0.02f + 0.16f * out) * gn(x * 0.060f + 3.1f, z * 0.055f, 2u) * ow(17.0f, w);
+    if (w < 3.5f) {
+        y += (0.010f + 0.20f * out) * gn(x * 0.17f, z * 0.15f, 3u) * ow(6.2f, w);
+        y += 0.42f * out * (fabs(gn(x * 0.12f + 7.0f, z * 0.10f, 13u)) - 0.22f) * ow(8.5f, w);
+    }
+    return y;
+}
+FN float realH(float x, float z, float w, DEV const float* T, GEOREF g) {
+    float hw = tabv(T, g, z, 2), ad = fabs(x - tabv(T, g, z, 1));
+    return bsp(T + g.rofs, g.rnx, g.rnz, (x - g.rx0) / g.rcell, (z - g.rz0) / g.rcell) +
+           snowRelief(x, z, w, ss(hw * 0.80f, hw + 13.0f, ad));
+}
+
 // Our own mountain. The corridor stays smooth enough to hold an edge at speed; the ground round it does not.
 FN float nearH(float x, float z, float w, DEV const float* T, GEOREF g) {
+    if (g.rnx > 0)
+        return realH(x, z, w, T, g);
     float hw = tabv(T, g, z, 2), dx = x - tabv(T, g, z, 1), ad = fabs(dx);
     float out = ss(hw * 0.80f, hw + 13.0f, ad);
     float y = tabP(T, g, z + 2.4f * out * gn(x * 0.05f, z * 0.04f, 11u));
@@ -304,13 +329,15 @@ FN float mapS(float x, float z, DEV const float* M, GEOREF g) {
 }
 // second plane of the map: baked cliff exposure
 FN float cliffS(float x, float zz, DEV const float* M, GEOREF g) {
-    float z = zz - FZS;
-    float wx = 60.0f * gn(x * 0.0031f, z * 0.0031f, 21u), wz = 60.0f * gn(x * 0.0031f, z * 0.0031f, 22u);
+    float z = zz - FARZ(g);
+    float k = g.rnx > 0 ? 0.0f : 60.0f; // real mountains stay where they are
+    float wx = k * gn(x * 0.0031f, z * 0.0031f, 21u), wz = k * gn(x * 0.0031f, z * 0.0031f, 22u);
     return mapS(x + wx, z + wz, M + g.fn * g.fn, g);
 }
 FN float farH(float x, float zz, float w, DEV const float* M, GEOREF g) {
-    float z = zz - FZS;
-    float wx = 60.0f * gn(x * 0.0031f, z * 0.0031f, 21u), wz = 60.0f * gn(x * 0.0031f, z * 0.0031f, 22u);
+    float z = zz - FARZ(g);
+    float k = g.rnx > 0 ? 0.0f : 60.0f;
+    float wx = k * gn(x * 0.0031f, z * 0.0031f, 21u), wz = k * gn(x * 0.0031f, z * 0.0031f, 22u);
     float h = mapS(x + wx, z + wz, M, g);
     float rel = 0.09f + 0.95f * mapS(x + wx, z + wz, M + g.fn * g.fn, g);
     float d = 0.0f, px = x + wx * 0.6f, pz = z + wz * 0.6f;
@@ -328,8 +355,15 @@ FN float farBlend(float x, float z, GEOREF g) {
     float dz = z < 0.0f ? -z : (z > g.zEnd ? z - g.zEnd : 0.0f);
     return ss(240.0f, 1000.0f, sqrt(x * x + dz * dz));
 }
+// How far the coarse range has taken over from the ground we ride on.
+FN float farMix(float x, float z, GEOREF g) {
+    if (g.rnx <= 0)
+        return farBlend(x, z, g);
+    float hx = 0.5f * (float)g.rnx * g.rcell, hz = 0.5f * (float)g.rnz * g.rcell;
+    return ss(-260.0f, -30.0f, mx(fabs(x - g.rx0 - hx) - hx, fabs(z - g.rz0 - hz) - hz));
+}
 FN float groundW(float x, float z, float w, DEV const float* T, DEV const float* M, GEOREF g) {
-    float b = farBlend(x, z, g), y = 0.0f;
+    float b = farMix(x, z, g), y = 0.0f;
     if (b < 1.0f)
         y += (1.0f - b) * nearH(x, z, w, T, g);
     if (b > 0.0f)

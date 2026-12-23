@@ -1,0 +1,26 @@
+# Credits
+
+## The game
+
+**Downhill is by [ethanplusai](https://github.com/ethanplusai) and the Downhill contributors:** [github.com/ethanplusai/downhill](https://github.com/ethanplusai/downhill), under the MIT license. This repository is an unofficial fork. It is not made or endorsed by the original's author, so please report problems with the Windows version or the extra mountains here and not there.
+
+## The fork
+
+The Windows port, DLSS and Frame Generation, the course format, the terrain tools and the Bruson track were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
+
+## Terrain
+
+Bruson is built from these, both modified:
+
+- **swissALTI3D and swissSURFACE3D Raster**: ©swisstopo. [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
+- **Copernicus GLO-30**: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
+
+These terms go with the files in `windows/courses`. The MIT license covers the code, not the terrain data. Anyone passing a course on has to pass on its attribution too.
+
+Each course's drop names are invented, loosely after local places.
+
+## Third-party parts of the Windows version
+
+- **NVIDIA Streamline** headers: [license](windows/third_party/streamline/LICENSE.txt). NVIDIA's DLLs are not included. NVIDIA, DLSS and GeForce are trademarks of NVIDIA Corporation.
+- **stb_truetype** and **stb_image_write** by Sean Barrett and contributors: public domain or MIT, as stated in each file.
+- **Jost** and **Nunito Sans**: SIL Open Font License, in [FONTS.txt](windows/third_party/FONTS.txt).

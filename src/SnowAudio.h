@@ -11,7 +11,11 @@
 // Link: AudioToolbox.
 #pragma once
 
+#ifdef _WIN32
+#include "../windows/Wasapi.h"
+#else
 #include <AudioToolbox/AudioToolbox.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1225,11 +1229,16 @@ class SnowAudio {
         c.silent.store(false, std::memory_order_release);
         c.closing.store(true, std::memory_order_release);
         // Allow the short fade to finish, but never wait on a dead device.
+#ifdef _WIN32
+        if (unit_->playing())
+#endif
         for (int i = 0; i < 40 && !c.silent.load(std::memory_order_acquire); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+#ifndef _WIN32
         AudioOutputUnitStop(unit_);
         AudioUnitUninitialize(unit_);
         AudioComponentInstanceDispose(unit_);
+#endif
         unit_ = nullptr;
         c.closing.store(false, std::memory_order_release);
     }
@@ -1286,7 +1295,11 @@ class SnowAudio {
 
   private:
     std::unique_ptr<snowaudio_detail::Engine> engine_;
+#ifdef _WIN32
+    std::unique_ptr<WasapiOut> unit_;
+#else
     AudioUnit unit_ = nullptr;
+#endif
     bool wanted_ = false;
     bool lastLanding_ = false, lastHit_ = false, lastGate_ = false, lastFinish_ = false;
     std::chrono::steady_clock::time_point retry_{};
@@ -1295,6 +1308,14 @@ class SnowAudio {
         return std::isfinite(x) ? std::min(hi, std::max(lo, x)) : (lo > 0.f ? lo : 0.f);
     }
 
+#ifdef _WIN32
+    void open() {
+        engine_->controls.discard();
+        engine_->controls.closing.store(false, std::memory_order_release);
+        auto* engine = engine_.get();
+        unit_ = std::make_unique<WasapiOut>([engine](float* out, int frames) { engine->render(out, out + 1, 2, frames); });
+    }
+#else
     static OSStatus callback(void* context, AudioUnitRenderActionFlags*, const AudioTimeStamp*, UInt32, UInt32 frames,
                              AudioBufferList* data) {
         if (!data)
@@ -1369,4 +1390,5 @@ class SnowAudio {
         }
         unit_ = unit;
     }
+#endif
 };
