@@ -17,6 +17,7 @@ else
    app="$tmp/Downhill.app"
 fi
 codesign --verify --deep --strict "$app"
+cmp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 "$app/Contents/MacOS/Downhill" --test
 xcrun clang++ -arch arm64 -std=c++17 -O2 -fblocks -I "$root/src" \
     "$root/tests/RideChecks.cpp" -o RideChecks

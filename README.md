@@ -1,12 +1,35 @@
 # Downhill
 
-A single-player snowboard run for Apple silicon Macs. Ride Halden East Face. Drop 586 metres over 1.42 km, thread 21 gates, and pick a line through the trees. A fast run takes a little over a minute.
+Carve through the trees on Halden East Face, land a backflip and watch your best trick from four camera angles. A clean run takes just over a minute, with 21 gates and a 586-metre drop over 1.42 km.
 
 ![Downhill title screen above the valley on Halden East Face](docs/ride.jpg)
 
+[Build and play](#build-and-play) · [Controls](#first-descent) · [Replays](#watch-and-save-a-highlight) · [Contribute](CONTRIBUTING.md) · [MIT license](LICENSE)
+
+## Build and play
+
+**Apple silicon Mac · macOS 14 or newer · Xcode or the Command Line Tools**
+
+Downhill is a native, single-player game built with Objective-C++ and Metal. The mountain, rider and sound are generated locally. If you need Apple's developer tools, run `xcode-select --install` and let the installation finish first.
+
+```sh
+mkdir -p "$HOME/Projects"
+cd "$HOME/Projects"
+git clone https://github.com/ethanplusai/downhill.git
+cd downhill
+./scripts/build.sh
+open build/Downhill.app
+```
+
+Press **Return** on the keyboard, **A** on Xbox or **Cross** on PlayStation to start.
+
+The script creates a locally signed app for your Mac. To rebuild without overwriting a previous app, pass a new destination such as `./scripts/build.sh build/second-run`. These builds use ad hoc signing and have no distribution signature or notarization.
+
+The game runs offline. Your best score, run time and preferences stay on your Mac. The current highlight stays in memory until you restart or quit. Only [saving an MP4](#watch-and-save-a-highlight) writes a movie to disk.
+
 ## First descent
 
-Open **Downhill.app** and press **Return**. Gravity gets you moving. Use short taps to aim for the gap between each pair of blue flags. Try to finish cleanly before going for spins.
+Gravity gets you moving. Use short taps to aim for the gap between each pair of blue flags. Try to finish cleanly before going for spins.
 
 At **gate 8**, pick the **gold flags on the left** for the taller jump or the **blue flags on the right** for speed. Either route continues your streak. The gap between the two pairs misses the gate. Both lines meet again before gate 9.
 
@@ -61,25 +84,16 @@ Watching mid-run pauses your ride. You return to the pause menu with your score 
 
 Saved MP4s appear in **Downloads / Downhill Replays**. Open that folder from **Replay > Show Saved Replays**. Each export renders the recorded ride again at maximum detail in 1920×1080 or 1080×1920 at 30 fps with stereo sound and no HUD. Portrait mode uses its own framing. The game waits while the clip renders. Press **Esc**, **B** or **Circle** to cancel.
 
-## Build and play
-
-Use macOS 14 or newer on Apple silicon with Apple's command line developer tools. Run these commands from the repository root.
-
-```sh
-./scripts/build.sh
-open build/Downhill.app
-```
-
-The script makes a self-contained, ad hoc signed local app. To keep an existing build, pass a new output directory as the first argument. The bundle needs no external assets, network or development tools to play. It has no Developer ID signature or notarization for distribution.
-
 ## Verify
+
+Run from the repository root. See the [contribution guide](CONTRIBUTING.md) for how to test a change or report a bug.
 
 ```sh
 ./scripts/test.sh
 ./scripts/test.sh --graphics "$TMPDIR/downhill-frames"
 ```
 
-Each command builds in a temporary directory. To check an existing build, set `DOWNHILL_APP` to its absolute path. The suite checks the signature, downhill physics, full-body flips and their landings, scoring, crashes, recovery, finish, six scripted rides, 25 seeded input sequences, gamepad mapping and menu behavior with an Apple controller snapshot, and offline stereo audio. The second command also checks movie encoding, cancellation and overwrite protection, then exercises Metal and writes gameplay and replay frames to the specified folder. The renderer waits for the GPU between screenshots, so these timings don't measure the game's interactive frame rate.
+Each command builds in a temporary directory and checks the bundled license against this repository. To check an existing build, set `DOWNHILL_APP` to its absolute path. The suite checks the signature, downhill physics, full-body flips and their landings, scoring, crashes, recovery, finish, six scripted rides, 25 seeded input sequences, gamepad mapping and menu behavior with an Apple controller snapshot, and offline stereo audio. The second command also checks movie encoding, cancellation and overwrite protection, then exercises Metal and writes gameplay and replay frames to the specified folder. The renderer waits for the GPU between screenshots, so these timings don't measure the game's interactive frame rate.
 
 To export the same automated ride in both formats, choose unused filenames.
 
@@ -100,7 +114,7 @@ Use `--bench` for the 1600×900 comparison. Add `--adaptive` to enable automatic
 
 ## How it works
 
-Claude Opus 5.6 developed the game engine and sound from the original Spindrift snowboard film study. Codex integrated the app, built the packaging and test harnesses, and tested the game on a Mac. Gameplay renders in real time from the player's inputs. The film and reference images aren't bundled.
+Downhill started as a snowboard film experiment called Spindrift. Claude Opus 5.6 helped build the original engine and sound. Codex helped turn the study into a playable Mac app and added testing, snow physics and replay tools. The game renders each run in real time from your inputs. The original film and reference images are outside this repository.
 
 - `src/Game.mm` runs the AppKit window, keyboard controls and Metal frame loop. `Controller.h` maps gamepad events to riding and menu actions. `UI.h` draws the menus and score.
 - `World.h` builds the terrain, jump profiles, forests and gates. `Sim.h` advances the board at 120 Hz and checks landings, collisions and scoring.
@@ -110,3 +124,7 @@ Claude Opus 5.6 developed the game engine and sound from the original Spindrift 
 - `SnowAudio.h` synthesizes wind, edge scrape, landings and gate sounds in response to each run.
 
 ![A hard carve in the lower trees](docs/carve.jpg)
+
+## License
+
+The full project, including the game source, tools, documentation and screenshots, is available under the [MIT License](LICENSE). The build includes a copy at `Downhill.app/Contents/Resources/LICENSE.txt`.
