@@ -1,5 +1,7 @@
 .DS_Store
 /build/
+# Pixabay songs may be used in the game but not handed on by themselves
+music/
 *.app/
 *.dSYM/
 *.o

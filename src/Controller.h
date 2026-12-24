@@ -8,14 +8,14 @@
 enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
 enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
            A_DLSS, A_GENERATE, // from here on, Windows only
-           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN,
+           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS,
            A_PLAY0 }; // A_PLAY0 + n picks the nth mode of the menu, the tour last
 
 struct PadLabels {
-    const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip;
+    const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip, *view;
 };
-inline constexpr PadLabels xbox = {"A", "B", "Menu", "LT", "RT", "LB", "RB"};
-inline constexpr PadLabels playstation = {"Cross", "Circle", "Options", "L2", "R2", "L1", "R1"};
+inline constexpr PadLabels xbox = {"A", "B", "Menu", "LT", "RT", "LB", "RB", "View"};
+inline constexpr PadLabels playstation = {"Cross", "Circle", "Options", "L2", "R2", "L1", "R1", "Share"};
 
 struct PadReport {
     enum Key : unsigned {
@@ -31,7 +31,8 @@ struct PadReport {
         NavUp = 512,
         NavDown = 1024,
         Watch = 2048,
-        Save = 4096
+        Save = 4096,
+        View = 8192
     };
     float x = 0, y = 0, brake = 0, tuck = 0;
     unsigned keys = 0;
@@ -61,7 +62,7 @@ inline PadReport readPad(GCExtendedGamepad* p) {
 struct Pad {
     using K = PadReport;
 #ifdef _WIN32
-    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MENU, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT};
+    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MENU, A_OPTIONS, A_PHOTO, A_QUIT};
 #else
     static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT};
 #endif
@@ -69,25 +70,34 @@ struct Pad {
     unsigned held = 0, taps = 0, blocked = 0;
     bool blockStick = false, blockBrake = false, blockTuck = false;
     float steer = 0, brake = 0, tuck = 0;
+    float dead = .15f, sens = 1; // the player's stick settings, and which trigger is which
+    bool swapped = false;
 
     // Re-arm each held control separately after focus changes, pairing or entering a new screen.
     void reset(PadReport s = {}) {
+        const float d = dead, k = sens;
+        const bool w = swapped;
         *this = {};
+        dead = d, sens = k, swapped = w;
+        if (swapped)
+            std::swap(s.brake, s.tuck);
         blocked = s.keys;
-        blockStick = std::hypot(s.x, s.y) > .15f;
+        blockStick = std::hypot(s.x, s.y) > dead;
         blockBrake = s.brake > .07f;
         blockTuck = s.tuck > .07f;
     }
 
     // Called for every device event, including quick button taps entirely between two draws.
     bool sample(PadReport s) {
+        if (swapped)
+            std::swap(s.brake, s.tuck);
         blocked &= s.keys;
         unsigned keys = s.keys & ~blocked;
         const float r = std::hypot(s.x, s.y);
-        blockStick &= r > .15f;
-        const float t = blockStick ? 0 : sat((r - .15f) / .83f);
+        blockStick &= r > dead;
+        const float t = blockStick ? 0 : sat((r - dead) / (.98f - dead));
         // Radial deadzone, fine control near centre and full lock at the rim. The sim already smooths steering.
-        const float turn = t > 0 ? (s.x / r) * t * (.65f + .35f * t) : 0;
+        const float turn = t > 0 ? mx(-1, mn(1, (s.x / r) * t * (.65f + .35f * t) * sens)) : 0;
         if (!blockStick) {
             if (s.y > (held & K::NavUp ? .36f : .65f))
                 keys |= K::NavUp;

@@ -103,6 +103,7 @@ struct FrameU {
     F4 misc;          // next gate, gate glow, speed 0..1, live powder on
     F4 jit;            // sub-pixel offset of this frame in clip units, z a dither shift. Zero without temporal upscaling
     F4 mood; // x how bright lit windows look
+    F4 lamp; // the piste groomer's headlights: where on the snow (x z), and which way; no length, no light
     F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
     F4 own;     // which figure this draw is: its tile map's corner in pixels and its width; 0 the player, 1 a rival, 2 a ghost
     F4 suit[3]; // jacket, trousers, helmet and board; w 1 to use them
@@ -133,6 +134,9 @@ struct PatchI {
 struct TInst {
     F4 p, r, m;
 }; // xyz scale; cos sin tiltx tiltz; seed fade height variety (-1 for props)
+struct LInst { // something alive (Life.h), with where it was a frame ago
+    F4 p, r, a, q, s;
+}; // xyz scale; yaw pitch roll phase; amp pose, pose amp before; xyz yaw before; pitch roll phase before, seed
 struct PostU {
     F4 a, b;
     F4 m, n; // the light of the hour: gain in the highlights, w how much colour is lost; gain in the shadows, w how much of all this

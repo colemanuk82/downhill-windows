@@ -6,7 +6,7 @@
 
 ## The fork
 
-The Windows port, DLSS and Frame Generation, the course format, the terrain tools the six Swiss tracks, the parks, the rivals, the modes and the race-day scenery were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
+The Windows port, DLSS and Frame Generation, the course format, the terrain tools, the six Swiss tracks, the parks, the rivals, the modes and the race-day scenery were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
 
 ## Inspiration
 
@@ -23,8 +23,13 @@ These terms go with the files in `windows/courses`. The MIT license covers the c
 
 Each course's drop names are invented, loosely after local places.
 
+## Music
+
+The songs the game was put together with come from [Pixabay](https://pixabay.com/service/license-summary/), under its content license. They are not in this repository. Thank you to 331music, AlexGrohl, AlisiaBeats, AudioDollar, BearStockMusic, Berrydeep, KitKatMusic, MuzaProduction, Rockot, tramp963 and Turning_Pages. Titles are in [windows/MUSIC.md](windows/MUSIC.md).
+
 ## Third-party parts of the Windows version
 
 - **NVIDIA Streamline** headers: [license](windows/third_party/streamline/LICENSE.txt). NVIDIA's DLLs are not included. NVIDIA, DLSS and GeForce are trademarks of NVIDIA Corporation.
+- **dr_mp3**, **dr_wav** and **dr_flac** by David Reid, and **stb_vorbis** by Sean Barrett and contributors: public domain or MIT-0/MIT, see [AUDIO.txt](windows/third_party/AUDIO.txt).
 - **stb_truetype** and **stb_image_write** by Sean Barrett and contributors: public domain or MIT, as stated in each file.
 - **Jost** and **Nunito Sans**: SIL Open Font License, in [FONTS.txt](windows/third_party/FONTS.txt).

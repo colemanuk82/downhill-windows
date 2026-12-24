@@ -6,6 +6,8 @@
 //   Downhill --proof DIR     offscreen frames of the real game as PNGs, then GPU timings for the whole run on stderr
 //   Downhill --test-modes    the same for rivals, slalom, practice and snow, on the mountain asked for
 //   Downhill --proof-modes DIR  pictures of every mode and its screens
+//   Downhill --proof-options DIR  pictures of every page of the options, at three shapes of screen
+//   Downhill --proof-life DIR  pictures of the chairlift, animals, people, machines and weather (Life.h)
 //   Downhill --bench         360 live-paced ticks down the course, no window. --bench-hd for 1920x1080, --bench-4k for 3840x2160.
 //   Downhill --ride-bench N  ride for N seconds in a window and report presentation times. Add --fullscreen for full screen.
 //   Downhill --stats         play, with frame rate, GPU time and internal resolution on stderr every two seconds
@@ -27,8 +29,11 @@
 #include "Movie.h"
 #include "Gpu.h"
 #include "../src/SnowAudio.h" // Include before the abbreviated macros in Shared.metal.
+#include "Music.h"
 #include "Renderer.h"
 #include "../src/Field.h"
+#include "../src/Goals.h"
+#include "Photo.h"
 #include "UI.h"
 #include "Pads.h"
 #include "FilmExport.h"
@@ -73,6 +78,7 @@ struct Game {
     int play = PLAY_SCORE; // chosen in the menu; NPLAY is the tour
     int event = PLAY_SCORE; // what is being ridden
     int level = 1;
+    bool deep = false; // the full set of tricks; the window turns it on
     Field field;
     Ghost ghost;
     Par par;
@@ -93,6 +99,7 @@ struct Game {
         reel.reset();
         playback = replay::Player{};
         field.clear();
+        photo.on = false;
         event = PLAY_SCORE;
         sim.play = PLAY_SCORE;
         sim.reset(W);
@@ -171,7 +178,16 @@ struct Game {
         m.snow = SNOW_NAMES[SNOWDAY];
         m.snowNote = SNOW_NOTES[SNOWDAY];
         m.rivals = play == PLAY_RACE || play == PLAY_SLALOM || play == NPLAY ? LEVEL_NAMES[level] : "";
-        m.best = m.goal = m.event = "";
+        m.best = m.goal = m.event = m.goals = "";
+        static const char* const HOUR[4] = {"Daylight", "Golden hour", "Dusk", "Moonlight"};
+        m.hour = HOUR[std::clamp(CO.light, 0, 3)];
+        m.hourNote = CO.asMade < 0 || CO.light == CO.asMade ? "As this mountain was made" : "";
+        if (play == PLAY_SCORE || play == PLAY_PRACTICE || play == PLAY_FREE) {
+            int n = 0;
+            for (size_t i = 0; i < goals.list.size(); i++)
+                n += (goals.done >> i) & 1u;
+            m.goals = "Goals " + std::to_string(n) + " of " + std::to_string(goals.list.size());
+        }
         m.medal = 0;
         if (touring()) {
             m.medal = 0;
@@ -260,7 +276,7 @@ struct Game {
             fact("Gates", std::to_string(sim.gatesHit) + " of " + std::to_string(W->poles.size()));
         if (event != PLAY_SLALOM)
             fact("Best trick", sim.bestTrick ? sim.bestName + (event == PLAY_SCORE ? ", " + Sim::commas(sim.bestTrick) : "") : "None");
-        fact("Top speed", std::to_string((int)std::lround(sim.maxSpeed * 3.6f)) + " km/h");
+        fact("Top speed", std::to_string((int)std::lround(sim.maxSpeed * (mph ? 2.236936f : 3.6f))) + (mph ? " mph" : " km/h"));
         fact("Falls", std::to_string(sim.crashes));
         fact("Snow", snow);
         if (touring()) {
@@ -273,11 +289,20 @@ struct Game {
     bool showHUD = true, muted = false, firstRun = true, spaceBlock = true, scored = false;
     Input in;
     double acc = 0, wall = 0;
-    float alpha = 1, modeT = 0, hudA = 0, pauseA = 0, titleA = 1, resA = 0, open = 0;
+    float alpha = 1, modeT = 0, hudA = 0, pauseA = 0, titleA = 1, resA = 0, open = 0, optA = 0;
+    bool options = false, mph = false; // the options screen is up; speeds in miles an hour
     Body body{};
     Pulse heard; // what the last tick did, for the sound
+    // ---- things to do on a mountain, and the lens let loose
+    Goals goals;
+    int goalWon = -1, manWon = -1;  // this tick
+    Photo photo;
+    bool goaling() const { return !touring() && (event == PLAY_SCORE || event == PLAY_PRACTICE || event == PLAY_FREE); }
     void boot(World* w) {
         W = w;
+        goals.plan(*w);
+        goals.tune(*w);
+        photo.on = false;
         sim.reset(w);
         body = sim.cur;
         cam.update(*W, sim, body, .016f, 0, true);
@@ -286,9 +311,10 @@ struct Game {
         reel.reset();
         playback = replay::Player{};
         const int next = touring() ? event : canPlay(play, *W) ? play : PLAY_SCORE;
-        if (sim.phase != READY || sim.play != next || next != PLAY_SCORE) {
+        if (sim.phase != READY || sim.play != next || next != PLAY_SCORE || sim.deep != deep) {
             const bool same = sim.phase == READY && next != PLAY_SLALOM;
             sim.play = event = next;
+            sim.deep = deep;
             sim.reset(W);
             if (!same)
                 open = 0;
@@ -298,6 +324,7 @@ struct Game {
         playback.play = next;
         field.begin(W, sim, next, level);
         ghost.begin();
+        goals.begin(sim);
         result.clear();
         rec.fresh = false;
         rec.medal = 0;
@@ -334,6 +361,7 @@ struct Game {
                 restart();
         } else if (a == A_RESUME) {
             if (mode == M_PAUSE) {
+                photo.on = false;
                 mode = M_RIDE;
                 spaceBlock = true;
             }
@@ -386,7 +414,7 @@ struct Game {
             in.jump = false;
         }
         bool done = false;
-        beep = -1;
+        beep = goalWon = manWon = -1;
         heard = Pulse();
         modeT += dt;
         open = mn(1, open + dt * 2.4f);
@@ -412,6 +440,19 @@ struct Game {
                 }
                 if (event == PLAY_TRIAL || event == PLAY_SLALOM)
                     ghost.record(sim);
+                if (deep && mode == M_RIDE && goaling()) {
+                    const uint had = goals.found;
+                    if (const int won = goals.step(sim); won >= 0) {
+                        goalWon = won;
+                        sim.say(goals.list[(size_t)won].text, "Goal done", 1);
+                    } else if (goals.found != had) {
+                        manWon = goals.foundNow;
+                        int n = 0;
+                        for (size_t k = 0; k < goals.men.size(); k++)
+                            n += (goals.found >> k) & 1u;
+                        sim.say("Snowman found", std::to_string(n) + " of " + std::to_string(goals.men.size()), 1);
+                    }
+                }
                 acc -= Sim::DT;
             }
             alpha = (float)(acc / Sim::DT);
@@ -436,6 +477,7 @@ struct Game {
         to(hudA, mode == M_RIDE, 5);
         to(pauseA, mode == M_PAUSE, 14);
         to(resA, mode == M_RESULTS, 5);
+        to(optA, options, 14);
         return done;
     }
     double simT() const { return sim.time - (1 - alpha) * Sim::DT; }
@@ -446,16 +488,27 @@ struct Game {
             ui.playing(playback.clip->title, modeT, playback.clip->duration());
             return;
         }
-        if (titleA > .01f)
-            describe(ui.menu), ui.title(titleA, mode == M_TITLE ? modeT : 9);
+        if (photo.on && mode == M_PAUSE) {
+            if (photo.letters)
+                ui.lens(1);
+            return;
+        }
+        ui.goals.clear();
+        for (size_t i = 0; goaling() && i < goals.list.size(); i++)
+            ui.goals.push_back({goals.list[i].text, ((goals.done >> i) & 1u) != 0});
+        const float under = 1 - optA; // the menus make way for the options
+        if (titleA * under > .01f)
+            describe(ui.menu), ui.title(titleA * under, mode == M_TITLE ? modeT : 9);
         if (showHUD && hudA > .01f)
             ui.hud(sim, field, event == PLAY_TRIAL || event == PLAY_SLALOM ? &ghost : nullptr, hudA, firstRun, cam.out, marked);
-        if (resA > .01f)
-            fill(ui.board), ui.results(resA, mode == M_RESULTS ? modeT : 9);
-        if (pauseA > .01f)
-            ui.pause(pauseA, muted);
-        if (reel.best && (mode == M_PAUSE || mode == M_RESULTS))
+        if (resA * under > .01f)
+            fill(ui.board), ui.results(resA * under, mode == M_RESULTS ? modeT : 9);
+        if (pauseA * under > .01f)
+            ui.pause(pauseA * under);
+        if (reel.best && (mode == M_PAUSE || mode == M_RESULTS) && !options)
             ui.clipActions(mode == M_PAUSE ? pauseA : resA * ss(.8f, 1.2f, modeT));
+        if (optA > .01f)
+            ui.options(optA);
     }
     void render(Renderer& r, MTLCommandBuffer cb, MTLTexture target, const UIBatch& ui) {
         if (mode == M_REPLAY)
@@ -467,7 +520,7 @@ struct Game {
             Body g;
             if ((event == PLAY_TRIAL || event == PLAY_SLALOM) && sim.phase == RIDE && ghost.at(sim.clock - (1 - alpha) * Sim::DT, g) && len(g.p - body.p) > 1.2f)
                 r.guests.push_back({g, {}, true, NRIVAL});
-            r.frame(cb, target, sim, body, cam.out, simT(), wall, fade(), ui);
+            r.frame(cb, target, sim, body, photo.on && mode == M_PAUSE ? photo.cam() : cam.out, simT(), wall, fade(), ui);
         }
     }
 };
@@ -476,7 +529,7 @@ struct Game {
 static int gTier = -1, gRideSeconds = 0, gDlss = -1, gGenerate = -1; // the tier adapts unless one is asked for
 static std::string gCourse;
 static int gPlay = -1, gSnow = -1; // a mode and a condition from the command line
-static bool gStats = false, gFullScreen = false, gBehind = false, gTour = false;
+static bool gStats = false, gFullScreen = false, gBehind = false, gTour = false, gSnap = false;
 
 // The window benchmark measures display callbacks independently of simulation ticks and submissions.
 // Only enabled by --ride-bench. The drawable owns its callback until presentation, including at shutdown.
@@ -797,6 +850,7 @@ static int courseTest() {
     return gFail ? 1 : 0;
 }
 // The other ways down: a race run to the end, the slalom, the snow, and a day of practice.
+static void tricksTest(World& W);
 static int modesTest() {
     static World W;
     W.buildCourse();
@@ -882,6 +936,31 @@ static int modesTest() {
         runFor(me, 2, Input());
         check(me.p.z > 110 && me.phase == RIDE, "back to a mark", "riding on at z %.0f", me.p.z);
     }
+    tricksTest(W);
+    {
+        const double t1 = nowS();
+        Goals g;
+        g.plan(W);
+        g.tune(W);
+        const double took = nowS() - t1;
+        std::string all;
+        for (auto& q : g.list)
+            all += q.text + "; ";
+        printf("      %s(%zu snowmen, %.2f s)\n", all.c_str(), g.men.size(), took);
+        Sim s;
+        s.rival = s.deep = true;
+        s.play = PLAY_SCORE;
+        s.reset(&W);
+        s.start();
+        g.begin(s);
+        for (int i = 0; s.phase == RIDE && i < 120 * 260; i++) {
+            s.step(autopilot(s, true));
+            s.stamps.clear();
+            g.step(s);
+        }
+        g.step(s);
+        check(g.list.size() == 5 && g.done != 31u && countBits(g.done, 5) <= 4, "goals", "a tidy run meets %d of %zu", countBits(g.done, 5), g.list.size());
+    }
     const int day = SNOWDAY;
     for (int d = 0; d < NSNOW; d++) {
         SNOWDAY = d;
@@ -891,6 +970,56 @@ static int modesTest() {
     SNOWDAY = day;
     printf("%s\n", gFail ? "FAILED" : "all passed");
     return gFail ? 1 : 0;
+}
+// Named grabs, presses and chains, by the same controls a player has.
+static void tricksTest(World& W) {
+    static const Input HOW[Sim::NHOLD] = {{0, 0, 0, true}, {1, 0, 0, true}, {0, 1, 1, true}, {1, 0, 1, true}, {0, 1, 0, true}, {0, 0, 1, true}, {1, 1, 0, true}};
+    int named = 0;
+    std::string all;
+    for (int k = 0; k < Sim::NHOLD; k++) {
+        Sim s;
+        s.deep = true;
+        s.reset(&W);
+        s.start();
+        const float z = 300;
+        s.dropIn(W.lineX(z), z, W.spineYaw(z), 18);
+        s.invuln = 9;
+        s.p.y += 7;
+        s.air = true;
+        s.popped = true;
+        s.v.y = 5;
+        s.est = s.estimate(s.p, s.v);
+        s.big = true;
+        for (int i = 0; i < 120 * 4 && s.air; i++) {
+            Input in;
+            if (s.airT > .3f && s.airT < s.est - .75f)
+                in = HOW[k];
+            s.step(in);
+        }
+        named += s.hold == k && s.tricks == 1;
+        all += s.bestName + ", ";
+    }
+    check(named == Sim::NHOLD, "every grab has a name", "%s", all.c_str());
+    if (CO.mode == MODE_PIPE)
+        return; // no flat ground to press on
+    auto ride = [&](float hold, float steer) {
+        Sim s;
+        s.deep = true;
+        s.reset(&W);
+        s.start();
+        s.dropIn(W.lineX(90), 90, W.spineYaw(90), 14);
+        for (float t = 0; t < hold + .6f; t += Sim::DT) {
+            Input in;
+            if (t > .1f && t < hold)
+                in.up = in.brake = 1, in.steer = steer;
+            s.step(in);
+        }
+        return s;
+    };
+    const Sim a = ride(1.2f, 0), b = ride(1.15f, 1), c = ride(4, 0);
+    check(a.tricks == 1 && a.crashes == 0 && a.bestName.find("press") != std::string::npos, "press", "%s, %ld points", a.bestName.c_str(), a.trickScore);
+    check(b.tricks == 1 && b.crashes == 0 && b.bestName.find("butter") != std::string::npos, "butter", "%s, %ld points", b.bestName.c_str(), b.trickScore);
+    check(c.crashes == 0 || c.call.a.find("rail") != std::string::npos, "a press held too long", "%s", c.call.a.c_str());
 }
 static int selfTest() {
     static World W;
@@ -1489,7 +1618,7 @@ static int proof(const char* dir) {
                 shoot(nullptr);
         }
     shoot("01_title");
-    checkButtons({A_START});
+    checkButtons({A_START, A_OPTIONS});
     g.act(A_START);
     struct Shot {
         const char* name;
@@ -1592,7 +1721,7 @@ static int proof(const char* dir) {
                 for (int i = 0; i < 40; i++)
                     g.tick(dt, none);
                 shoot("18_pause");
-                checkButtons({A_RESUME, A_RESTART, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT});
+                checkButtons({A_RESUME, A_RESTART, A_MENU, A_OPTIONS, A_QUIT});
                 g.act(A_RESUME);
             }
         }
@@ -1707,7 +1836,7 @@ static int proof(const char* dir) {
     g.pauseA = 1;
     ui.focus = A_RESTART;
     shoot("29_xbox_pause");
-    checkButtons({A_RESUME, A_RESTART, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT});
+    checkButtons({A_RESUME, A_RESTART, A_MENU, A_OPTIONS, A_QUIT});
     if (!ms.empty()) {
         std::vector<float> s = ms;
         std::sort(s.begin(), s.end());
@@ -1830,6 +1959,177 @@ static int bench(int dw, int dh) {
 // ================================================================ the window
 enum { WM_READY = WM_APP + 1, WM_SAVED, WM_RAISED };
 // Every mode and screen as the player sees it, on one mountain.
+// pictures of everything that lives on the course in play (Life.h), each from a camera put beside it
+static int proofLife(const char* dir) {
+    static World W;
+    static Renderer R;
+    if (!openGpu(false) || !R.init(&W)) {
+        fprintf(stderr, "error: %s\n", R.err.empty() ? gpu.err.c_str() : R.err.c_str());
+        return 1;
+    }
+    const int w = 1600, h = 900;
+    R.setTier(gTier >= 0 ? gTier : TIER_FULL);
+    if (!fit(R, w, h, gDlss))
+        return 1;
+    MTLTexture tgt = R.tex2(F_OUT, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    static Game g;
+    g.boot(&W);
+    Life& L = *W.life;
+    bool ok = true;
+    double wall = 10;
+    Body body = g.sim.cur;
+    Cam cam{};
+    auto ground = [&](float x, float z) { return v3(x, W.H(x, z), z); };
+    auto mid = [&](float z) { return ground(W.xc(z), z); };
+    auto look = [&](V3 eye, V3 at, float tanH) {
+        eye.y = mx(eye.y, W.H(eye.x, eye.z) + .5f);
+        cam.p = eye;
+        cam.f = norm(at - eye);
+        cam.r = norm(cross(UP, cam.f));
+        cam.u = cross(cam.f, cam.r);
+        cam.tanH = tanH;
+    };
+    auto frame = [&](const std::string& name, V3 rider, float speed) {
+        wall += 1.0 / 60;
+        body.p = rider;
+        body.speed = speed;
+        MTLCommandBuffer cb = R.queue.commandBuffer();
+        R.frame(cb, tgt, g.sim, body, cam, g.sim.time, wall, 1, UIBatch{});
+        cb.commit();
+        cb.waitUntilCompleted();
+        dlss.endOffline();
+        ok &= !cb.failed();
+        if (!name.empty()) {
+            ok &= savePNG(tgt, std::string(dir) + "/" + name + ".png");
+            fprintf(stderr, "%-22s gpu %5.2f ms\n", name.c_str(), cb.seconds() * 1000);
+        }
+    };
+    auto shoot = [&](const std::string& name, V3 rider, float speed, int frames = 4) {
+        for (int i = 1; i < frames; i++)
+            frame("", rider, speed);
+        frame(name, rider, speed);
+    };
+    auto rest = [&](float z) { return mid(mx(5.f, z - 90)); }; // the rider well up the hill: nothing disturbed
+    if (!L.towers.empty()) {
+        const V3 t = L.towers[L.towers.size() / 3];
+        look(ground(t.x - L.liftSide * 5, t.z + 24) + UP * 1.7f, t + UP * 7.5f, .7f);
+        shoot("01_lift_from_below", mid(t.z + 30), 25);
+        look(mid(t.z - 45) + UP * 13, t + v3(0, 5, 45), .55f);
+        shoot("02_lift_distant", mid(t.z - 62), 20);
+        const V3 c = L.chairAt(L.loopS.back() * .2f);
+        look(c + v3(-L.liftSide * 7, -3.8f, 9), c - UP * 2.4f, .6f);
+        shoot("03_chairs_close", rest(c.z), 10);
+        const V3 s = L.towers.back();
+        look(s + v3(-L.liftSide * 17, 7, 15), s + UP * 3, .65f);
+        shoot("04_lift_station", rest(s.z), 10);
+    }
+    const Life::Animal* herd = nullptr;
+    const Life::Animal* small = nullptr;
+    for (auto& a : L.animals)
+        (a.kind >= Life::CHAMOIS ? herd : small) = (a.kind >= Life::CHAMOIS ? herd : small) ? (a.kind >= Life::CHAMOIS ? herd : small) : &a;
+    if (herd) {
+        const V3 p = herd->home;
+        const float side = p.x > W.xc(p.z) ? 1.f : -1.f;
+        look(p + v3(-side * 6, 2.0f, -5), p + UP * .7f, .45f);
+        shoot("05_animals_calm", rest(p.z), 0, 20);
+        for (int i = 0; i < 50; i++) // ride up to them
+            frame("", mid(p.z - 34 + i * .35f), 20);
+        const V3 q = herd->p;
+        look(q + v3(-side * 8, 2.6f, -7), q + UP * .6f, .5f);
+        frame("06_animals_bolting", mid(p.z - 16), 20);
+    }
+    if (small) {
+        const V3 p = small->home;
+        const float side = p.x > W.xc(p.z) ? 1.f : -1.f;
+        look(p + v3(-side * 3.2f, 1.2f, -2.6f), p + UP * .35f, .42f);
+        shoot("07_animal_small", rest(p.z), 0, 20);
+    }
+    if (!L.flocks.empty()) {
+        const V3 c = L.flocks[0].c;
+        look(mid(c.z - 45) + UP * 3, c, .24f);
+        shoot("08_birds", mid(c.z - 45), 15);
+    }
+    for (auto& p : L.people)
+        if (p.mesh == LM_SPECT) {
+            const V3 rider = mid(p.p.z - 9);
+            look(p.p + headOf(p.yaw + 1.9f) * 5.0f + UP * 2.1f, p.p + UP * 1.2f, .48f);
+            shoot("09_spectators", rider, 18, 45);
+            break;
+        }
+    for (auto& p : L.people)
+        if (p.mesh == LM_PHOTO) {
+            look(p.p + headOf(p.yaw + .7f) * 3.6f + UP * 1.5f, p.p + UP * .8f, .45f);
+            shoot("10_photographer", mid(p.p.z - 14), 18, 20);
+            break;
+        }
+    if (!L.skiers.empty()) {
+        const Life::Skier& s = L.skiers[0];
+        const float z = s.z;
+        const V3 p = ground(W.xc(z) + s.side * (W.hw(z) + s.off), z);
+        look(p + v3(-s.side * 5, 3.0f, 11), p + v3(0, .9f, 2), .4f);
+        shoot("11_skier", rest(z), 10, 30);
+    }
+    if (!L.groomers.empty()) {
+        const Life::Groomer& q = L.groomers[0];
+        const float z = q.z + q.travel * std::sin((float)std::fmod(wall, 3600) * .16f + q.seed * 6);
+        const V3 p = ground(q.x + W.xc(z) - W.xc(q.z), z);
+        look(p + v3(-q.side * 8, 5.5f, 8), p + UP * 1.0f, .55f);
+        shoot("12_groomer", mid(z - 30), 10, 20);
+        if (CO.light >= 2) { // from behind it, down its own headlights
+            look(p + v3(-q.side * 3, 7, -10), p + v3(0, 0, 9), .65f);
+            shoot("12_groomer_lights", mid(z - 30), 10);
+        }
+    }
+    { // the valley: balloon and paraglider, found by a first look
+        const float z = mx(60.f, Z_FINISH * .3f);
+        look(mid(z) + UP * 12, mid(z + 200) + v3(L.valley * 150, 60, 0), .8f);
+        shoot("", mid(z), 15, 2);
+        if (CO.light != 3) {
+            const V3 b = L.seenAt.balloon, gl = L.seenAt.glider;
+            look(mid(gl.z - 90) + UP * 14, gl, .35f);
+            shoot("13_paraglider", mid(gl.z - 80), 15);
+            look(mid(b.z - 200) + UP * 25, b + UP * 8, .28f);
+            shoot("14_balloon", mid(b.z - 180), 15);
+        }
+        const double period = 95;
+        wall = std::ceil((wall + 100) / period) * period - 70 + 11; // the middle of its crossing
+        shoot("", mid(z), 15, 2);
+        const V3 he = L.seenAt.heli;
+        look(mid(he.z - 80) + UP * 8, he, .28f);
+        shoot("15_helicopter", mid(z), 15, 2);
+    }
+    { // a bough lets its snow go
+        const float z0 = Z_FINISH * .25f;
+        bool done = false;
+        for (int i = 0; i < 80 && !done; i++) {
+            const float z = z0 + (i / 16) * 30.f;
+            wall += .18; // on to the next fall without drawing every frame
+            look(mid(z - 6) + UP * 4, mid(z + 30) + UP * 3, .9f);
+            frame("", mid(z), 0);
+            for (auto& f : L.falls)
+                if (wall - f.t < .2 && f.t > 0) {
+                    const V3 p = f.p;
+                    look(p + norm(mid(p.z - 8) + UP * 2 - p) * 9.f, p - UP * 1.2f, .45f);
+                    shoot("16_bough_snow", mid(z), 0, 40);
+                    done = true;
+                    break;
+                }
+        }
+    }
+    if (!L.guns.empty()) {
+        const V3 p = L.guns[0];
+        look(p + v3(p.x > W.xc(p.z) ? -12.f : 12.f, 4, -10), p + UP * 3, .6f);
+        shoot("17_snow_gun", rest(p.z), 10, 20);
+    }
+    if (!L.chimneys.empty()) {
+        const V3 p = L.chimneys[L.chimneys.size() / 2];
+        look(mid(p.z - 30) + UP * 9, p, .5f);
+        shoot("18_chimney_smoke", mid(p.z - 30), 10);
+    }
+    fprintf(stderr, "%s\n", ok ? "life pictures written" : "some pictures failed");
+    return ok ? 0 : 1;
+}
+
 static int proofModes(const char* dir) {
     static World W;
     static Renderer R;
@@ -1855,6 +2155,7 @@ static int proofModes(const char* dir) {
     g.boot(&W);
     g.par.measure(W);
     g.autoReplay = false;
+    g.deep = true;
     bool ok = true;
     float worst = 0;
     int n = 0;
@@ -1941,11 +2242,343 @@ static int proofModes(const char* dir) {
         }
         for (size_t i = 0; p == PLAY_RACE && i < W.nets.size() && i < 3; i++)
             until([&] { return g.sim.p.z > W.nets[i].p[W.nets[i].p.size() / 3].z - 12; }, a + "f_net" + std::to_string(i));
+        if (p == PLAY_PRACTICE) {
+            g.pause();
+            run(.8f, a + "p_paused");
+            g.photo.begin(g.cam.out);
+            g.photo.move(W, g.body.p, v3(2, .5f, 5), .9f, -.05f, 0, 0, 1);
+            run(.5f, a + "q_photo");
+            g.act(A_RESUME);
+        }
         until([&] { return g.sim.p.z > Z_FINISH - 70; }, a + "g_run_in");
         until([&] { return g.sim.phase == DONE && g.sim.doneT > .5f; }, a + "h_finish");
         until([&] { return g.mode == M_RESULTS && g.modeT > 2.4f; }, a + "i_results");
     }
     fprintf(stderr, "%d frames, mean %.2f ms, worst %.2f ms\n", n, sum / n, worst);
+    return ok ? 0 : 1;
+}
+
+// ================================================================ --test-options
+static int optionsTest() {
+    gFail = 0;
+    std::map<std::string, int> file = {{"bestScore", 83130}, {"vibration", 0}, {"skipHighlights", 1}, {"fov", 500}, {"exposure", -99}, {"volMusic", 30}};
+    auto read = [&](const char* k, int d) { auto i = file.find(k); return i == file.end() ? d : i->second; };
+    auto write = [&](const char* k, int v) { file[k] = v; };
+    Options o;
+    check(o.lens() == 1 && o.gain() == 1 && o.camBack() == 1 && o.camLift() == 0 && o.camShake() == 1 && o.landHelp() == 0 && o.steer(.37f) == .37f && o.limit() == 0,
+          "defaults change nothing", "lens %g gain %g", o.lens(), o.gain());
+    o.load(read);
+    check(o.fov == 110 && o.exposure == -4 && o.music == 30, "values are clamped", "fov %d exposure %d", o.fov, o.exposure);
+    check(o.vibration == 0 && o.autoReplay == 0, "old keys still read", "vibration %d replay %d", o.vibration, o.autoReplay);
+    o.mph = 1;
+    o.frameLimit = 4;
+    o.save(write);
+    Options p;
+    p.load(read);
+    check(p.mph == 1 && p.limit() == 144 && p.fov == 110 && file["bestScore"] == 83130 && !file.count("dlss"), "round trip", "limit %d", p.limit());
+    check(o.rebind(B_JUMP, 0, 0x10) == B_MARK && o.bind[B_JUMP][0] == 0x10 && o.bind[B_MARK][0] == 0x39, "a taken key is swapped", "mark now %s", o.key(B_MARK).c_str());
+    check(o.rebind(B_TUCK, 0, 0x01) < 0 && o.bind[B_TUCK][0] == 0x148, "Escape cannot be bound", "tuck %s", o.key(B_TUCK).c_str());
+    o.rebind(B_BRAKE, 0, 0x4B);
+    check(o.boundTo(0x14B) == B_BRAKE && o.bind[B_LEFT][0] == 0x150, "number pad arrows are arrows", "left %s", o.key(B_LEFT).c_str());
+    o.save(write);
+    p.load(read);
+    check(!memcmp(o.bind, p.bind, sizeof o.bind), "keys survive the file", "jump %s", p.key(B_JUMP).c_str());
+    file["key_left"] = file["key_right"] = 0x22;
+    p.load(read);
+    check(p.bind[B_LEFT][0] == 0x14B && p.bind[B_JUMP][0] == 0x39, "a muddled file falls back", "left %s", p.key(B_LEFT).c_str());
+    OptScreen s;
+    s.show();
+    s.setTab(T_CONTROLS);
+    s.row = B_HUD;
+    check(s.choose(o) == DO_NONE && s.capture == B_HUD, "choosing a key waits for one", "%d", s.capture);
+    s.press(o, 0x01);
+    check(s.capture < 0 && o.bind[B_HUD][0] == 0x23, "Escape cancels", "%s", o.key(B_HUD).c_str());
+    s.row = 0;
+    s.move(-1);
+    check(s.rows()[(size_t)s.row]->act == DO_RESET && s.scroll > 0, "up from the top reaches the reset row", "scroll %d", s.scroll);
+    s.choose(o);
+    check(o.bind[B_JUMP][0] == 0x39, "reset puts the keys back", "%s", o.key(B_JUMP).c_str());
+    for (int t = 0; t < NTAB; t++) {
+        s.setTab(t);
+        s.row = (int)s.rows().size() - 1;
+        s.choose(o);
+    }
+    Options def;
+    int off = 0;
+    for (auto& it : optItems())
+        off += it.v && !(it.flags & OF_KEEP) && it.v != &Options::dlss && it.v != &Options::frameGen && o.*it.v != def.*it.v;
+    check(!off, "reset covers every page", "%d rows differ", off);
+    Pad pad;
+    pad.dead = .3f;
+    pad.swapped = true;
+    pad.reset();
+    PadReport q;
+    q.x = .25f;
+    q.brake = 1;
+    pad.sample(q);
+    check(pad.steer == 0 && pad.tuck == 1 && pad.brake == 0, "dead zone and swapped triggers", "tuck %g", pad.tuck);
+    Sim a, b;
+    check(a.landHelp == 0 && !b.railHelp, "no assists unless asked", "%g", a.landHelp);
+    printf(gFail ? "%d FAILED\n" : "options: all passed\n", gFail);
+    return gFail ? 1 : 0;
+}
+
+// ================================================================ --proof-music
+// Listens to the music folder without a loudspeaker: the menu, then a stretch of every song under a ride.
+static int proofMusic(const char* wav) {
+    Music music; // outlives the engine
+    SnowAudio audio;
+    music.setFolder(exeFolder() + L"music");
+    audio.soundtrack(&music);
+    audio.volumes(1, 1, .7f, 1);
+    std::vector<float> all, buf(480 * 2);
+    bool ok = true;
+    double sum = 0;
+    float peak = 0;
+    auto run = [&](int mode, float secs) {
+        sum = peak = 0;
+        const int n = (int)(secs * 100);
+        for (int i = 0; i < n; i++) {
+            const bool up = mode == 1 && i % 900 > 700 && i % 900 < 860;
+            audio.update(mode == 1 ? 21.f : 0, mode == 1 ? .4f * std::sin(i * .012f) : 0, 0, up, up ? 3.f : 0, i % 900 == 860 && mode == 1 ? .6f : 0, false, false, false, mode, false);
+            music.scene(mode, up, i % 900 == 860 && mode == 1 ? .6f : 0, 21, .01f);
+            audio.renderOffline(buf.data(), 480);
+            for (float v : buf)
+                sum += v * v, peak = mx(peak, std::fabs(v));
+            all.insert(all.end(), buf.begin(), buf.end());
+            Sleep(i % 4 == 0 ? 10 : 0);
+        }
+        sum = std::sqrt(sum / (n * 960.));
+        std::string t = "(none)", a;
+        float since = 0;
+        ok &= music.nowPlaying(t, a, since) && peak < 1;
+        printf("%-6s %-40s %-18s %5.1f s in   rms %.3f  peak %.2f\n", mode ? "ride" : "title", t.c_str(), a.c_str(), since, sum, peak);
+    };
+    Sleep(2500);
+    printf("%d songs\n", music.count());
+    run(0, 8);
+    music.next();
+    run(0, 8);
+    for (int i = 0; i < 9; i++) {
+        run(1, 13);
+        music.next();
+    }
+    FILE* f = fopen(wav, "wb");
+    if (!f)
+        return 1;
+    const uint32_t bytes = (uint32_t)all.size() * 2, rate = 48000, byteRate = rate * 4, riff = bytes + 36, sixteen = 16;
+    const uint16_t pcm = 1, two = 2, four = 4, bits = 16;
+    fwrite("RIFF", 1, 4, f), fwrite(&riff, 4, 1, f), fwrite("WAVEfmt ", 1, 8, f), fwrite(&sixteen, 4, 1, f), fwrite(&pcm, 2, 1, f), fwrite(&two, 2, 1, f);
+    fwrite(&rate, 4, 1, f), fwrite(&byteRate, 4, 1, f), fwrite(&four, 2, 1, f), fwrite(&bits, 2, 1, f), fwrite("data", 1, 4, f), fwrite(&bytes, 4, 1, f);
+    for (float v : all) {
+        const int16_t s = (int16_t)(std::clamp(v, -1.f, 1.f) * 32767);
+        fwrite(&s, 2, 1, f);
+    }
+    fclose(f);
+    return ok && music.count() > 0 ? 0 : 1;
+}
+// ================================================================ --proof-options
+static int proofOptions(const char* dir) {
+    static World W;
+    static Renderer R;
+    if (!openGpu(false) || !R.init(&W)) {
+        fprintf(stderr, "error: %s\n", R.err.empty() ? gpu.err.c_str() : R.err.c_str());
+        return 1;
+    }
+    R.setTier(gTier >= 0 ? gTier : TIER_FULL);
+    static Game g;
+    static UI ui;
+    static Options o;
+    o.dlssWhy = "no NVIDIA graphics card";
+    o.nowPlaying = "Alpine Morning (Pixabay)";
+    ui.opt = &o;
+    ui.where = CO.level + "   ·   " + CO.place;
+    ui.courses = (int)gCourses.size();
+    g.boot(&W);
+    g.par.measure(W);
+    bool ok = true;
+    const float dt = 1.f / 60;
+    const struct { int w, h; const char* tag; } SIZES[] = {{1600, 900, "16x9"}, {1200, 900, "4x3"}, {2560, 1080, "wide"}};
+    for (int i = 0; i < 90; i++)
+        g.tick(dt, Input());
+    for (auto& z : SIZES) {
+        if (!fit(R, z.w, z.h, 0))
+            return 1;
+        MTLTexture tgt = R.tex2(F_OUT, z.w, z.h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        auto shoot = [&](const std::string& name) {
+            g.draw(ui, z.w, z.h, -1, -1);
+            MTLCommandBuffer cb = R.queue.commandBuffer();
+            g.render(R, cb, tgt, ui.out);
+            cb.commit();
+            cb.waitUntilCompleted();
+            ok &= !cb.failed() && savePNG(tgt, std::string(dir) + "/" + name + "_" + z.tag + ".png");
+            fprintf(stderr, "%s_%s: %zu quads\n", name.c_str(), z.tag, ui.out.q.size());
+            ok &= ui.out.q.size() <= (size_t)Renderer::UIMAX;
+        };
+        for (int paused = 0; paused < 2; paused++) {
+            g.menuHome();
+            g.titleA = 1;
+            g.hudA = g.pauseA = g.resA = g.optA = 0;
+            g.modeT = 3;
+            g.open = 1;
+            g.options = false;
+            if (paused) {
+                g.act(A_START);
+                for (int i = 0; i < 240; i++)
+                    g.tick(dt, autopilot(g.sim, true, 0));
+                g.pause();
+                g.titleA = g.hudA = 0;
+                g.pauseA = 1;
+                shoot("pause");
+            } else {
+                g.cam.update(W, g.sim, g.body, dt, 1, true);
+                shoot("title");
+            }
+            g.options = true;
+            g.optA = 1;
+            ui.os.show();
+            for (int t = 0; t < NTAB; t++) {
+                ui.os.setTab(t);
+                ui.os.row = t == T_CONTROLS ? B_JUMP : 1;
+                shoot(std::string(paused ? "pause_" : "title_") + std::to_string(t) + "_" + TAB_NAMES[t]);
+            }
+        }
+        // a key being waited for, the foot of a long page, the pad's words, and the HUD at its largest and its least
+        ui.os.setTab(T_CONTROLS);
+        ui.os.row = B_TUCK;
+        ui.os.capture = B_TUCK;
+        shoot("capture");
+        ui.os.capture = -1;
+        ui.os.move(-ui.os.row - 1);
+        ui.pad = &playstation;
+        shoot("controls_foot");
+        ui.pad = nullptr;
+        g.options = false;
+        g.optA = 0;
+        g.restart();
+        for (int i = 0; i < 700; i++)
+            g.tick(dt, autopilot(g.sim, true, 0));
+        g.hudA = 1;
+        o.hudSize = 140, o.gateArrow = 1, o.mph = 1, o.bigTips = 1, g.sim.boost = 2;
+        g.firstRun = true;
+        shoot("hud_large");
+        o.hudSize = 80, o.hudParts = 1;
+        shoot("hud_minimal");
+        o.hudSize = 100, o.gateArrow = o.mph = o.bigTips = o.hudParts = 0;
+    }
+    // what the settings do to the picture itself
+    fit(R, 1600, 900, 0);
+    MTLTexture tgt = R.tex2(F_OUT, 1600, 900, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    for (int v = 0; v < 2; v++) {
+        if (v) {
+            o.fov = 100, o.exposure = 2, o.camDistance = 2, o.camHeight = 2, o.vignette = 100;
+            R.contrast = true;
+        }
+        R.gain = o.gain();
+        R.vignette = o.vignette / 50.f;
+        g.cam.lens = o.lens(), g.cam.back = o.camBack(), g.cam.lift = o.camLift();
+        g.restart();
+        for (int i = 0; i < 330; i++)
+            g.tick(dt, autopilot(g.sim, true, 0));
+        g.hudA = 1;
+        g.draw(ui, 1600, 900, -1, -1);
+        MTLCommandBuffer cb = R.queue.commandBuffer();
+        g.render(R, cb, tgt, ui.out);
+        cb.commit();
+        cb.waitUntilCompleted();
+        ok &= !cb.failed() && savePNG(tgt, std::string(dir) + (v ? "/ride_changed.png" : "/ride_default.png"));
+    }
+    return ok ? 0 : 1;
+}
+
+// The rider's poses, one by one: every grab plain and boned, and the presses.
+static int proofTricks(const char* dir) {
+    static World W;
+    static Renderer R;
+    if (!openGpu(false) || !R.init(&W)) {
+        fprintf(stderr, "error: %s\n", R.err.empty() ? gpu.err.c_str() : R.err.c_str());
+        return 1;
+    }
+    const int w = 960, h = 720;
+    R.setTier(TIER_FULL);
+    if (!fit(R, w, h, gDlss))
+        return 1;
+    MTLTexture tgt = R.tex2(F_OUT, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    Sim s;
+    s.deep = true;
+    s.reset(&W);
+    s.start();
+    s.dropIn(W.lineX(120), 120, W.spineYaw(120), 15);
+    UIBatch none;
+    static UI ui;
+    ui.begin(w, h, -1, -1);
+    none.atlas = ui.out.atlas;
+    double t = 1;
+    bool ok = true;
+    for (int k = 0; k < Sim::NHOLD * 2 + 6; k++) {
+        Body b = s.cur;
+        const bool air = k < Sim::NHOLD * 2;
+        std::string name;
+        if (air) {
+            b.p.y += 1.7f;
+            b.height = 1.7f;
+            b.air = b.trick = b.grab = 1;
+            b.stance = .62f;
+            b.sink = 0;
+            b.v.y = 0;
+            b.hold = (float)(k / 2);
+            b.bone = (float)(k & 1);
+            name = std::to_string(k / 2) + "_" + Sim::holdName(k / 2) + (k & 1 ? "_boned" : "");
+        } else {
+            const int q = k - Sim::NHOLD * 2;
+            b.press = q & 1 ? -1.f : 1.f;
+            b.spin = q / 2 * .9f;
+            b.sink = 0;
+            name = "press_" + std::to_string(q);
+        }
+        const V3 fd = headOf(b.yaw), rt = rightOf(b.yaw), at = b.p + UP * .75f;
+        for (int side = 0; side < 2; side++) {
+            Cam c;
+            c.p = at + (side ? rt * -1.f : rt) * 2.7f + fd * 1.5f + UP * .3f;
+            c.f = norm(at - c.p);
+            c.r = norm(cross(UP, c.f));
+            c.u = cross(c.f, c.r);
+            c.tanH = .52f;
+            for (int i = 0; i < 24; i++) {
+                t += 1. / 60;
+                MTLCommandBuffer cb = R.queue.commandBuffer();
+                R.frame(cb, tgt, s, b, c, s.time, t, 1, none);
+                cb.commit();
+                cb.waitUntilCompleted();
+                dlss.endOffline();
+                ok &= !cb.failed();
+            }
+            ok &= savePNG(tgt, std::string(dir) + "/" + name + (side ? "_heel" : "_toe") + ".png");
+        }
+    }
+    for (size_t i = 0; i < W.men.size() && i < 3; i++) { // and the snowmen
+        const F4 q = W.men[i];
+        const V3 at = v3(q.x, q.y + .8f, q.z), f = headOf(q.w);
+        Cam c;
+        c.p = at + f * 2.6f + rightOf(q.w) * 1.1f + UP * .25f;
+        c.p.y = mx(c.p.y, W.H(c.p.x, c.p.z) + .5f);
+        c.f = norm(at - c.p);
+        c.r = norm(cross(UP, c.f));
+        c.u = cross(c.f, c.r);
+        c.tanH = .5f;
+        Body b = s.cur;
+        b.p = at + f * -30.f; // the snow is finest near him
+        b.p.y = W.H(b.p.x, b.p.z);
+        for (int k = 0; k < 24; k++) {
+            t += 1. / 60;
+            MTLCommandBuffer cb = R.queue.commandBuffer();
+            R.frame(cb, tgt, s, b, c, s.time, t, 1, none);
+            cb.commit();
+            cb.waitUntilCompleted();
+            dlss.endOffline();
+        }
+        ok &= savePNG(tgt, std::string(dir) + "/snowman_" + std::to_string(i) + ".png");
+    }
     return ok ? 0 : 1;
 }
 
@@ -1960,13 +2593,22 @@ struct App {
     Renderer r;
     UI ui;
     Game g;
+    Music music; // before the engine that plays it
     SnowAudio audio;
+    int hour = -1; // light asked for on every mountain; -1 as each was made
+    bool shoot = false, lookDrag = false;
+    float songT = 99, wheelZoom = 0, lookX = 0, lookY = 0;
     Pads pads;
     Pad pad;
     Governor gov;
+    Options opt;
+    int dragging = -1;      // the options row whose slider the mouse has hold of
+    unsigned dirs = 0;      // pad directions held in the options, for repeating
+    double repeatAt = 0;
+    bool latched = false, tuckWas = false; // tuck as a switch
     std::shared_ptr<replay::Job> job;
     std::thread worker;
-    bool ready = false, okay = false, audioOn = false, battery = false, full = false, quitAfterSave = false, savingTall = false, vibrate = true, showMeter = false,
+    bool ready = false, okay = false, audioOn = false, battery = false, full = false, quitAfterSave = false, savingTall = false, showMeter = false,
          sizing = false, tracking = false, closing = false, hidden = false;
     int upscaling = 0, wantGen = 0;
     bool swapDirty = true;
@@ -1976,10 +2618,9 @@ struct App {
     uint seen = 0;
     float gpuSum = 0, turnSum = 0;
     WINDOWPLACEMENT before{sizeof(WINDOWPLACEMENT)};
-    // Keys by position for riding, so that WASD and ZX sit where they do on any layout.
-    enum Hold { LEFT, RIGHT, UP, DOWN, KA, KD, KW, KS, SPACE, KZ, KX, NHOLD };
-    bool keys[NHOLD] = {}, tap[NHOLD] = {};
-    double downAt[NHOLD] = {};
+    // Riding keys, by action and by which of its two keys. They are positions, so that WASD and ZX sit where they do on any layout.
+    bool keys[NBIND][2] = {}, tap[NBIND] = {};
+    double downAt[NBIND] = {};
 
     // ---- settings
     int read(const wchar_t* k, int d) const { return (int)GetPrivateProfileIntW(L"Downhill", k, d, ini.c_str()); }
@@ -1997,8 +2638,8 @@ struct App {
         CreateDirectoryW(d.c_str(), nullptr);
         ini = d + L"\\settings.ini";
         course = wantCourse = std::max(0, findCourse(gCourse.empty() ? readText(L"course") : gCourse));
-        SNOWDAY = gSnow >= 0 ? gSnow : std::clamp(read(L"snow", 0), 0, NSNOW - 1);
-        g.level = std::clamp(read(L"rivals", 1), 0, NLEVELS - 1);
+        SNOWDAY = gSnow >= 0 ? gSnow : gRideSeconds ? 0 : std::clamp(read(L"snow", 0), 0, NSNOW - 1);
+        g.level = gRideSeconds ? 1 : std::clamp(read(L"rivals", 1), 0, NLEVELS - 1);
         g.play = gPlay >= 0 ? gPlay : gRideSeconds ? PLAY_SCORE : std::clamp(read(L"mode", PLAY_RACE), 0, (int)NPLAY);
         g.tour.at = gRideSeconds ? 0 : std::clamp(read(L"tourEvent", 0), 0, NTOUR);
         for (int i = 0; i <= NRIVAL && !gRideSeconds; i++)
@@ -2006,13 +2647,230 @@ struct App {
         for (auto& c : gCourses)
             names.push_back({c.id, c.name});
         g.courseNames = &names;
+        g.deep = true;
         g.muted = read(L"muted", 0) || gRideSeconds;
-        g.autoReplay = !gRideSeconds && !read(L"skipHighlights", 0);
-        vibrate = read(L"vibration", 1);
-        if (gTier < 0 && read(L"maximumDetail", 0))
-            gTier = 0;
-        gov.lock = gTier;
-        gov.lvl = gTier >= 0 ? gTier : 0;
+        opt.keyName = keyName;
+        if (!gRideSeconds) // a measurement is of the game as it comes
+            opt.load([this](const char* k, int d) { return read(wide(k).c_str(), d); });
+        ui.opt = &opt;
+        gov.lock = gTier >= 0 ? gTier : opt.maxDetail ? 0 : -1;
+        gov.lvl = gov.lock >= 0 ? gov.lock : 0;
+        applyOptions();
+    }
+    static std::string keyName(int scan) { // letters as the player's own layout has them; the rest in English
+        const UINT vk = MapVirtualKeyW((UINT)(scan & 0xff) | (scan & 0x100 ? 0xE000 : 0), MAPVK_VSC_TO_VK_EX);
+        const std::string us = usKeyName(scan);
+        if (us.compare(0, 4, "Key ") && us.size() > 1)
+            return us;
+        const UINT ch = vk ? MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0xffff : 0;
+        if (ch > 32 && ch < 127)
+            return std::string(1, (char)ch);
+        wchar_t n[40];
+        if (GetKeyNameTextW((LONG)(((scan & 0xff) << 16) | (scan & 0x100 ? 1 << 24 : 0)), n, 40)) {
+            const std::string s = narrow(n);
+            if (std::all_of(s.begin(), s.end(), [](char c) { return c >= 32 && c < 127; }))
+                return s;
+        }
+        return us;
+    }
+
+    // ---- the options
+    void applyOptions() { // everything that can simply be set again
+        g.cam.lens = opt.lens();
+        audio.volumes(opt.master / 100.f, opt.effects / 100.f, opt.music / 100.f, opt.crowd / 100.f);
+        music.on(opt.musicOn != 0);
+        g.cam.back = opt.camBack();
+        g.cam.lift = opt.camLift();
+        g.cam.steady = opt.camShake();
+        r.gain = opt.gain();
+        r.vignette = opt.vignette / 50.f;
+        r.shutter = opt.blur / 50.f;
+        r.contrast = opt.contrast;
+        r.calm = opt.calm;
+        pad.dead = opt.deadZone / 100.f;
+        pad.sens = opt.stickSens / 100.f;
+        pad.swapped = opt.swapTriggers;
+        pads.strength = opt.vibration / 100.f;
+        g.mph = opt.mph;
+        g.showHUD = opt.hudParts != 2;
+        g.autoReplay = opt.autoReplay && !gRideSeconds;
+        if (showMeter != (opt.showFps != 0))
+            showMeter = opt.showFps, meter.reset();
+    }
+    void syncOptions() { // what the window owns, as it now stands
+        opt.fullScreen = full;
+        opt.dlss = upscaling;
+        opt.frameGen = wantGen;
+        opt.sound = !g.muted;
+        opt.rivals = g.level;
+        opt.dlssOk = dlss.canUpscale;
+        opt.genOk = dlss.canGenerate;
+        opt.dlssWhy = dlss.why;
+    }
+    void saveOptions() const {
+        if (!gRideSeconds)
+            opt.save([this](const char* k, int v) { write(wide(k).c_str(), v); });
+    }
+    void optionsChanged(const Options& was) { // apply at once, so the mountain behind shows it
+        if (opt.hudSize != was.hudSize)
+            waitForGpu(); // the lettering is set again
+        if (opt.fullScreen != (int)full)
+            toggleFull();
+        if (opt.frameGen != was.frameGen)
+            setGeneration(opt.frameGen);
+        if (opt.dlss != was.dlss)
+            setUpscaling(opt.dlss);
+        if (opt.sound == (int)g.muted) {
+            g.muted = !opt.sound;
+            write(L"muted", g.muted);
+        }
+        if (opt.rivals != g.level)
+            write(L"rivals", g.level = opt.rivals);
+        if (opt.maxDetail != was.maxDetail) {
+            gov = Governor();
+            gov.lock = opt.maxDetail ? 0 : -1;
+            gov.lvl = 0;
+        }
+        if (opt.vsync != was.vsync || opt.frameLimit != was.frameLimit)
+            swapDirty = true;
+        applyOptions();
+        if (g.mode != M_TITLE && (opt.fov != was.fov || opt.camDistance != was.camDistance || opt.camHeight != was.camHeight || opt.shake != was.shake || opt.calm != was.calm))
+            g.cam.update(*world, g.sim, g.body, .016f, (float)std::fmod(g.wall, 4096), true); // a paused camera does not move by itself
+        syncOptions();
+    }
+    void openOptions() {
+        if (!ready || g.options || (g.mode != M_TITLE && g.mode != M_PAUSE && g.mode != M_RESULTS))
+            return;
+        syncOptions();
+        ui.os.show();
+        g.options = true;
+        dragging = -1;
+        dirs = 0;
+        letGo();
+    }
+    void closeOptions() {
+        ui.os.open = g.options = false;
+        dragging = -1;
+        ui.os.capture = -1;
+        saveOptions();
+        letGo();
+    }
+    void chooseOption() {
+        const Options was = opt;
+        const int what = ui.os.choose(opt);
+        optionsChanged(was);
+        if (what == DO_NEXT_TRACK)
+            opt.nextTrack = true;
+        else if (what == DO_MUSIC_FOLDER || what == DO_REPLAYS) {
+            const std::wstring f = what == DO_REPLAYS ? replays() : exeFolder() + L"music";
+            CreateDirectoryW(f.c_str(), nullptr);
+            ShellExecuteW(win, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+    void changeOption(int d) {
+        const Options was = opt;
+        ui.os.change(opt, d);
+        optionsChanged(was);
+    }
+    void optionKey(WPARAM vk, int scan, bool again) {
+        OptScreen& s = ui.os;
+        ui.pad = nullptr;
+        syncOptions(); // F11 and Alt+Enter work behind the menu's back
+        if (s.capture >= 0) {
+            if (!again)
+                s.press(opt, scan);
+            return;
+        }
+        switch (vk) {
+        case VK_ESCAPE: if (!again) closeOptions(); break;
+        case VK_UP: s.move(-1); break;
+        case VK_DOWN: s.move(1); break;
+        case VK_LEFT: changeOption(-1); break;
+        case VK_RIGHT: changeOption(1); break;
+        case VK_RETURN:
+        case VK_SPACE: if (!again) chooseOption(); break;
+        case 'Q': if (!again) s.setTab(s.tab - 1); break;
+        case 'E': if (!again) s.setTab(s.tab + 1); break;
+        case VK_DELETE: s.clear(opt); break;
+        case VK_F11: if (!again) perform(A_FULL); break;
+        case VK_F2: if (!again) perform(A_DLSS); break;
+        case VK_F3: if (!again) perform(A_GENERATE); break;
+        }
+    }
+    void optionPad(double t) {
+        OptScreen& s = ui.os;
+        const unsigned taps = pad.taps, down = pad.held | taps;
+        pad.taps = 0;
+        using K = PadReport;
+        syncOptions();
+        if (s.capture >= 0) { // keys are for the keyboard; the pad can only think better of it
+            if (taps & (K::Back | K::Menu))
+                s.capture = -1;
+            return;
+        }
+        if (taps & (K::Back | K::Menu | K::View))
+            return closeOptions();
+        if (taps & K::Backflip)
+            s.setTab(s.tab - 1);
+        if (taps & K::Frontflip)
+            s.setTab(s.tab + 1);
+        if (taps & K::Jump)
+            chooseOption();
+        const bool across = std::fabs(pad.steer) > (dirs & (K::Left | K::Right) ? .3f : .55f);
+        unsigned now = down & (K::Left | K::Right);
+        if (across)
+            now |= pad.steer < 0 ? K::Left : K::Right;
+        now |= down & (K::Up | K::NavUp) ? K::Up : down & (K::Down | K::NavDown) ? K::Down : 0u;
+        const bool fresh = now & ~dirs;
+        dirs = now;
+        if (!now || (!fresh && t < repeatAt))
+            return;
+        repeatAt = t + (fresh ? .4 : .09);
+        if (now & (K::Up | K::Down))
+            s.move(now & K::Up ? -1 : 1);
+        else
+            changeOption(now & K::Left ? -1 : 1);
+    }
+    void dragSlider(float px) {
+        if (dragging < 0 || ui.k <= 0)
+            return;
+        for (auto& h : ui.optHot)
+            if (h.what == UI::H_SLIDER && h.i == dragging) {
+                const OptItem& it = *ui.os.rows()[(size_t)dragging];
+                const float f = sat((px / ui.k - h.r.x) / h.r.z);
+                const Options was = opt;
+                if (OptScreen::set(opt, it, it.lo + (int)std::lround(f * (it.hi - it.lo) / it.step) * it.step))
+                    optionsChanged(was);
+                return;
+            }
+    }
+    void optionClick(int x, int y) {
+        OptScreen& s = ui.os;
+        syncOptions();
+        const UI::OptHit* p = ui.optAt((float)x, (float)y);
+        const bool waiting = s.capture >= 0;
+        s.capture = -1;
+        if (!p)
+            return;
+        const UI::OptHit h = *p;
+        if (h.what == UI::H_TAB)
+            return s.setTab(h.i);
+        if (h.what == UI::H_BACK)
+            return closeOptions();
+        s.row = h.i;
+        s.note.clear();
+        const OptItem& it = *s.rows()[(size_t)h.i];
+        if (h.what == UI::H_KEY) {
+            s.slot = h.d;
+            s.capture = it.act;
+        } else if (h.what == UI::H_SLIDER) {
+            dragging = h.i;
+            SetCapture(win);
+            dragSlider((float)x);
+        } else if (it.kind == K_CHOICE && h.d < 0)
+            changeOption(opt.*it.v > it.lo ? -1 : it.hi - it.lo);
+        else if (it.kind != K_SLIDER && !(waiting && it.kind == K_BIND))
+            chooseOption();
     }
 
     // ---- messages over the picture. A small window of its own, because the renderer is busy while a replay is saved
@@ -2093,14 +2951,19 @@ struct App {
             fatal(r.err.empty() ? gpu.err : r.err);
             return;
         }
-        upscaling = !dlss.canUpscale ? 0 : gDlss >= 0 ? std::min(gDlss, NDLSS - 1) : read(L"dlss", DLSS_QUALITY);
-        wantGen = !dlss.canGenerate ? 0 : gGenerate >= 0 ? gGenerate : read(L"frameGeneration", refresh() >= 100);
+        upscaling = !dlss.canUpscale ? 0 : gDlss >= 0 ? std::min(gDlss, NDLSS - 1) : gRideSeconds ? DLSS_QUALITY : std::clamp(read(L"dlss", DLSS_QUALITY), 0, NDLSS - 1);
+        wantGen = !dlss.canGenerate ? 0 : gGenerate >= 0 ? gGenerate : gRideSeconds ? refresh() >= 100 : read(L"frameGeneration", refresh() >= 100);
+        syncOptions();
+        music.setFolder(exeFolder() + L"music"); // silent in a measurement, but still at work
+        audio.soundtrack(&music);
+        hour = std::clamp(read(L"hour", -1), -1, 3);
         audio.start();
         audioOn = true;
         pads.open(win);
         g.boot(world.get());
         if (!g.touring() && !canPlay(g.play, *world))
             g.play = PLAY_SCORE;
+        applyOptions();
         label();
         describe();
         last = nowS();
@@ -2175,6 +3038,67 @@ struct App {
         for (int i = 0; i <= NRIVAL; i++)
             write((L"tourPoints" + std::to_wstring(i)).c_str(), g.tour.pts[i]);
     }
+    void light() { // the hour asked for, or the one the map was made with. On tour every map keeps its own
+        if (CO.asMade < 0)
+            CO.asMade = CO.light;
+        CO.light = hour < 0 || g.touring() ? CO.asMade : hour;
+    }
+    // ---- photo mode
+    void startPhoto() {
+        if (g.photo.on || (gRideSeconds && !gSnap))
+            return;
+        if (g.mode == M_RIDE)
+            pauseRide();
+        if (g.mode != M_PAUSE)
+            return;
+        g.photo.begin(g.cam.out);
+        lookDrag = false;
+        lookX = lookY = wheelZoom = 0;
+    }
+    void runPhoto(float dt) {
+        const bool f = front();
+        auto held = [&](int vk) { return f && (GetAsyncKeyState(vk) & 0x8000) ? 1.f : 0.f; };
+        const float fast = held(VK_SHIFT) > 0 ? 3.f : 1.f, k = 3.2f * fast;
+        V3 go = v3(held('D') - held('A'), held('E') - held('Q'), held('W') - held('S'));
+        float turn = (held(VK_RIGHT) - held(VK_LEFT)) * dt * .9f + lookX, tilt = (held(VK_UP) - held(VK_DOWN)) * dt * .9f + lookY, close = wheelZoom / mx(dt, .004f);
+        lookX = lookY = wheelZoom = 0;
+        if (pads.connected() && f) {
+            const PadReport& q = pads.last;
+            auto dead = [](float v) { return std::fabs(v) < .18f ? 0.f : v; };
+            go = go + v3(dead(q.x), dead(q.tuck) - dead(q.brake), dead(q.y));
+            auto key = [&](unsigned b) { return q.keys & b ? 1.f : 0.f; };
+            turn += (key(PadReport::Right) - key(PadReport::Left)) * dt;
+            tilt += (key(PadReport::Up) - key(PadReport::Down)) * dt;
+            close += key(PadReport::Frontflip) - key(PadReport::Backflip);
+        }
+        g.photo.move(*world, g.body.p, go * k, turn, tilt, held('X') - held('Z'), close, dt);
+    }
+    void savePhoto() { // drawn again off screen, without letters, until it has settled
+        waitForGpu();
+        dlss.run(false);
+        r.gen = false;
+        MTLTexture t = r.tex2(F_OUT, dw, dh, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+        UIBatch clean;
+        clean.atlas = ui.out.atlas;
+        bool ok = bool(t);
+        for (int i = 0; ok && i < 20; i++) {
+            MTLCommandBuffer cb = r.queue.commandBuffer();
+            g.render(r, cb, t, clean);
+            cb.commit();
+            cb.waitUntilCompleted();
+            dlss.endOffline();
+            ok = !cb.failed();
+        }
+        std::wstring d = known(FOLDERID_Pictures) + L"\\Downhill";
+        CreateDirectoryW(d.c_str(), nullptr);
+        SYSTEMTIME s;
+        GetLocalTime(&s);
+        wchar_t n[128];
+        swprintf(n, 128, L"\\%ls %04d-%02d-%02d %02d.%02d.%02d.%03d.png", wide(CO.name).substr(0, 40).c_str(), s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond, s.wMilliseconds);
+        ok = ok && savePNG(t, narrow(d + n));
+        notice(ok ? L"Saved in Pictures \\ Downhill" : L"The picture could not be saved", 2.5);
+        last = nowS();
+    }
     void setSnow(int n) { // on the title, or between events
         if (n == SNOWDAY)
             return;
@@ -2229,6 +3153,9 @@ struct App {
         g.rec.slalom = read(key(L"slalomMs").c_str(), 0) / 1000.f;
         g.rec.race = read(key(L"racePlace").c_str(), 0);
         g.tourTable = g.tour.table();
+        g.goals.done = (uint)read((L"goals_" + wide(CO.id)).c_str(), 0) & 31u;
+        g.goals.found = (uint)read((L"snowmen_" + wide(CO.id)).c_str(), 0) & 31u;
+        light();
     }
     void shift(int d) { // on the title screen
         const int n = (int)gCourses.size();
@@ -2335,6 +3262,7 @@ struct App {
         memset(keys, 0, sizeof keys);
         memset(tap, 0, sizeof tap);
         memset(downAt, 0, sizeof downAt);
+        latched = tuckWas = false;
     }
     void pauseRide() {
         if (gRideSeconds && displayTimes.start > 0)
@@ -2356,6 +3284,8 @@ struct App {
         }
         if (a == A_QUIT)
             return (void)PostMessageW(win, WM_CLOSE, 0, 0);
+        if (a == A_OPTIONS)
+            return openOptions();
         if (wantCourse == course)
             switchAt = 0;
         if (a == A_START && switchAt > 0) // the mountain just chosen, not the one still on screen
@@ -2369,6 +3299,18 @@ struct App {
             }
             return;
         }
+        if (a == A_HOUR) { // each in turn, and back to the mountain's own
+            if (g.mode == M_TITLE && !g.touring()) {
+                do
+                    hour = hour >= 3 ? -1 : hour + 1;
+                while (hour == CO.asMade); // that one is "as made" already
+                write(L"hour", hour);
+                light();
+            }
+            return;
+        }
+        if (a == A_PHOTO)
+            return startPhoto();
         if (a == A_RIVALS) {
             if (g.mode == M_TITLE)
                 write(L"rivals", g.level = (g.level + 1) % NLEVELS);
@@ -2403,6 +3345,8 @@ struct App {
             g.act(a);
         if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY && !gRideSeconds)
             write(L"mode", g.play);
+        if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY)
+            light();
         if (a == A_MENU) {
             if (!g.touring())
                 setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1));
@@ -2413,21 +3357,10 @@ struct App {
         if (m != g.muted)
             write(L"muted", g.muted);
     }
-    static int hold(UINT scan) {
-        switch (scan & 0x1ff) {
-        case 0x14B: case 0x4B: return LEFT;
-        case 0x14D: case 0x4D: return RIGHT;
-        case 0x148: case 0x48: return UP;
-        case 0x150: case 0x50: return DOWN;
-        case 0x1E: return KA;
-        case 0x20: return KD;
-        case 0x11: return KW;
-        case 0x1F: return KS;
-        case 0x39: return SPACE;
-        case 0x2C: return KZ;
-        case 0x2D: return KX;
-        }
-        return -1;
+    void cycleHud() { // full, minimal, off
+        opt.hudParts = (opt.hudParts + 1) % 3;
+        applyOptions();
+        saveOptions();
     }
     void press(WPARAM vk, UINT scan, bool down, bool again) {
         if (job) {
@@ -2436,12 +3369,27 @@ struct App {
             return;
         }
         const bool ctrl = GetKeyState(VK_CONTROL) < 0;
-        if (int c = hold(scan); c >= 0 && !(ctrl && down)) {
-            keys[c] = down;
+        const int code = arrowCode((int)(scan & 0x1ff)), b = opt.boundTo(code);
+        if (b >= 0 && b <= B_FRONTFLIP && !(ctrl && down)) {
+            keys[b][opt.bind[b][1] == code] = down;
             if (down && !again) {
-                tap[c] = true;
-                downAt[c] = nowS();
+                tap[b] = true;
+                downAt[b] = nowS();
             }
+        }
+        if (g.options) {
+            if (down && ready)
+                optionKey(vk, code, again);
+            return;
+        }
+        if (g.photo.on) {
+            if (down && !again && vk == VK_RETURN)
+                shoot = true;
+            else if (down && !again && vk == 'H')
+                g.photo.letters = !g.photo.letters;
+            else if (down && !again && (vk == VK_ESCAPE || b == B_PHOTO))
+                g.photo.on = false;
+            return;
         }
         if (!down || again || !ready || gRideSeconds)
             return;
@@ -2451,13 +3399,14 @@ struct App {
                 gov.lock = vk == '2' ? 0 : -1;
                 gov.lvl = 0;
                 power = 0;
-                write(L"maximumDetail", vk == '2');
+                write(L"maximumDetail", opt.maxDetail = vk == '2');
                 notice(vk == '2' ? L"Maximum Detail" : L"Adaptive detail", 1.6);
             } else if (vk == 'I') {
-                showMeter = !showMeter;
-                meter.reset();
+                opt.showFps = !opt.showFps;
+                applyOptions();
+                saveOptions();
             } else if (vk == 'J')
-                g.showHUD = !g.showHUD;
+                cycleHud();
             return;
         }
         if (vk == VK_F11)
@@ -2470,16 +3419,26 @@ struct App {
             return shift(vk == VK_RIGHT ? 1 : -1);
         if (g.mode == M_TITLE && (vk == VK_UP || vk == VK_DOWN))
             return choose(vk == VK_DOWN ? 1 : -1);
-        if (g.mode == M_TITLE && (vk == 'C' || vk == 'V'))
-            return perform(vk == 'C' ? A_SNOW : A_RIVALS);
-        if (g.mode == M_RIDE && (vk == 'Q' || vk == 'T'))
-            return perform(vk == 'Q' ? A_MARK : A_RETURN);
+        if (g.mode == M_TITLE && (vk == 'C' || vk == 'V' || vk == 'B'))
+            return perform(vk == 'C' ? A_SNOW : vk == 'B' ? A_HOUR : A_RIVALS);
+        if ((g.mode == M_TITLE || g.mode == M_PAUSE) && vk == 'O')
+            return openOptions();
         if (vk == VK_HOME && (g.mode == M_PAUSE || g.mode == M_RESULTS))
             return perform(A_MENU);
         ui.pad = nullptr;
         pad.row = 0;
         if (g.mode == M_REPLAY && (vk == VK_RETURN || vk == VK_SPACE || vk == VK_ESCAPE || vk == 'V'))
             return perform(A_SKIP);
+        switch (b) {
+        case B_MARK: return perform(A_MARK);
+        case B_RETURN: return perform(A_RETURN);
+        case B_RESTART: return perform(A_RESTART);
+        case B_HUD: return cycleHud();
+        case B_PHOTO: return startPhoto();
+        case B_TRACK: opt.nextTrack = true; return;
+        }
+        if (g.mode == M_RIDE && b >= 0) // a riding key is not also a shortcut
+            return;
         switch (vk) {
         case 'V': return perform(A_WATCH);
         case 'E': return perform(A_SAVE);
@@ -2502,7 +3461,6 @@ struct App {
             else if (full)
                 perform(A_FULL);
             break;
-        case 'R': return perform(A_RESTART);
         case 'M': return perform(A_MUTE);
         }
     }
@@ -2524,53 +3482,6 @@ struct App {
         else if (pad.sample(pads.last) && !ui.pad)
             ui.pad = pads.labels();
     }
-    void menu(int x, int y) { // right click, when not riding
-        HMENU m = CreatePopupMenu(), d = CreatePopupMenu();
-        auto item = [](HMENU h, int id, const wchar_t* t, bool on, bool can = true) { AppendMenuW(h, MF_STRING | (on ? MF_CHECKED : 0) | (can ? 0 : MF_GRAYED), (UINT_PTR)id, t); };
-        for (int i = 0; i < NDLSS; i++)
-            item(d, 100 + i, wide(DLSS_NAMES[i]).c_str(), upscaling == i, dlss.canUpscale);
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)d, L"DLSS\tF2");
-        item(m, 1, L"DLSS Frame Generation\tF3", wantGen, dlss.canGenerate);
-        item(m, 2, L"Adaptive detail without DLSS\tCtrl+1", gov.lock < 0);
-        item(m, 3, L"Maximum detail without DLSS\tCtrl+2", gov.lock == 0);
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        item(m, 4, L"Full screen\tF11", full);
-        item(m, 5, L"Show riding HUD\tCtrl+J", g.showHUD);
-        item(m, 6, L"Show frame rate\tCtrl+I", showMeter);
-        item(m, 7, L"Controller vibration", vibrate);
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        item(m, 8, L"Play highlight after finish", g.autoReplay);
-        item(m, 9, L"Show saved replays", false);
-        const int c = (int)TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, x, y, 0, win, nullptr);
-        DestroyMenu(m);
-        if (c >= 100)
-            setUpscaling(c - 100);
-        else if (c == 1)
-            setGeneration(!wantGen);
-        else if (c == 2 || c == 3) {
-            gov = Governor();
-            gov.lock = c == 3 ? 0 : -1;
-            gov.lvl = 0;
-            write(L"maximumDetail", c == 3);
-        } else if (c == 4)
-            toggleFull();
-        else if (c == 5)
-            g.showHUD = !g.showHUD;
-        else if (c == 6) {
-            showMeter = !showMeter;
-            meter.reset();
-        } else if (c == 7)
-            write(L"vibration", vibrate = !vibrate);
-        else if (c == 8) {
-            g.autoReplay = !g.autoReplay;
-            write(L"skipHighlights", !g.autoReplay);
-        } else if (c == 9) {
-            std::wstring f = replays();
-            ShellExecuteW(win, L"open", f.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        }
-        last = nowS();
-    }
-
     // ---- replays
     std::wstring replays() const {
         std::wstring d = known(FOLDERID_Downloads) + L"\\Downhill Replays";
@@ -2630,14 +3541,25 @@ struct App {
             gov.best = s.SystemStatusFlag ? 5 : battery ? 3 : 0;
         }
         // the display sets the pace while riding in front; a trickle when another app has the keyboard
-        const int f = !front() ? 10 : g.mode == M_RIDE || g.mode == M_REPLAY ? 0 : battery || g.mode == M_PAUSE ? 30 : 0;
+        int f = !front() ? 10 : g.mode == M_RIDE || g.mode == M_REPLAY ? 0 : battery || (g.mode == M_PAUSE && !g.options) ? 30 : 0;
+        if (opt.limit() && !dlss.generating && (!f || f > opt.limit())) // with generated frames, Reflex holds the limit
+            f = opt.limit();
         if (f && !gRideSeconds) {
             const double left = nextTick - t;
             if (left > 0)
-                std::this_thread::sleep_for(std::chrono::duration<double>(left));
+                rest(left);
             nextTick = std::max(t, nextTick) + 1. / f;
         } else
             nextTick = t;
+    }
+    static void rest(double s) { // to well under a millisecond, where Windows allows it, so that a frame limit is even
+        static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 2 /* high resolution */, TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)(s * 1e7);
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+            WaitForSingleObject(timer, INFINITE);
+        else
+            std::this_thread::sleep_for(std::chrono::duration<double>(s));
     }
     void stats(double t) {
         const uint d = r.done.load();
@@ -2686,6 +3608,10 @@ struct App {
             if (!ready)
                 return;
         }
+        if (shoot) {
+            shoot = false;
+            savePhoto();
+        }
         pace(t);
         dlss.begin(); // Reflex waits here, so that the controls are read as late as they can be
         t = nowS();
@@ -2697,27 +3623,46 @@ struct App {
         if (pads.slot >= 0)
             padSampled();
         // A tap that came and went between two ticks still counts, and steers for at least 75 ms. With both ways held, the later key wins.
-        auto on = [&](int c) { return keys[c] || tap[c]; };
-        auto turn = [&](int c) { return keys[c] || tap[c] || t - downAt[c] < .075; };
+        auto on = [&](int a) { return keys[a][0] || keys[a][1] || tap[a]; };
+        auto turn = [&](int a) { return on(a) || t - downAt[a] < .075; };
         Input in;
-        const bool lf = turn(LEFT) || turn(KA), rt = turn(RIGHT) || turn(KD);
-        in.steer = lf && rt ? (std::max(downAt[RIGHT], downAt[KD]) > std::max(downAt[LEFT], downAt[KA]) ? 1.f : -1.f) : rt ? 1.f : lf ? -1.f : 0.f;
-        in.up = on(UP) || on(KW);
-        in.brake = on(DOWN) || on(KS);
-        in.jump = on(SPACE);
-        in.flip = float(on(KX)) - float(on(KZ));
-        if (!gRideSeconds && pads.connected() && front()) {
-            if (g.mode == M_TITLE && (pad.taps & (PadReport::Left | PadReport::Right)))
+        const bool lf = turn(B_LEFT), rt = turn(B_RIGHT);
+        in.steer = lf && rt ? (downAt[B_RIGHT] > downAt[B_LEFT] ? 1.f : -1.f) : rt ? 1.f : lf ? -1.f : 0.f;
+        in.up = on(B_TUCK);
+        in.brake = on(B_BRAKE);
+        in.jump = on(B_JUMP);
+        in.flip = float(on(B_FRONTFLIP)) - float(on(B_BACKFLIP));
+        if (g.photo.on) {
+            runPhoto(dt);
+            in = Input();
+            if (pads.connected() && front()) {
+                if (pad.taps & PadReport::Jump)
+                    shoot = true;
+                if (pad.taps & (PadReport::Back | PadReport::Menu))
+                    g.photo.on = false;
+                pad.taps = 0;
+                pad.reset(pads.last);
+            }
+        } else if (g.options) {
+            in = Input();
+            if (!gRideSeconds && pads.connected() && front())
+                optionPad(t);
+        } else if (!gRideSeconds && pads.connected() && front()) {
+            if ((g.mode == M_TITLE || g.mode == M_PAUSE) && (pad.taps & PadReport::View))
+                openOptions();
+            else if (g.mode == M_TITLE && (pad.taps & (PadReport::Left | PadReport::Right)))
                 shift(pad.taps & PadReport::Right ? 1 : -1);
             else if (g.mode == M_TITLE && (pad.taps & (PadReport::Up | PadReport::NavUp | PadReport::Down | PadReport::NavDown)))
                 choose(pad.taps & (PadReport::Down | PadReport::NavDown) ? 1 : -1);
             else if (g.mode == M_TITLE && (pad.taps & (PadReport::Save | PadReport::Watch)))
                 perform(pad.taps & PadReport::Save ? A_SNOW : A_RIVALS);
+            else if (g.mode == M_TITLE && (pad.taps & PadReport::Backflip))
+                perform(A_HOUR);
             else if (g.mode == M_RIDE && (pad.taps & (PadReport::Save | PadReport::Back)))
                 perform(pad.taps & PadReport::Save ? A_RETURN : A_MARK);
             else if (g.mode == M_RESULTS && (pad.taps & PadReport::Back))
                 return perform(A_MENU);
-            const Act a = pad.frame(g.mode, g.modeT, in);
+            const Act a = g.options ? A_NONE : pad.frame(g.mode, g.modeT, in);
             if (a != A_NONE)
                 perform(a);
             if (job)
@@ -2726,6 +3671,19 @@ struct App {
         }
         if (gRideSeconds)
             in = autopilot(g.sim, true, g.event == PLAY_RACE ? .5f : 0);
+        else {
+            in.steer = opt.steer(in.steer);
+            const bool tucking = in.up > .5f;
+            if (g.mode != M_RIDE || in.brake > .5f)
+                latched = false;
+            else if (opt.tuckToggle && tucking && !tuckWas)
+                latched = !latched;
+            tuckWas = tucking;
+            if (opt.tuckToggle)
+                in.up = latched;
+        }
+        g.sim.landHelp = opt.landHelp();
+        g.sim.railHelp = opt.balanceHelp;
         const Mode was = g.mode;
         const bool fin = g.tick(dt, in);
         if (was != g.mode)
@@ -2760,12 +3718,19 @@ struct App {
         if (g.home && !counted)
             saveTour();
         counted = g.home;
+        if ((g.goalWon >= 0 || g.manWon >= 0) && !gRideSeconds) {
+            write((L"goals_" + wide(CO.id)).c_str(), (int)g.goals.done);
+            write((L"snowmen_" + wide(CO.id)).c_str(), (int)g.goals.found);
+        }
+        if (g.goalWon >= 0 || g.manWon >= 0)
+            audio.chime(g.goalWon >= 0 ? 2 : 3);
         const Sim& s = g.sim;
         const Pulse& p = g.heard;
-        if (!gRideSeconds && (p.hit || p.landing > 0) && g.mode == M_RIDE && s.phase == RIDE && ui.pad && vibrate && front())
+        if (!gRideSeconds && (p.hit || p.landing > 0) && g.mode == M_RIDE && s.phase == RIDE && ui.pad && opt.vibration && front())
             pads.impact(p.landing, p.hit, t);
+        const bool quiet = g.muted || (opt.muteAway && !front());
         if (g.mode == M_REPLAY)
-            replay::sound(audio, g.playback, g.muted);
+            replay::sound(audio, g.playback, quiet);
         else {
             audio.snow(s.snow.x, s.snow.y);
             const int rt = s.grind >= 0 ? world->rails[(size_t)s.grind].type : -1;
@@ -2790,11 +3755,32 @@ struct App {
                     other = l, side = dot(d, g.cam.out.r) / mx(1.f, len(d)), cut = sat(std::fabs(q.s.lean) / .8f);
             }
             audio.others(g.mode == M_RIDE ? other : 0, side, cut);
+            if (world && world->life) {
+                const LifeSounds& n = world->life->lifeSounds();
+                auto near = [](const LifeSound& q, float far) { const float k = sat(1 - q.dist / far); return k * k; };
+                const float heli = near(n.heli, 420), plough = near(n.groomer, 170);
+                audio.ambience(near(n.lift, 130), n.lift.pan, near(n.birds, 110), n.birds.pan, mx(heli, plough), heli > plough ? n.heli.pan : n.groomer.pan);
+            }
             if (g.beep >= 0)
                 audio.beep(g.beep);
             if (was == M_RIDE && g.mode == M_RESULTS && (g.rec.medal || (g.event == PLAY_RACE && g.placed() <= 3 && g.placed() > 0)))
                 audio.chime(g.event == PLAY_RACE ? g.placed() : g.rec.medal);
-            audio.update(s.phase == READY ? 0 : s.spd, s.air ? 0 : mx(-1, mn(1, g.body.lean / .92f)), g.body.brake, s.air, s.air ? mx(0, s.height) : 0, p.landing, p.hit, p.gate, p.finish, (int)g.mode, g.muted);
+            audio.update(s.phase == READY ? 0 : s.spd, s.air ? 0 : mx(-1, mn(1, g.body.lean / .92f)), g.body.brake, s.air, s.air ? mx(0, s.height) : 0, p.landing, p.hit, p.gate, p.finish, (int)g.mode, quiet);
+        }
+        {
+            const Sim& q = g.mode == M_REPLAY ? g.playback.scene : g.sim;
+            music.scene((int)g.mode, q.air && q.airT > .45f && (g.mode == M_REPLAY || q.est > 1.1f), p.landing, q.spd, dt);
+            if (opt.nextTrack)
+                music.next(), opt.nextTrack = false;
+            std::string title, artist;
+            float since = 99;
+            if (opt.musicOn && music.nowPlaying(title, artist, since)) {
+                opt.nowPlaying = artist.empty() ? title : title + ", " + artist;
+                ui.song = title;
+                ui.singer = artist;
+            } else
+                opt.nowPlaying = music.count() ? "Nothing yet" : "No songs in the music folder";
+            songT = since;
         }
         dlss.mark(sl::PCLMarker::eSimulationEnd);
         draw(t);
@@ -2806,9 +3792,9 @@ struct App {
             dlss.prepare(wantGen && upscaling);
             // Generated frames do their own pacing and cannot wait for the display on Vulkan, so hold the total just under its rate.
             // Reflex counts the generated frames in its limit.
-            swap.vsync = !dlss.generating;
-            const float hz = refresh();
-            dlss.reflex(dlss.generating ? hz - hz * hz / 3600 : 0);
+            swap.vsync = !dlss.generating && opt.vsync;
+            const float hz = refresh(), most = hz - hz * hz / 3600;
+            dlss.reflex(!dlss.generating ? 0 : opt.limit() && opt.limit() < most ? (float)opt.limit() : most);
             swap.stale = true;
             swapDirty = false;
             r.windowChanged();
@@ -2851,6 +3837,8 @@ struct App {
         if (!target)
             return abandon(cb);
         g.draw(ui, dw, dh, mx_, my_);
+        if (songT < 6 && opt.musicOn && !g.muted && !g.photo.on && !g.options && !ui.song.empty() && (g.mode == M_TITLE || (g.mode == M_RIDE && g.showHUD)))
+            ui.track(ui.song, ui.singer, ss(.3f, 1.f, songT) * (1 - ss(5.f, 6.f, songT)), g.mode == M_RIDE);
         if (showMeter)
             ui.frameRate(meter.rate() * shownPer, r.T.W, r.T.H);
         dlss.mark(sl::PCLMarker::eRenderSubmitStart);
@@ -2889,19 +3877,28 @@ struct App {
     void click(bool right, int x, int y) {
         if (gRideSeconds || !ready || job)
             return;
+        if (g.photo.on) {
+            lookDrag = !right;
+            if (lookDrag)
+                SetCapture(win);
+            return;
+        }
         if (g.mode == M_RIDE)
             return;
         ui.pad = nullptr;
         pad.row = 0;
-        if (right) {
-            POINT p{x, y};
-            ClientToScreen(win, &p);
-            menu(p.x, p.y);
-        } else
+        if (g.options) {
+            if (!right)
+                optionClick(x, y);
+        } else if (right)
+            openOptions();
+        else
             perform(ui.hitAt((float)x, (float)y));
     }
     void shut() {
         ready = false;
+        if (g.options)
+            saveOptions();
         pads.rumble(0, 0, 0);
         ShowWindow(win, SW_HIDE);
         ShowWindow(note, SW_HIDE);
@@ -2984,12 +3981,22 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         const float x = (float)GET_X_LPARAM(l), y = (float)GET_Y_LPARAM(l);
         if (x == a.mx_ && y == a.my_)
             return 0;
+        if (a.g.photo.on && a.lookDrag) {
+            a.lookX -= (x - a.mx_) * .0022f;
+            a.lookY += (y - a.my_) * .0022f;
+        }
         a.mx_ = x;
         a.my_ = y;
         a.hidden = false;
         if (a.g.mode != M_RIDE) {
             a.ui.pad = nullptr;
             a.pad.row = 0;
+        }
+        if (a.g.options) {
+            if (a.dragging >= 0)
+                a.dragSlider(x);
+            else if (const UI::OptHit* o = a.ui.optAt(x, y); o && o->what != UI::H_TAB && o->what != UI::H_BACK && a.ui.os.capture < 0)
+                a.ui.os.row = o->i;
         }
         if (!a.tracking) {
             TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, h, 0};
@@ -3004,12 +4011,33 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT) {
             const bool riding = a.ready && a.g.mode == M_RIDE && a.full;
-            SetCursor(riding ? nullptr : LoadCursorW(nullptr, a.ready && a.g.mode != M_RIDE && a.ui.hitAt(a.mx_, a.my_) != A_NONE ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW));
+            const bool hand = a.ready && a.g.mode != M_RIDE && (a.g.options ? a.ui.optAt(a.mx_, a.my_) != nullptr : a.ui.hitAt(a.mx_, a.my_) != A_NONE);
+            SetCursor(riding ? nullptr : LoadCursorW(nullptr, hand ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW));
             return TRUE;
         }
         break;
     case WM_LBUTTONDOWN:
         a.click(false, GET_X_LPARAM(l), GET_Y_LPARAM(l));
+        return 0;
+    case WM_LBUTTONUP:
+        if (a.lookDrag)
+            ReleaseCapture();
+        a.lookDrag = false;
+        if (a.dragging >= 0)
+            ReleaseCapture();
+        a.dragging = -1;
+        return 0;
+    case WM_CAPTURECHANGED:
+        a.dragging = -1;
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (a.g.photo.on)
+            a.wheelZoom += GET_WHEEL_DELTA_WPARAM(w) / 120.f * .10f;
+        if (a.g.options) {
+            OptScreen& s = a.ui.os;
+            s.wheel(GET_WHEEL_DELTA_WPARAM(w) > 0 ? -2 : 2);
+            s.row = std::clamp(s.row, s.scroll, std::min((int)s.rows().size(), s.scroll + OptScreen::VISIBLE) - 1);
+        }
         return 0;
     case WM_RBUTTONUP:
         a.click(true, GET_X_LPARAM(l), GET_Y_LPARAM(l));
@@ -3134,6 +4162,23 @@ static int play() {
             else if (displayTimes.start <= 0 && t > a.rideFrom) {
                 a.perform(A_START);
                 displayTimes.start = t;
+            } else if (gSnap && displayTimes.start > 0 && t > displayTimes.start + 6 && t < displayTimes.start + gRideSeconds) {
+                static int stage = 0;
+                static double since = 0;
+                if (stage == 0)
+                    a.startPhoto(), since = t, stage++;
+                else if (stage == 1 && t > since + 1.5) {
+                    a.lookX = .4f, a.wheelZoom = .2f;
+                    a.shoot = true, stage++;
+                } else if (stage == 2 && t > since + 4) {
+                    fprintf(stderr, "snap: photo %d, mode %d\n", (int)a.g.photo.on, (int)a.g.mode);
+                    a.g.photo.on = false, stage++;
+                } else if (stage == 3 && t > since + 5)
+                    a.perform(A_RESUME), stage++;
+                else if (stage == 4 && t > since + 8) {
+                    fprintf(stderr, "snap: riding again, mode %d, z %.0f, DLSS %d\n", (int)a.g.mode, a.g.sim.p.z, a.upscaling);
+                    stage++;
+                }
             } else if (displayTimes.start > 0 && t > displayTimes.start + gRideSeconds) {
                 fprintf(stderr, "ride: z %.1f, tier %d, %dx%d in %dx%d, DLSS %s, %d shown per drawn frame\n", a.g.sim.p.z, a.gov.lvl, a.r.T.W, a.r.T.H, a.dw, a.dh, DLSS_NAMES[a.upscaling], a.shownPer);
                 displayTimes.report();
@@ -3207,6 +4252,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             gRideSeconds = num(i + 1, 3, 1500);
             gStats = true;
         }
+        if (s == "--snap") // with --ride-bench: stop part way for photo mode, save a picture, change the options, ride on
+            gSnap = true;
         if (s == "--stats")
             gStats = true;
         if (s == "--tier")
@@ -3229,7 +4276,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             gGenerate = num(i + 1, 0, 1);
     }
     listCourses();
-    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--test-modes" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
+    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--test-modes" || s == "--test-options" || s == "--proof-life" || s == "--proof-tricks" || s == "--proof-options" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
     if (offline && !gCourse.empty() && (findCourse(gCourse) < 0 || !pickCourse(findCourse(gCourse)))) {
         fprintf(stderr, "No course called %s\n", gCourse.c_str());
         return 2;
@@ -3245,10 +4292,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = bench(3840, 2160);
         else if (s == "--test")
             code = CO.real() ? courseTest() : selfTest();
+        else if (s == "--proof-tricks" && i + 1 < argc)
+            code = proofTricks(argv[i + 1].c_str());
         else if (s == "--test-modes")
             code = modesTest();
+        else if (s == "--test-options")
+            code = optionsTest();
+        else if (s == "--proof-music" && i + 1 < argc)
+            code = proofMusic(argv[i + 1].c_str());
+        else if (s == "--proof-options" && i + 1 < argc)
+            code = proofOptions(argv[i + 1].c_str());
         else if (s == "--proof-modes" && i + 1 < argc)
             code = proofModes(argv[i + 1].c_str());
+        else if (s == "--proof-life" && i + 1 < argc)
+            code = proofLife(argv[i + 1].c_str());
         else if (s == "--highlight" && i + 1 < argc)
             code = highlight(argv[i + 1].c_str(), i + 2 < argc && argv[i + 2] == "--vertical");
         else if (s == "--proof" && i + 1 < argc)

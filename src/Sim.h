@@ -27,6 +27,7 @@ struct Body {
         speed;
     float flip, whip, ftuck, sink,
         flex; // somersault angle, how hard it is turning (signed), knees to chest, depth in the powder, legs working over bumps
+    float hold, bone, press; // which grab, how far it is boned out, weight on the nose (+) or tail (-)
 };
 static Body blend(const Body& a, const Body& b, float t) {
     Body o;
@@ -76,6 +77,8 @@ struct Sim {
     float urge = 0;          // rivals only, m/s^2: how hard this one pushes
     float boost = 0;         // seconds of extra push left, from gates and landed tricks in a race
     float bumpT = 0;         // since the last knock from another rider
+    float landHelp = 0;      // the player's assists, nothing by default: 0..1 wider landings,
+    bool railHelp = false;   // and a calmer balance on rails
     float penalty = 0;       // seconds added for missed slalom gates
     int missed = 0, nextPole = 0;
     Phase phase = READY;
@@ -161,10 +164,12 @@ struct Sim {
         std::vector<StampU> st;
         double keep = time;
         const int kind = play;
+        const bool more = deep;
         const bool machine = rival;
         const float push = urge;
         *this = Sim();
         play = kind;
+        deep = more;
         rival = machine;
         urge = push;
         W = w;
@@ -210,6 +215,41 @@ struct Sim {
                 return t;
         }
         return 6;
+    }
+    // grabs, by where the stick points as the hand goes down
+    enum Hold { MELON, INDY, METHOD, STALEFISH, NOSE, TAIL, MUTE, NHOLD };
+    static const char* holdName(int h) {
+        static const char* N[NHOLD] = {"melon", "indy", "method", "stalefish", "nose grab", "tail grab", "mute"};
+        return N[h];
+    }
+    bool deep = false;       // the player's fuller set of tricks: named grabs, presses, chains. Off in the tests, whose scores are pinned
+    int hold = MELON;
+    float bone = 0, boneT = 0; // held over in the grab's direction
+    bool boned = false;
+    float pressS = 0, pressT = 0, pressPts = 0, pressTurn = 0; // on the nose + or tail -
+    int pressDir = 0, presses = 0;
+    float railPress = 0;       // seconds of this grind on the nose or tail
+    int chain = 0, bestChain = 0;
+    float chainT = 0;          // time left to add to it, on the snow
+    int lookOf(const Input& in) const {
+        const bool side = std::fabs(in.steer) > .45f, up = in.up > .5f, down = in.brake > .5f;
+        return up && down ? METHOD : up ? (side ? MUTE : NOSE) : down ? (side ? STALEFISH : TAIL) : side ? INDY : MELON;
+    }
+    std::string trickNow(int halves, int turns) const { // for the interface, in flight
+        return trickName(spin, halves, turns, flipDir > 0, grabT > .20f ? hold : -1, boned);
+    }
+    static std::string trickName(float turned, int halves, int turns, bool front, int grab, bool out) {
+        std::string n = trickName(turned, halves, turns, front, false);
+        if (grab < 0)
+            return n;
+        std::string g = std::string(out ? "boned " : "") + holdName(grab);
+        if (n.empty()) {
+            if (grab != NOSE && grab != TAIL)
+                g += grab == MELON ? " grab" : "";
+            g[0] = (char)std::toupper(g[0]);
+            return g;
+        }
+        return n + " " + g;
     }
     static std::string trickName(float turned, int halves, int turns, bool front, bool grab) {
         std::string n;
@@ -315,6 +355,7 @@ struct Sim {
             balV = 0;
             grindT = 0;
             grindPts = 0;
+            railPress = 0;
             grinds++;
             pulse.landing = mx(pulse.landing, .16f);
             air = big = popped = false;
@@ -334,12 +375,15 @@ struct Sim {
         if (grindT > longestGrind)
             longestGrind = grindT;
         if (grindT > .18f)
-            pay(railName(W->rails[(size_t)grind].type, slide), 120 + (int)grindPts, false);
+            pay(std::string(railPress > .5f && railPress > .4f * grindT ? (pressDir > 0 ? "Nose press " : "Tail press ") : "") + (railPress > .5f && railPress > .4f * grindT ? (slide ? "slide" : "grind") : railName(W->rails[(size_t)grind].type, slide)),
+                120 + (int)grindPts, false);
     }
     void leaveRail(float up, bool pop) {
         const World::Rail& q = W->rails[(size_t)grind];
         const float slope = (q.b.y - q.a.y) / q.L, hs = spd / std::sqrt(1 + slope * slope), keep = wrapA(spin);
         bankGrind();
+        pressDir = 0;
+        pressT = 0;
         dir = yaw = std::atan2(q.d.x, q.d.z);
         grind = -1;
         railWait = .35f;
@@ -357,9 +401,17 @@ struct Sim {
         grindS += spd * c * dt;
         grindT += dt;
         grindPts += (slide ? 520.f : 380.f) * dt;
-        const float t = (float)time, g = railGrip();
+        const int lean2 = deep && grindT > .15f ? (in.up > .5f && in.brake < .5f) - (in.brake > .5f && in.up < .5f) : 0; // weight over one end: worth more, harder to hold
+        if (lean2)
+            pressDir = lean2;
+        pressS += (lean2 - pressS) * (1 - std::exp(-9 * dt));
+        if (lean2) {
+            railPress += dt;
+            grindPts += 260.f * dt;
+        }
+        const float t = (float)time, g = railGrip() * (1 + .32f * std::fabs(pressS));
         // an inverted pendulum with a gust under it
-        balV += (5.4f * g * bal + 2.7f * g * (gn(t * 1.7f, lastRail * 3.1f, 140u) + .5f * gn(t * 4.3f, lastRail * 7.7f, 141u)) + 9.5f * in.steer - 1.5f * balV) * dt;
+        balV += ((railHelp ? 3.6f : 5.4f) * g * bal + (railHelp ? 1.3f : 2.7f) * g * (gn(t * 1.7f, lastRail * 3.1f, 140u) + .5f * gn(t * 4.3f, lastRail * 7.7f, 141u)) + 9.5f * in.steer - (railHelp ? 2.6f : 1.5f) * balV) * dt;
         bal += balV * dt;
         grindOff = grindOff * std::exp(-13 * dt);
         while (grindS >= q->L) { // on to the next piece, if it starts where this one stops
@@ -495,6 +547,11 @@ struct Sim {
         }
         flipRate = 0;
         flipN = 0;
+        if (pressDir && grind < 0) { // popped out of a press: it counts, and links
+            if (pressT > .35f)
+                pay(pressDir > 0 ? "Nose press" : "Tail press", 60 + (int)pressPts, false);
+            pressDir = 0;
+        }
         air = true;
         airT = 0;
         v = v3(std::sin(dir) * hs, up, std::cos(dir) * hs);
@@ -514,6 +571,8 @@ struct Sim {
         cur.spin = 0;
         spinRate = 0;
         grabT = 0;
+        boned = false;
+        bone = 0;
         popped = false;
         stampOn = false;
         est = estimate(p, v);
@@ -531,6 +590,8 @@ struct Sim {
         dropFlip();
         tumbleT = 1.35f;
         streak = 0;
+        chain = pressDir = 0;
+        chainT = 0;
         crashes++;
         pulse.hit = true;
         spd *= .38f;
@@ -606,8 +667,15 @@ struct Sim {
     } landed{};
     // points for a trick by name. In a race repeats wear off between gates; elsewhere each trick pays best the first time
     void pay(std::string name, int pts, bool sketchy) {
-        int worn = racing() ? std::max(1, sinceGate++) : 1 + std::min(3, done[name]++);
-        pts = std::max(1, (int)std::lround(pts * mult() / (10 * worn))) * 10;
+        int worn = racing() && !deep ? std::max(1, sinceGate++) : 1 + std::min(3, done[name]++);
+        float linked = 1;
+        if (deep) { // one trick into the next: every link is worth more, as long as the chain holds
+            chain = chainT > 0 && !sketchy ? chain + 1 : 1;
+            chainT = sketchy ? 0 : 2.6f;
+            bestChain = std::max(bestChain, chain);
+            linked = 1 + .25f * (float)std::min(8, chain - 1);
+        }
+        pts = std::max(1, (int)std::lround(pts * mult() * linked / (10 * worn))) * 10;
         score += pts;
         trickScore += pts;
         tricks++;
@@ -624,7 +692,7 @@ struct Sim {
             std::string(sketchy    ? "Sketchy  +"
                         : worn > 1 ? "Repeat  +"
                                    : "+") +
-                commas(pts),
+                commas(pts) + (chain > 1 ? "   " + std::to_string(chain) + " linked" : ""),
             sketchy || worn > 1 ? 0 : 1);
     }
     // the flight just ended, on snow or on a rail. False if it ended badly
@@ -635,21 +703,21 @@ struct Sim {
             longestAir = mx(longestAir, airT);
         }
         const auto [turned, halves, turns, front, err, ferr] = landed;
-        if (ferr > 1.05f) {
+        if (ferr > 1.05f + .45f * landHelp) {
             crash("Under-rotated");
             return false;
         }
-        if (err > 1.12f) {
+        if (err > 1.12f + .45f * landHelp) {
             crash("Caught an edge");
             return false;
         }
         static const int SP[] = {0, 250, 650, 1150, 1800, 2600, 3500, 4500, 5600}, FL[] = {0, 900, 2600, 5200};
         int pts = SP[std::min(8, halves)] + FL[std::min(3, turns)] + (front ? 100 * turns : 0);
-        std::string name = trickName(turned, halves, turns, front, grabT > .20f);
+        std::string name = deep ? trickName(turned, halves, turns, front, grabT > .20f ? hold : -1, boned) : trickName(turned, halves, turns, front, grabT > .20f);
         if (turns && halves)
             pts = pts * 5 / 4; // turning on two axes at once
         if (grabT > .20f)
-            pts += 180 + (int)(grabT * 340);
+            pts += 180 + (int)(grabT * 340) + (deep ? (hold == MELON ? 0 : hold == METHOD || hold == STALEFISH ? 160 : 80) + (boned ? 260 : 0) : 0);
         flips += turns;
         if (airT > .75f) {
             pts += (int)(airT * 130);
@@ -721,7 +789,59 @@ struct Sim {
         landed = {turned, halves, turns, front, err, ferr};
         award(false);
     }
-    void groundStep(const Input& in, float dt) {
+    // Nose and tail presses: both triggers on open snow. The board pivots on its end with left and right; hold it too long and it washes out.
+    bool pressing(const Input& in, float dt) {
+        const bool can = deep && phase == RIDE && tumbleT <= 0 && !pipe && spd > 4 && grind < 0;
+        const bool want = can && in.up > .5f && in.brake > .5f;
+        if (want && !pressDir) {
+            if (groundT < .12f && landA > .5f)
+                return false;
+            pressDir = tuckS >= brakeS ? 1 : -1; // whichever was held first is the end he leans on
+            pressT = pressPts = pressTurn = 0;
+        }
+        if (!pressDir)
+            return false;
+        if (want && pressT < 2.8f) {
+            pressT += dt;
+            pressPts += (210 + 70 * std::fabs(in.steer)) * dt;
+            const float turn = in.steer * 4.6f * sat(pressT * 4) * dt;
+            spin += turn;
+            pressTurn += turn;
+            pressS += (pressDir - pressS) * (1 - std::exp(-9 * dt));
+            chainT = mx(chainT, .4f);
+            return true;
+        }
+        const bool late = want;
+        const int halves = (int)std::lround(std::fabs(pressTurn) / PI);
+        const float err = std::fabs(std::fabs(pressTurn) - halves * PI);
+        if (pressT > .35f) {
+            static const int SP[] = {0, 180, 420, 760, 1100};
+            const char* end = pressDir > 0 ? "Nose" : "Tail";
+            presses++;
+            if (late) {
+                spd *= .72f;
+                chainT = 0;
+                say("Washed out", "Held too long", 2);
+                pulse.hit = true;
+            } else
+                pay(halves ? std::string(end) + " butter " + std::to_string(halves * 180) : std::string(end) + " press", 60 + (int)pressPts + SP[std::min(4, halves)], halves && err > .75f);
+        }
+        const float w = wrapA(spin);
+        prev.spin += w - spin;
+        cur.spin += w - spin;
+        spin = w;
+        pressDir = 0;
+        return false;
+    }
+    void groundStep(const Input& raw, float dt) {
+        Input in = raw;
+        if (pressing(raw, dt)) {
+            in.up = in.brake = 0;
+            in.steer *= .22f; // the stick turns the board under him, not his line
+        } else if (grind < 0)
+            pressS *= std::exp(-10 * dt);
+        if (chainT > 0 && !pressDir)
+            chainT = mx(0, chainT - dt);
         float gx, gz;
         W->grad(p.x, p.z, .45f, gx, gz);
         float sd = std::sin(dir), cd = std::cos(dir), sl = gx * sd + gz * cd, c = 1 / std::sqrt(1 + sl * sl),
@@ -809,7 +929,8 @@ struct Sim {
         v = v3(std::sin(dir) * hs, vg, std::cos(dir) * hs);
         height = 0;
         groundT += dt;
-        spin *= std::exp(-dt * 7);
+        if (!pressDir)
+            spin *= std::exp(-dt * 7);
         flip *= std::exp(-dt * 7);
         if (tumbleT <= 0 || spd > 2) {
             if (stampOn) {
@@ -870,6 +991,17 @@ struct Sim {
                 spinRate += mx(-26 * dt, mn(26 * dt, in.steer * 6.8f - spinRate));
             spin += spinRate * dt;
             bool g2 = in.jump && airT > .18f && ttg > .16f;
+            if (deep && g2) {
+                if (grabS <= .02f) {
+                    hold = lookOf(in);
+                    boneT = 0;
+                }
+                const bool out = grabS > .7f && (in.up > .5f || in.brake > .5f);
+                boneT += out ? dt : 0;
+                bone += ((out ? 1.f : 0.f) - bone) * (1 - std::exp(-7 * dt));
+                boned |= boneT > .35f;
+            } else
+                bone *= std::exp(-7 * dt);
             grabS = mx(0, mn(1, grabS + (g2 ? dt / .16f : -dt / .16f)));
             if (grabS > .7f)
                 grabT += dt;
@@ -1099,6 +1231,9 @@ struct Sim {
         b.ftuck = flipS;
         b.sink = sinkS;
         b.flex = flexX;
+        b.hold = (float)hold;
+        b.bone = bone;
+        b.press = pressS;
     }
     void emit(float dt) { // powder thrown by this instant
         if (rival)
@@ -1218,8 +1353,14 @@ struct Sim {
            std::fabs(in.steer) > std::fabs(steerS) || in.steer * steerS < 0
                ? 13
                : 18); // bites at once, lets go cleanly: a tap turns as far as before, only sooner
-        to(tuckS, in.brake ? 0 : in.up, 6);
-        to(brakeS, air ? 0 : in.brake, 7);
+        const bool both = deep && in.up > .5f && in.brake > .5f; // a press, not a tuck and not a stop
+        if (!both || !pressDir) {
+            to(tuckS, in.brake ? 0 : in.up, 6);
+            to(brakeS, air ? 0 : in.brake, 7);
+        } else {
+            to(tuckS, 0, 9);
+            to(brakeS, 0, 12);
+        }
         // a flip starts from a new press only: in the air, or just before the lip with the jump loaded. A key held from earlier does nothing
         auto sgn = [](float f) { return f > .5f ? 1 : f < -.5f ? -1 : 0; };
         const int tap = sgn(in.flip);

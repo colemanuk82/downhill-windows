@@ -664,6 +664,13 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
                       (1.0f + 0.30f * clamp(d2.x + d1.y + d4.x, -1.0f, 1.0f) * (1.0f - ss(0.3f, 1.5f, fp))) *
                       mix(float3(0.36f, 0.48f, 0.74f), float3(1.0f), shd),
                   col, wc);
+    float lk = length(F.lamp.zw);
+    if (lk > 0.0f) {
+        float2 h = F.lamp.zw / lk, d = P.xz - F.lamp.xy;
+        float a = dot(d, h), b = fabs(dot(d, float2(-h.y, h.x))), w = 2.0f + a * 0.45f;
+        if (a > 0.0f && a < 30.0f && b < w)
+            col += float3(0.85f, 0.76f, 0.56f) * (0.7f * F.mood.x * lk * ss(0.0f, 2.0f, a) * (1.0f - ss(6.0f, 30.0f, a)) * (1.0f - ss(w * 0.5f, w, b)));
+    }
     return float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
 }
 vertex TerO farV(uint vid [[vertex_id]], const device packed_float3* V [[buffer(1)]],
@@ -1208,6 +1215,15 @@ static float3 paintCol(int i) {
     if (i == 14) return float3(0.52f, 0.27f, 0.17f);
     if (i == 15) return float3(0.19f, 0.13f, 0.065f);
     if (i == 16) return float3(0.46f, 0.36f, 0.16f);
+    if (i == 18) return float3(0.150f, 0.075f, 0.032f); // fur: chamois, dark, winter white, fox, raven
+    if (i == 19) return float3(0.045f, 0.028f, 0.018f);
+    if (i == 20) return float3(0.62f, 0.60f, 0.54f);
+    if (i == 21) return float3(0.50f, 0.135f, 0.018f);
+    if (i == 22) return float3(0.008f, 0.009f, 0.016f);
+    if (i == 23) return float3(0.60f, 0.27f, 0.010f); // beacon, lamp, tail lamp
+    if (i == 24) return float3(0.70f, 0.68f, 0.55f);
+    if (i == 25) return float3(0.45f, 0.012f, 0.008f);
+    if (i == 26) return float3(0.23f, 0.26f, 0.29f); // galvanised
     return float3(0.030f, 0.033f, 0.042f);
 }
 // National flags. p.x runs from the hoist to the fly, p.y from the top down; each in its own proportions.
@@ -1420,6 +1436,11 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
                              : mix(float3(0.020f, 0.115f, 0.42f), float3(0.018f, 0.21f, 0.78f), act);
             S.alb = mix(float3(0.86f, 0.88f, 0.90f), dye, band);
             S.alb = mix(S.alb, S.alb * 0.45f + 0.10f, done);
+            if (F.mood.w > 0.5f) { // high contrast: yellow and black stripes, mostly yellow on one side of the course, mostly black on the other
+                float stripe = step(alt ? 0.72f : 0.28f, fract((in.uv.x + in.uv.y) * 2.0f));
+                S.alb = mix(float3(0.95f, 0.66f, 0.0f) * (0.8f + 0.2f * act), float3(0.006f, 0.006f, 0.008f), alt ? stripe : 1.0f - stripe);
+                S.alb = mix(S.alb, S.alb * 0.45f + 0.10f, done);
+            }
             if (id == next - 1.0f)
                 S.alb += float3(0.35f, 0.45f, 0.6f) * F.misc.y;
         } else {
@@ -1461,6 +1482,13 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         col += SUNC * glitter(float3(in.P.x, 0.0f, in.P.z + in.P.y), N, normalize(L - rd), fp) * 3.0f * vis;
     if (m == M_POLE && in.var > 0.9f) // a lit window
         col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);
+    if (m == M_CROWD || m == M_PAINT) { // things on the move that shine for themselves
+        int c = int(round(in.var * 255.0f));
+        if (c == 23)
+            col += float3(5.0f, 2.1f, 0.10f) * (max(1.0f, 0.6f * F.mood.x) * step(0.55f, fract(F.camP.w * 1.6f)));
+        else if (c == 24 || c == 25)
+            col += S.alb * (F.mood.x > 1.0f ? 3.5f * F.mood.x : 0.7f);
+    }
     PropO o;
     o.color = float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
     o.mask = mask;
@@ -1472,6 +1500,77 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         o.m = float4(motion(in.was - F.pP.xyz, n, F), in.pos.z, 1.0f);
     }
 #endif
+    return o;
+}
+// ---- life: chairs, animals, people, machines (Life.h). One vertex shader poses them all and treeF lights them
+static float3 lifeTurn(float3 v, float yaw, float pitch, float roll) {
+    float c = cos(roll), s = sin(roll);
+    v = float3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+    c = cos(pitch);
+    s = sin(pitch);
+    v = float3(v.x, v.y * c + v.z * s, v.z * c - v.y * s);
+    c = cos(yaw);
+    s = sin(yaw);
+    return float3(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+}
+static float3 lifeAbout(float3 v, float3 o, int axis, float an) { // turned about an axis through o: 0 x, 1 y, 2 z
+    float3 d = v - o;
+    float c = cos(an), s = sin(an);
+    if (axis == 0)
+        d = float3(d.x, d.y * c - d.z * s, d.y * s + d.z * c);
+    else if (axis == 1)
+        d = float3(d.x * c + d.z * s, d.y, d.z * c - d.x * s);
+    else
+        d = float3(d.x * c - d.y * s, d.x * s + d.y * c, d.z);
+    return o + d;
+}
+static float3 lifeLimb(float3 p, uint kind, float2 pv, float phase, float amp, float pose) {
+    float side = p.x < 0.0f ? -1.0f : 1.0f;
+    if (kind == 1u || kind == 2u) { // wings; the hand (2) lags the arm
+        if (kind == 2u)
+            p = lifeAbout(p, float3(side * pv.y, pv.x, 0.0f), 2, side * sin(phase - 1.1f) * amp * 0.7f);
+        return lifeAbout(p, float3(0.0f, pv.x, 0.0f), 2, side * (sin(phase) * amp + pose));
+    }
+    if (kind == 3u || kind == 4u)
+        return lifeAbout(p, float3(0.0f, pv.x, pv.y), 0, sin(phase + (kind == 4u ? 3.14159f : 0.0f)) * amp);
+    if (kind == 5u || kind == 6u)
+        return lifeAbout(p, float3(0.0f, pv.x, pv.y), 0, pose);
+    if (kind == 7u)
+        return lifeAbout(p, float3(0.0f, pv.x, pv.y), 1, phase);
+    if (kind == 8u)
+        return lifeAbout(p, float3(0.0f, pv.x, pv.y), 0, phase);
+    return p;
+}
+vertex TreO lifeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]],
+                  const device Vtx* V [[buffer(1)]], const device LInst* I [[buffer(2)]]) {
+    Vtx v = V[vid];
+    LInst t = I[iid];
+    float3 p = float3(v.p), n = octN(v.n);
+    uint kind = v.m.w;
+    float2 pv = float2(v.uv) / 65535.0f * 16.0f - 8.0f;
+    float3 q = lifeLimb(p, kind, pv, t.r.w, t.a.x, t.a.y), qn = lifeLimb(p + n * 0.02f, kind, pv, t.r.w, t.a.x, t.a.y) - q;
+    TreO o;
+    bool moving = t.s.w >= 0.0f;
+    o.mat = moving ? uint(M_CROWD) : uint(v.m.x);
+    o.N = normalize(lifeTurn(moving ? qn : n, t.r.x, t.r.y, t.r.z) + 1e-6f);
+    float3 P = lifeTurn(q * t.p.w, t.r.x, t.r.y, t.r.z) + t.p.xyz;
+#ifdef TEMPORAL
+    o.was = lifeTurn(lifeLimb(p, kind, pv, t.s.z, t.a.w, t.a.z) * t.p.w, t.q.w, t.s.x, t.s.y) + t.q.xyz;
+#endif
+    uint code = uint(v.m.y);
+    if (code >= 200u) { // clothes and kit in whatever colours this one bought
+        uint h = hashu(uint(max(t.s.w, 0.0f) * 60000.0f) * 31u + code);
+        uint pick = h % 10u;
+        uint col = code >= 220u ? (pick < 5u ? pick + 1u : pick + 5u) : code >= 210u ? (pick < 4u ? 12u : pick < 7u ? 13u : pick < 9u ? 9u : 11u) : pick < 8u ? pick : pick + 2u;
+        o.var = float(col) / 255.0f;
+    } else
+        o.var = float(code) / 255.0f;
+    o.P = P;
+    o.q = q;
+    o.uv = float2(0.5f, 0.5f);
+    o.ao = float(v.m.z) / 255.0f;
+    o.inst = float4(0.0f, 1.0f, 0.0f, 1.0f);
+    o.pos = proj(P, F);
     return o;
 }
 // ---- portraits: every variety of tree, drawn at launch from its finest mesh on eight bearings. Beyond the first few rows the forest is

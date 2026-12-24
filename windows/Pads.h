@@ -40,7 +40,7 @@ struct SonyPad {
         static const unsigned HAT[9] = {K::Up, K::Up | K::Right, K::Right, K::Right | K::Down, K::Down, K::Down | K::Left, K::Left, K::Left | K::Up, 0};
         out.keys = HAT[std::min<int>(press[0] & 15, 8)] | (press[0] & 0x10 ? K::Watch : 0u) | (press[0] & 0x20 ? K::Jump : 0u) |
                    (press[0] & 0x40 ? K::Back : 0u) | (press[0] & 0x80 ? K::Save : 0u) | (press[1] & 0x01 ? K::Backflip : 0u) |
-                   (press[1] & 0x02 ? K::Frontflip : 0u) | (press[1] & 0x20 ? K::Menu : 0u);
+                   (press[1] & 0x02 ? K::Frontflip : 0u) | (press[1] & 0x20 ? K::Menu : 0u) | (press[1] & 0x10 ? K::View : 0u);
         return true;
     }
 };
@@ -55,6 +55,7 @@ struct Pads {
     bool sonySense = false;
     PadReport last;
     double look = 0, still = 0;
+    float strength = 1; // vibration, 0 to 1
     void open(HWND w) {
         HMODULE m = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!m)
@@ -75,7 +76,7 @@ struct Pads {
                 on(XINPUT_GAMEPAD_X, K::Watch) | on(XINPUT_GAMEPAD_Y, K::Save) | on(XINPUT_GAMEPAD_A, K::Jump) | on(XINPUT_GAMEPAD_B, K::Back) |
                     on(XINPUT_GAMEPAD_START, K::Menu) | on(XINPUT_GAMEPAD_LEFT_SHOULDER, K::Backflip) | on(XINPUT_GAMEPAD_RIGHT_SHOULDER, K::Frontflip) |
                     on(XINPUT_GAMEPAD_DPAD_LEFT, K::Left) | on(XINPUT_GAMEPAD_DPAD_RIGHT, K::Right) | on(XINPUT_GAMEPAD_DPAD_UP, K::Up) |
-                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down)};
+                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down) | on(XINPUT_GAMEPAD_BACK, K::View)};
     }
     enum Change { SAME, LOST, FOUND };
     Change poll(double t) {
@@ -107,7 +108,7 @@ struct Pads {
     void rumble(float low, float high, double until) {
         if (!set || slot < 0)
             return;
-        XINPUT_VIBRATION v{(WORD)(low * 65535), (WORD)(high * 65535)};
+        XINPUT_VIBRATION v{(WORD)(low * strength * 65535), (WORD)(high * strength * 65535)};
         set((DWORD)slot, &v);
         still = low > 0 || high > 0 ? until : 0;
     }

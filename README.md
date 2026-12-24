@@ -44,6 +44,9 @@ What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk8
 - rails, grinds with balance, a superpipe and six designed maps
 - racing against five rivals, slalom, time trials, practice, freeride and an eight-event tour
 - snow that keeps the shape of every turn and landing, and four kinds of it
+- named grabs, presses, linked tricks, goals and hidden snowmen on every mountain
+- an options menu, photo mode, a choice of light, and music from a folder of your own
+- life on the mountain: a chairlift, animals, birds, people, a groomer at dusk
 - safety netting, piste markers, national flags and a crowd at the finish
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
@@ -73,6 +76,10 @@ Everything is open from the start. Nothing has to be unlocked.
 **The rivals** are Mika, Yuna, Bastien, Dax and Ingrid. Each has their own colours and their own strengths, and they carve, jump and leave tracks in the same snow as you. They come in three strengths: cruising, quick and fierce.
 
 **The snow** can be natural, fresh powder, icy hardpack or spring slush. Each rides, looks and marks differently. Turns cut a furrow, braking ploughs one, and a landing leaves a crater.
+
+**The light** can be the mountain's own, daylight, golden hour, dusk or moonlight. Press **B** on the title screen.
+
+**Goals.** Every mountain has five things to do on a score run, in practice or freeride: a speed, a jump, a trick, a long grind, a run without a fall. The pause screen lists them. On most, one of the five is to find five snowmen hidden beside the run. The numbers are measured for each mountain, like the medals.
 
 **Medals** are measured, not typed in: the game rides each run itself, in the snow you picked, and sets gold, silver and bronze from that. So a track you add gets fair ones too.
 
@@ -111,9 +118,33 @@ Six designed maps, set in the same scanned mountains, with rails, boxes, logs, b
 | --- | --- |
 | ![A log ride in low golden sun.](docs/amberwood.jpg) | ![A striped box in a park among the trees.](docs/scrapyard.jpg) |
 
+## Life on the mountain
+
+A chairlift runs beside most of the runs. Hares, foxes, chamois and ibex graze off the piste and bolt if you come close. Choughs and an eagle circle, people watch from behind the nets, and there are other skiers, a photographer at the biggest jump, a groomer at work, snow guns, paragliders, a balloon and a rescue helicopter. Trees let go of their snow as you pass.
+
+| ![A chairlift with riders, over snowy firs.](docs/lift.jpg) | ![Chamois grazing at the edge of the forest.](docs/chamois.jpg) |
+| --- | --- |
+| ![A snowman in a blue hat and a scarf.](docs/snowman.jpg) | ![The sound page of the options.](docs/options.jpg) |
+
 ### Grinding
 
 Jump on to anything long and narrow, or ride straight on where it starts low. Then **balance with left and right**: the marker drifts, faster the longer you stay on, and you fall if it reaches either end. Land with the board turned sideways, or with brake held, to slide instead of grind. That is harder and pays more. Hold jump and let go to hop off. Longer grinds pay more, and in the parks each clean trick raises the multiplier. A repeat is worth less.
+
+### Grabs, presses and linked tricks
+
+Hold jump again in the air to grab. **The direction held as the grab starts picks which one**, and holding on bones it out for more points.
+
+| Held | Grab |
+| --- | --- |
+| Nothing | Melon |
+| Left or right | Indy |
+| Tuck | Nose grab |
+| Brake | Tail grab |
+| Tuck and brake | Method |
+| Brake and a side | Stalefish |
+| Tuck and a side | Mute |
+
+On the snow, hold **tuck and brake together** to press on the tail, and steer to butter it round. Do not hold it too long. A press also keeps a chain going: land clean, press, hop into the next trick, and every link is worth more.
 
 ### In the pipe
 
@@ -122,6 +153,20 @@ Steer up a wall and the lip throws you up and back on to the same wall. Spin, fl
 ## Play on Windows
 
 You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, **up and down** change the mode and **left and right** the mountain. **C** changes the snow and **V** the rivals.
+
+## Options
+
+Press **O** on the title or pause screen, or **View** on a controller. Five pages: display, sound, ride, controls and accessibility. Every key can be changed. There are separate volumes for effects, crowd and music, help with landings and rails for anyone who wants it, camera distance and shake, HUD size, high-contrast gates and fewer flashes.
+
+## Music
+
+Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Files in `music\menu` play on the title screen. **N** skips a song. The music thins out in big air and comes back as you land. Saved replays have no music in them.
+
+No songs are in this repository, because Pixabay's license lets anyone use its music in a game but not pass the files on by themselves. The game was put together with these, all free from [Pixabay](https://pixabay.com/music/): [the list](windows/MUSIC.md).
+
+## Photo mode
+
+Press **F** while riding or paused. Fly the camera, zoom and tilt it, then **Return** saves a PNG without letters in `Pictures\Downhill`.
 
 ## Build and play on a Mac
 
@@ -173,6 +218,10 @@ Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It appl
 | Ride again from results | Return | A | Cross |
 | Mark a spot, in practice and freeride | Q | B | Circle |
 | Back to the mark | T | Y | Triangle |
+| Press on the snow | Tuck and brake | RT + LT | R2 + L2 |
+| Photo mode | F | From the pause menu | From the pause menu |
+| Options, from title or pause | O | View | Create |
+| Skip a song | N | | |
 | Main menu, from pause or results | Home | B, from results | Circle, from results |
 
 Tap a flip button for one rotation. Hold it on a big drop to go around again. **R** restarts the run, **M** toggles sound and **Control + Command + F** toggles full screen.

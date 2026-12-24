@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <vector>
 #include "Shared.metal"
@@ -183,6 +184,7 @@ enum CourseMode { MODE_RACE, MODE_PARK, MODE_PIPE, MODE_AIR };
 // Everything that makes one course. Halden is written here. The others are surveyed mountains, read from courses/NAME.course (text) and
 // courses/NAME.dhc (heights, range, trees); windows/tools/bake_course.py makes both.
 struct Course {
+    int asMade = -1; // the light the map was made with, once the player has asked for another
     int light = 0; // 0 day, 1 golden hour, 2 dusk, 3 moonlight
     std::string level = "Medium", id = "halden", name = "Halden East Face", place = "Invented, in the spirit of the high Alps";
     float finish = 1424.0f, end = 1500.0f;
@@ -448,6 +450,14 @@ static F4 snowToday(F4 s) { // loose, ice, groomed, depth
 
 struct World;
 static void planScenery(World&); // Scenery.h
+struct Mesh;
+static void (*hideThings)(World&) = nullptr;                    // Goals.h: where the snowmen stand
+static void (*buildThings)(Mesh&, const World&) = nullptr;
+struct Life;                     // Life.h
+struct Tree;
+static void planLift(World&);
+static void planLife(World&);
+static void clearLift(const World&, std::vector<Tree>&);
 struct World {
     struct Net { // safety netting along the outside of a bend: its posts, and which side of the line (+1: +x)
         std::vector<V3> p;
@@ -459,8 +469,10 @@ struct World {
     };
     std::vector<Net> nets;
     std::vector<Spot> crowd;
+    std::shared_ptr<Life> life; // everything else that moves (Life.h)
     std::vector<V3> crowdAt; // a few centres of the crowd, for the noise it makes
     int crowdN = 0;
+    std::vector<F4> men; // snowmen to find: where, and which way each looks
     Geo G;
     std::vector<float> T, MAP, C, AO, DYE;
     std::vector<Tree> nearT, farT, rocks;
@@ -812,6 +824,8 @@ struct World {
             if (clear)
                 addTree(placed, Q, x, zz, var, s);
         }
+        planLift(*this); // no timber under the chairlift
+        clearLift(*this, nearT);
         // colliders
         for (auto& t : nearT)
             obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
@@ -852,6 +866,8 @@ struct World {
         for (auto& t : rocks)
             stamp(t.x, t.z, t.s * 1.25f, .14f * t.s, .34f);
         planScenery(*this);
+        if (hideThings)
+            hideThings(*this);
     }
     void plantFar() { // forests over the rest of our mountain
         const float cell = 6.9f;
@@ -932,6 +948,7 @@ struct World {
                     deep.push_back({x, H(x, zz) - .22f, zz, yaw, s, 0, 0, TREE_H[var] * s, var});
             }
         farT.insert(farT.end(), deep.begin(), deep.end());
+        clearLift(*this, farT);
         std::sort(farT.begin(), farT.end(),
                   [](const Tree& a, const Tree& b) { return a.z < b.z; }); // nearest first when looking down the run
     }
@@ -1434,6 +1451,7 @@ static Mesh makeRock(uint seed, int nu, int nv) {
 }
 
 #include "Scenery.h"
+#include "Life.h"
 
 // gates, lip markers and the finish, in world space
 enum PropPart { PROP_FIXED, PROP_GATES, PROP_POLES, PROP_ALL }; // the course gates and the slalom are drawn or left out by the mode
@@ -1654,6 +1672,8 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
         cloth(a, b, 4.5f, 6.2f, 30, 4, M_BANNER, 0, .4f);
     }
     buildScenery(m, W);
+    if (buildThings)
+        buildThings(m, W);
     return m;
 }
 

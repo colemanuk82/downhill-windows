@@ -26,6 +26,13 @@
 #include <memory>
 #include <thread>
 
+// Recorded music mixed in after the effects (windows/Music.h). Both calls come from the audio thread.
+struct SnowMusic {
+    virtual ~SnowMusic() = default;
+    virtual void control(float duck) noexcept = 0;    // every 32 frames; duck 0..1 gain for beeps, chimes and cheers
+    virtual void tick(float& l, float& r) noexcept = 0; // one 48 kHz frame at unit volume
+};
+
 namespace snowaudio_detail {
 
 constexpr double kRate = 48000.;
@@ -1198,7 +1205,144 @@ struct Master {
     }
 };
 
+// ------------------------------------------------------- life on the mountain
+
+// A chairlift's hum and clatter, choughs and ravens, and something with an engine a long way off.
+struct Ambience {
+    struct Call {
+        double wait = 0., age = 0., span = 0., phase = 0., from = 0., to = 0., gain = 0.;
+        bool raven = false, active = false;
+    };
+    Rng r{0x44d1a8f7u};
+    Drift sway{r, .21}, gust{r, .9};
+    Band drone{180., 1.3}, rumble{85., 1.1}, wash{420., .8};
+    Svf throat;
+    std::array<Resonator, 3> wheel;
+    std::array<Call, 5> calls;
+    One air;
+    Glide lift, liftSide, birds, birdSide, machine, machineSide;
+    double hum = 0., hum2 = 0., engine = 0., blade = 0., clack = .4, amp = 0.;
+    int left = 0;
+    const double gAir = pole(1400.);
+    Ambience() {
+        wheel[0].set(612., .018);
+        wheel[1].set(940., .012);
+        wheel[2].set(1730., .007);
+        throat.tune(1150., 2.2);
+    }
+    void control(double l, double lp, double b, double bp, double m, double mp) {
+        lift.target = l;
+        liftSide.target = .85 * lp;
+        birds.target = b;
+        birdSide.target = .85 * bp;
+        machine.target = m;
+        machineSide.target = .85 * mp;
+        // Calls come in twos and threes.
+        if (b > 1e-4 && r.next() < kStep * .22) {
+            const bool raven = r.next() < .3;
+            const int n = 1 + int(r.next() * (raven ? 2.5 : 3.5));
+            double wait = 0.;
+            const double f = raven ? r.range(430., 560.) : r.range(2100., 2900.);
+            for (int i = 0; i < n; ++i)
+                for (Call& c : calls)
+                    if (!c.active) {
+                        c = Call{};
+                        c.raven = raven;
+                        c.wait = wait;
+                        c.span = raven ? r.range(.17, .27) : r.range(.09, .19);
+                        c.from = f * r.range(.94, 1.06);
+                        c.to = raven ? c.from * .82 : c.from * r.range(1.18, 1.5);
+                        c.gain = r.range(.6, 1.);
+                        c.active = true;
+                        wait += c.span + r.range(.06, .3);
+                        break;
+                    }
+        }
+    }
+    bool sounding() const {
+        for (const Glide* g : {&lift, &birds, &machine})
+            if (g->target > 1e-5 || g->y > 1e-5)
+                return true;
+        return false;
+    }
+    Stereo tick() {
+        const double l = lift.tick(), lp = liftSide.tick(), b = birds.tick(), bp = birdSide.tick();
+        const double m = machine.tick(), mp = machineSide.tick();
+        const double u = sway.tick(r), w = gust.tick(r);
+        Stereo sum;
+        if (l > 1e-5) {
+            hum += 98.6 * kDt;
+            hum -= std::floor(hum);
+            hum2 += 147.3 * kDt;
+            hum2 -= std::floor(hum2);
+            // Each tower: a run of sheave wheels knocking, then quiet.
+            double hit = 0.;
+            if ((clack -= kDt) <= 0.) {
+                if (left <= 0)
+                    left = 4 + int(r.next() * 5.), amp = r.range(.5, 1.);
+                hit = amp * r.range(.6, 1.) * (r.next() < .5 ? 1. : -1.);
+                clack = --left > 0 ? r.range(.075, .12) : r.range(.7, 2.1);
+            }
+            const double motor = .5 * std::sin(kTau * hum) + .28 * std::sin(kTau * hum2) +
+                                 .16 * std::sin(2. * kTau * hum) + .22 * drone(r.noise());
+            const double knock = wheel[0](hit) + .7 * wheel[1](hit) + .4 * wheel[2](hit);
+            sum += pan((motor * .016 * (1. + .2 * u) + knock * .022) * l, lp);
+        }
+        {
+            double chirp = 0.;
+            for (Call& c : calls) {
+                if (!c.active)
+                    continue;
+                if (c.wait > 0.) {
+                    c.wait -= kDt;
+                    continue;
+                }
+                const double q = c.age / c.span;
+                c.age += kDt;
+                if (q >= 1.) {
+                    c.active = false;
+                    continue;
+                }
+                const double e = fade(q, 0., .14) * fade(q, 1., .55) * c.gain;
+                c.phase += mix(c.from, c.to, ease(q * 1.4)) * (1. + (c.raven ? .02 : .035) * std::sin(kTau * 31. * c.age)) * kDt;
+                c.phase -= std::floor(c.phase);
+                if (c.raven) // a rough croak
+                    chirp += throat.band((2. * c.phase - 1. + .5 * r.bipolar()) *
+                                         (.6 + .4 * std::sin(kTau * 68. * c.age))) * e * .06;
+                else
+                    chirp += (std::sin(kTau * c.phase) + .25 * std::sin(2. * kTau * c.phase)) * e * .03;
+            }
+            sum += pan(air.low(chirp, gAir * 3.) * b, bp);
+        }
+        if (m > 1e-5) {
+            engine += (43. + 1.5 * u) * kDt;
+            engine -= std::floor(engine);
+            blade += (10.8 + .25 * w) * kDt;
+            blade -= std::floor(blade);
+            const double beat = .5 + .5 * std::cos(kTau * blade);
+            const double x = .45 * std::sin(kTau * engine) + .2 * std::sin(2. * kTau * engine) +
+                             .55 * rumble(r.noise()) + .18 * wash(r.noise());
+            sum += pan(x * (.3 + .7 * beat * beat * beat) * (1. + .25 * u) * m * .04, mp);
+        }
+        return sum;
+    }
+};
+
 // ---------------------------------------------------------- shared control
+
+// A volume that glides, and is exactly 1 for as long as nobody turns it.
+struct Fader {
+    double y, target;
+    explicit Fader(double v = 1.) : y(v), target(v) {}
+    double tick() {
+        if (y != target) {
+            y += (target - y) * .0025;
+            if (std::fabs(target - y) < 1e-5)
+                y = target;
+        }
+        return y;
+    }
+};
 
 enum class Cue : uint8_t { landing, hit, gate, finish, cheer, beep, chime };
 struct Message {
@@ -1211,6 +1355,9 @@ struct Controls {
     std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
+    std::atomic<float> volMaster{1.f}, volEffects{1.f}, volMusic{.6f}, volCrowd{1.f};
+    std::atomic<float> lift{0.f}, liftPan{0.f}, birds{0.f}, birdPan{0.f}, machine{0.f}, machinePan{0.f};
+    std::atomic<SnowMusic*> music{nullptr};
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
                   "lock-free atomics required");
 
@@ -1277,6 +1424,11 @@ class Engine {
     Crowd crowd;
     Rival rival;
     Signals signals;
+    Ambience ambience;
+    SnowMusic* music = nullptr;
+    Fader volMaster, volEffects, volCrowd, volMusic{.36};
+    double finishAt = -10., duck = 1., limit = 0.;
+    double liftL = 0., liftS = 0., birdL = 0., birdS = 0., machineL = 0., machineS = 0.;
     double crowdLevel = 0., crowdSide = 0., crowdSlow = 0., rivalLevel = 0., rivalSide = 0., rivalCut = 0.;
     double cheerAge = 10., cheerStrength = 0., cheerHeard = 0.;
     double live = 0., liveTo = 0., awake = 0., awakeTo = 0., now = 0.;
@@ -1379,6 +1531,7 @@ class Engine {
             gateIndex = (gateIndex + 1) % 5;
             break;
         case Cue::finish:
+            finishAt = now;
             voice(blooms).start(r.bits(), 146.832, true);
             cloud(.12, 1.3, 90., .035, 2600., 11500., -.2, .2, .95, .7);
             gateIndex = 0;
@@ -1540,6 +1693,37 @@ class Engine {
         rivalSide += (double(controls.rivalPan.load(relaxed)) - rivalSide) * lag(.08);
         rivalCut += (double(controls.rivalCut.load(relaxed)) - rivalCut) * lag(.05);
         rival.control((rivalLevel > 1e-4 ? rivalLevel : 0.) * live, rivalSide, rivalCut);
+
+        const auto follow1 = [relaxed](double& x, const std::atomic<float>& a, double k) {
+            x += (double(a.load(relaxed)) - x) * k;
+        };
+        follow1(liftL, controls.lift, lag(.2));
+        follow1(liftS, controls.liftPan, lag(.1));
+        follow1(birdL, controls.birds, lag(.2));
+        follow1(birdS, controls.birdPan, lag(.1));
+        follow1(machineL, controls.machine, lag(.3));
+        follow1(machineS, controls.machinePan, lag(.15));
+        const auto heard = [this](double x) { return (x > 1e-4 ? x : 0.) * live; };
+        ambience.control(heard(liftL), liftS, heard(birdL), birdS, heard(machineL), machineS);
+
+        // Perceptual curve: the square of the slider.
+        volMaster.target = sq(controls.volMaster.load(relaxed));
+        volEffects.target = sq(controls.volEffects.load(relaxed));
+        volCrowd.target = sq(controls.volCrowd.load(relaxed));
+        volMusic.target = sq(controls.volMusic.load(relaxed));
+
+        // Music stands aside for the countdown, the finish, medals and the crowd.
+        double under = 1. - .45 * std::min(1., shout);
+        if (now - beepAsked < 1.1)
+            under = std::min(under, .55);
+        if (now - chimeAsked < 1.7)
+            under = std::min(under, .5);
+        if (now - finishAt < 2.5)
+            under = std::min(under, .55);
+        duck += (under - duck) * lag(under < duck ? .05 : .5);
+        music = controls.music.load(std::memory_order_acquire);
+        if (music)
+            music->control(float(duck));
     }
 
     Stereo sample() {
@@ -1578,12 +1762,32 @@ class Engine {
 
         live = bound(live + (liveTo > live ? 1. : -1.) * (liveTo == live ? 0. : 1. / (.03 * kRate)), 0., 1.);
         awake = bound(awake + (awakeTo > awake ? 1. : -1.) * (awakeTo == awake ? 0. : 1. / (.03 * kRate)), 0., 1.);
-        mixdown += crowd.tick() + rival.tick() + signals.tick() * awake;
+        if (ambience.sounding())
+            mixdown += ambience.tick();
+        const double fx = volEffects.tick(), people = volCrowd.tick();
+        mixdown = mixdown * fx;
+        mixdown += crowd.tick() * people + rival.tick() * fx + signals.tick() * (awake * fx);
 
         // Linear ramps reach exact digital silence in 20 ms.
         output = bound(output + (outputOn ? 1. : -1.) / (.02 * kRate), 0., 1.);
         wake = std::min(1., wake + 1. / (.45 * kRate));
-        return master.tick(mixdown) * (ease(output) * ease(wake));
+        const double shown = ease(output) * ease(wake), all = volMaster.tick(), tunes = volMusic.tick();
+        Stereo y = master.tick(mixdown) * shown * all;
+        if (music) {
+            float l = 0.f, r_ = 0.f;
+            music->tick(l, r_);
+            const double k = tunes * all * shown;
+            if (l != 0.f || r_ != 0.f) { // silence leaves the sound as it was, bit for bit
+                y.l += l * k;
+                y.r += r_ * k;
+            }
+            // A safety net over the sum: nothing at all below 0.9 of full scale.
+            const double top = std::max(std::fabs(y.l), std::fabs(y.r));
+            limit = std::max(top, limit * (1. - 1. / (.2 * kRate)));
+            if (limit > .9)
+                y = y * (.9 / limit);
+        }
+        return y;
     }
 };
 
@@ -1639,6 +1843,26 @@ class SnowAudio {
         engine_->controls.rival.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
         engine_->controls.rivalPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
         engine_->controls.rivalCut.store(clean(cut, 0.f, 1.f), std::memory_order_relaxed);
+    }
+    // Volume controls, each 0..1.
+    void volumes(float master, float effects, float music, float crowd) {
+        auto& c = engine_->controls;
+        c.volMaster.store(clean(master, 0.f, 1.f), std::memory_order_relaxed);
+        c.volEffects.store(clean(effects, 0.f, 1.f), std::memory_order_relaxed);
+        c.volMusic.store(clean(music, 0.f, 1.f), std::memory_order_relaxed);
+        c.volCrowd.store(clean(crowd, 0.f, 1.f), std::memory_order_relaxed);
+    }
+    // The music to mix in, or nullptr. It must outlive this device (or stop() first).
+    void soundtrack(SnowMusic* music) { engine_->controls.music.store(music, std::memory_order_release); }
+    // Chairlift, birds and a distant engine: nearness 0..1 and side -1..1 for each.
+    void ambience(float lift, float liftPan, float birds, float birdPan, float machine, float machinePan) {
+        auto& c = engine_->controls;
+        c.lift.store(clean(lift, 0.f, 1.f), std::memory_order_relaxed);
+        c.liftPan.store(clean(liftPan, -1.f, 1.f), std::memory_order_relaxed);
+        c.birds.store(clean(birds, 0.f, 1.f), std::memory_order_relaxed);
+        c.birdPan.store(clean(birdPan, -1.f, 1.f), std::memory_order_relaxed);
+        c.machine.store(clean(machine, 0.f, 1.f), std::memory_order_relaxed);
+        c.machinePan.store(clean(machinePan, -1.f, 1.f), std::memory_order_relaxed);
     }
     // The crowd erupts. Above 1 it is heard however far away they are.
     void cheer(float strength) {

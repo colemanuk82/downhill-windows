@@ -1,6 +1,6 @@
 # Roadmap: from a downhill run to a full snowboarding game
 
-What is in already: seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
+What is in already: seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
 
 What is still missing next to the games people remember, in the order it pays off. Sizes: S a contained change, M a new system or screen, L several systems or a lot of content.
 
@@ -8,9 +8,6 @@ What is still missing next to the games people remember, in the order it pays of
 
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
-| Named grabs and tweaks | A direction with the grab picks indy, melon, method, stalefish, nose, tail; holding on bones it out | SSX Tricky | M | six rider poses, trick names |
-| Presses and butters | Nose and tail presses on snow, boxes and rails, spun out of | SSX 3, Amped 2 | M | the balance meter, off rails |
-| Combo chain | Presses and grinds hold a chain open from jump to jump; variety pays, repeats do not | SSX 3 | S | presses |
 | Switch riding | Landing backwards counts, and riding away switch is worth more | 1080, Amped | S | rider pose |
 | Handplants | A hand on the lip of the pipe, held for points | SSX 3 | M | pipe lip, balance |
 | Trick meter | Clean tricks fill it; spend it on speed, or on one big signature move | SSX Tricky | M | grabs, chain |
@@ -21,10 +18,7 @@ What is still missing next to the games people remember, in the order it pays of
 |---|---|---|---|---|
 | Riders and boards | Pick a rider and one of six boards: speed, edge, float, pop | Cool Boarders, 1080 | M | sim factors, the suit colours that are there |
 | Lessons | Ten short ones, from first carve to a held grind, on Halden | Shredders (wished for more) | S | practice mode |
-| Hill goals | Five to a mountain: clear this gap, grind that log, pass three riders | SSX 3, Amped | M | markers |
-| Snowmen and gaps | Hidden things to find and named gaps to clear | Amped 2 | S | goals list |
 | Photographer | A cameraman stands by a jump and calls for a trick | Amped 2, Stoked | M | trick names, a crowd figure |
-| Photo mode | Stop the replay, move the lens, save a PNG | Riders Republic | S | replay camera |
 
 ## 3. A living mountain
 
@@ -32,10 +26,9 @@ What is still missing next to the games people remember, in the order it pays of
 |---|---|---|---|---|
 | Models and textures loader | Real props in place of generated ones: see below | | M | glTF reader, texture compression, levels of detail |
 | Weather | Snow, cloud and wind that come in during a run and change the snow under you | Stoked | M | snow conditions, fog |
+| A radio host | Someone who calls the event over the music | SSX 3 | M | recorded lines |
 | Grudges | A rival you knock down comes looking for you | SSX Tricky | M | rivals |
-| Lift and groomer | A chairlift running overhead, a groomer working at dusk | 1080 | M | loader, or built in code |
 | Choose your drop | A map of the mountain; pick where the helicopter leaves you | Steep, Stoked | M | freeride |
-| Music and a radio host | Your own music folder first; a host who calls the event later | SSX 3 | S, then M | audio decoder |
 
 ## 4. Big pieces
 
@@ -66,9 +59,9 @@ First step of the loader: snow_02, two rocks, a stump, a log and a crate, to see
 
 ## Suggested order
 
-1. Named grabs, presses, combo chain and switch. The biggest change to how the game feels, and no new assets.
+1. Switch riding, handplants and the trick meter, on top of the grabs and presses.
 2. The model loader with the first six Poly Haven assets.
-3. Riders and boards, lessons, photo mode.
-4. Hill goals, snowmen, photographer, weather.
-5. Lift and groomer, choose your drop, music folder, grudges.
+3. Riders and boards, lessons.
+4. Photographer, weather, grudges.
+5. Choose your drop, a radio host.
 6. Split screen, then avalanche.

@@ -1,0 +1,6 @@
+Audio decoders used by windows/Music.h, unmodified. Each file carries its full licence at its end.
+
+dr_mp3.h 0.7.5, dr_wav.h 0.14.7, dr_flac.h 0.13.5 - David Reid (mackron), https://github.com/mackron/dr_libs
+    Public domain (unlicense.org) or MIT No Attribution, at your choice.
+stb_vorbis.c 1.25 - Sean Barrett and contributors, https://github.com/nothings/stb
+    Public domain (unlicense.org) or MIT, at your choice.

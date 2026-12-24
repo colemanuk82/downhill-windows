@@ -107,11 +107,14 @@ struct Governor {
 struct Renderer {
     MTLCommandQueue queue;
     std::string err;
+    static const int UIMAX = 4096;
+    float gain = 1, vignette = 1, shutter = 1; // the player's brightness, corners and motion blur, as designed at 1
+    bool contrast = false, calm = false;       // yellow and black gates; no gate flash
     World* W = nullptr;
     FrameU base;
     V3 sun, sunF;
     struct Pipes {
-        MTLRenderPipelineState ter, far, sky, tree, imp, rider, grain, flake, puff, fin;
+        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, puff, fin;
         MTLComputePipelineState pow, light, shaft;
     } pipe[3]; // full, lite, temporal
     MTLRenderPipelineState pUp, pUI, pTreeSh, pTerSh, pImpB, pShade;
@@ -146,8 +149,12 @@ struct Renderer {
     }; // the last bucket holds portraits, which have no mesh
     static const int COLS = 2048, ROWS = 720, SECT = 32, RINGN = 3, MAXSPLAT = 170000, MAXGRAIN = 28000, FLAKES = 1500;
     struct Slot {
-        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff;
+        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff, life;
     } slot[RINGN];
+    // Life.h keeps its meshes and instances apart from the timber's: one buffer of each, and a range per shape
+    static const int MAXLIFE = 1024;
+    MTLBuffer bLV, bLI, bLiftI;
+    MR lifeMr[LM_N];
     int ring = 0;
     size_t instCap = 0;
     struct Targets {
@@ -229,7 +236,7 @@ struct Renderer {
         o.clampDepth = o.bias = dep == MTLPixelFormatDepth16Unorm; // the sun maps
         if (lite == 2 && dep == F_DEP) { // the temporal scene pass carries the rider's motion beside the colour
             o.color.push_back(MTLPixelFormatRGBA32Float);
-            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") ? 1 : 2; // and that of flags and crowd
+            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") ? 1 : 2; // and that of flags, crowd and Life.h
             o.samples = 1;
             o.coverage = false;
         }
@@ -296,6 +303,7 @@ struct Renderer {
             jobs.push_back([=, this] { p->shaft = kern("shafts", v); });
             jobs.push_back([=, this] { p->rider = rend("riderV", "riderF", F_HDR, F_DEP, ms, 0, true, v); });
             jobs.push_back([=, this] { p->tree = rend("treeV", "treeF", F_HDR, F_DEP, ms, 0, false, v); });
+            jobs.push_back([=, this] { p->life = rend("lifeV", "treeF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->ter = rend("terrainV", "terrainF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->far = rend("farV", "farF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->sky = rend("skyV", "skyF", F_HDR, F_DEP, ms, 0, false, v); });
@@ -475,6 +483,22 @@ struct Renderer {
         }
         bMV = buf(av.data(), nv * sizeof(MV));
         bMI = buf(ai.data(), ni * 4);
+        {
+            std::vector<MV> lv;
+            std::vector<uint32_t> li;
+            for (int k = 0; k < LM_N; k++) {
+                const Mesh& m = W->life->mesh[k];
+                lifeMr[k] = {(uint32_t)lv.size(), (uint32_t)li.size(), (uint32_t)m.i.size()};
+                lv.insert(lv.end(), m.v.begin(), m.v.end());
+                li.insert(li.end(), m.i.begin(), m.i.end());
+            }
+            if (li.empty())
+                lv.resize(1), li.resize(3);
+            bLV = buf(lv.data(), lv.size() * sizeof(MV));
+            bLI = buf(li.data(), li.size() * 4);
+            const LInst still = {{0, 0, 0, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, -1}};
+            bLiftI = buf(&still, sizeof still);
+        }
         std::vector<uint16_t> pi;
         for (int z = 0; z < 32; z++)
             for (int x = 0; x < 32; x++) {
@@ -520,9 +544,10 @@ struct Renderer {
             s.prim = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim)); // the player, then the rivals; 128 of them end on a 256-byte boundary
             s.was = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim));
             s.puff = buf(nullptr, MAXPUFF * sizeof(PuffI));
+            s.life = buf(nullptr, MAXLIFE * sizeof(LInst));
             s.em = buf(nullptr, 400 * sizeof(EmState));
             s.cum = buf(nullptr, 400 * 4);
-            s.ui = buf(nullptr, 2048 * sizeof(UIQ));
+            s.ui = buf(nullptr, UIMAX * sizeof(UIQ));
             if (!s.inst || !s.ui || !s.was)
                 fail("frame buffer allocation failed");
         }
@@ -786,6 +811,13 @@ struct Renderer {
                     e.setVertexBuffer(bi, 0, 2);
                     e.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, mr[m].n, MTLIndexTypeUInt32, bMI, mr[m].i * 4, in[m].size(), (int)mr[m].v, off[m]);
                 }
+            if (!W->life->chunks.empty()) { // the towers and stations throw shadows too
+                const TInst whole = {{0, 0, 0, 1}, {1, 0, 0, 0}, {0, 1, 0, -1}};
+                const MR& q = lifeMr[LM_STATIC];
+                e.setVertexBuffer(bLV, 0, 1);
+                e.setVertexBytes(&whole, sizeof whole, 2);
+                e.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, q.n, MTLIndexTypeUInt32, bLI, q.i * 4, 1, (int)q.v, 0);
+            }
             e.endEncoding();
             cb.commit();
             cbs.push_back(cb);
@@ -981,7 +1013,7 @@ struct Renderer {
     struct PuffI {
         float x, y, z, r, a, spin, x0, x1;
     };
-    static const int MAXPUFF = 420;
+    static const int MAXPUFF = 760; // the rivals' snow first, then whatever Life.h is stirring
     std::vector<Guest> guests;
     std::vector<Puff> puffs;
     std::vector<Prim> guestPrims[MAXRIV];
@@ -1040,7 +1072,7 @@ struct Renderer {
         F.W = T.W;
         F.Hh = T.H;
         F.frame = frameNo;
-        F.cvel = f4(cv, 1.f / 110);
+        F.cvel = f4(cv, shutter / 110);
         if (temporal) {
             const F4 now[4] = {F.camP, F.camR, F.camU, F.camF};
             if (cut)
@@ -1139,11 +1171,23 @@ struct Renderer {
                 drawn.push_back(d);
             }
         }
+        Life& life = *W->life; // posed here, so that play, replays and pictures all have it without asking
+        {
+            const float tH = cam.tanH, tV = cam.tanH * asp, kH = std::sqrt(1 + tH * tH), kV = std::sqrt(1 + tV * tV);
+            life.update(*W, cp, cam.r, b.p, b.speed, wall, [&](V3 c, float rad) {
+                const V3 q = c - cp;
+                const float f = dot(q, cam.f), g = mx(f, 0);
+                return f > -rad && std::fabs(dot(q, cam.r)) < g * tH + rad * kH && std::fabs(dot(q, cam.u)) < g * tV + rad * kV;
+            });
+            for (const LifePuff& p : life.puffs) // age zero of a life of one: drawn as given
+                if (puffs.size() < MAXPUFF)
+                    puffs.push_back({p.p, {0, 0, 0}, p.r, p.a, p.spin, 0, -1.f});
+        }
         const int nPuff = (int)std::min<size_t>(puffs.size(), MAXPUFF);
         for (int i = 0; i < nPuff; i++) {
             const Puff& p = puffs[(size_t)i];
-            const float u = p.age / p.life;
-            ((PuffI*)S.puff.contents)[i] = {p.p.x, p.p.y, p.p.z, p.r, p.a * ss(0, .08f, u) * (1 - u) * (1 - u), p.spin + .8f * p.age, 0, 0};
+            const float u = p.age / p.life, fade = p.life < 0 ? 1 : ss(0, .08f, u) * (1 - u) * (1 - u);
+            ((PuffI*)S.puff.contents)[i] = {p.p.x, p.p.y, p.p.z, p.r, p.a * fade, p.spin + (p.life < 0 ? 0 : .8f * p.age), 0, 0};
         }
         guests.clear();
         puffs.clear();
@@ -1205,9 +1249,10 @@ struct Renderer {
                   std::floor((b.p.z - 10.f) / GH), float(pg.first & 65535u)};
         pu.grid = F.grid;
         pg.grid = F.grid;
-        F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, 0};
+        F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, contrast ? 1.f : 0.f};
+        F.lamp = life.lamp;
         F.own = {0, 0, (float)T.W, 0};
-        F.misc = {(float)(s.play == PLAY_SLALOM ? s.nextPole : s.nextGate), s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
+        F.misc = {(float)(s.play == PLAY_SLALOM ? s.nextPole : s.nextGate), calm ? 0.f : s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
 
         // terrain patches round the rider
         const float c0 = .07f;
@@ -1311,6 +1356,17 @@ struct Renderer {
                 memcpy(TI + at, bucket[m].data(), k * sizeof(TInst));
             at += k;
             lastTris += (int)(m == IMP ? k * 2 : k * mr[m].n / 3);
+        }
+
+        size_t lifeOff[LM_N] = {}, lifeN = 0;
+        for (int m = 0; m < LM_N; m++) {
+            const size_t k = std::min(life.draw[m].size(), (size_t)MAXLIFE - lifeN);
+            lifeOff[m] = lifeN;
+            life.draw[m].resize(k);
+            if (k)
+                memcpy((LInst*)S.life.contents + lifeN, life.draw[m].data(), k * sizeof(LInst));
+            lifeN += k;
+            lastTris += (int)(k * lifeMr[m].n / 3);
         }
 
         // ---- simulation of snow on the GPU
@@ -1509,6 +1565,24 @@ struct Renderer {
         if (!drawn.empty())
             r.setFragmentBytes(&F, sizeof F, 0);
         mesh(0, NMESH);
+        { // the lift, then everything that moves
+            r.setRenderPipelineState(PL.life);
+            r.setVertexBuffer(bLV, 0, 1);
+            r.setFragmentTextures({tBG, tSM, tNT, tFb, tWM, vLight, RSM});
+            const MR& still = lifeMr[LM_STATIC];
+            if (!life.visible.empty())
+                r.setVertexBuffer(bLiftI, 0, 2);
+            for (uint32_t c : life.visible) {
+                const LifeChunk& q = life.chunks[c];
+                r.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, q.count, MTLIndexTypeUInt32, bLI, (still.i + q.first) * 4, 1, (int)still.v, 0);
+                lastTris += (int)(q.count / 3);
+            }
+            if (lifeN)
+                r.setVertexBuffer(S.life, 0, 2);
+            for (int m = 0; m < LM_N; m++)
+                if (!life.draw[m].empty())
+                    r.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, lifeMr[m].n, MTLIndexTypeUInt32, bLI, lifeMr[m].i * 4, life.draw[m].size(), (int)lifeMr[m].v, lifeOff[m]);
+        }
         {
             r.setRenderPipelineState(PL.ter);
             r.setVertexBytes(&G, sizeof G, 1);
@@ -1625,7 +1699,7 @@ struct Renderer {
             sy = dot(sun, cam.u) / sz / (cam.tanH * asp);
             sv = 1 - ss(1.0f, 1.7f, mx(std::fabs(sx), std::fabs(sy)));
         }
-        U.a = {.41f, (float)(frameNo & 1023), .14f, 1.13f};
+        U.a = {.41f * gain, (float)(frameNo & 1023), .14f * vignette, 1.13f};
         U.b = {sx, sy, sv, fade};
         const Hour& hr = HOURS[CO.light];
         U.m = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
@@ -1663,7 +1737,7 @@ struct Renderer {
                 r.drawPrimitives(MTLPrimitiveTypeTriangle, 0, 3);
             }
         }
-        size_t nu = std::min<size_t>(ui.q.size(), 2048);
+        size_t nu = std::min<size_t>(ui.q.size(), UIMAX);
         if (nu)
             memcpy(S.ui.contents, ui.q.data(), nu * sizeof(UIQ));
         auto letters = [&] {

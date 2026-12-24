@@ -162,9 +162,11 @@ static void planCrowd(World& W) {
         if (got[i])
             W.crowdAt.push_back(sum[i] * (1.f / got[i]));
 }
+static void planLife(World&); // Life.h
 static void planScenery(World& W) {
     planNets(W);
     planCrowd(W);
+    planLife(W);
 }
 
 // ---------------------------------------------------------------- geometry

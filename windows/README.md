@@ -33,6 +33,10 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Change mountain | Left and right arrows |
 | Change the snow | C, or Y / Triangle |
 | Change how strong the rivals are | V, or X / Square |
+| Change the light | B, or LB / L1 |
+| Options | O, or View / Create |
+| Photo mode | F |
+| Skip a song | N |
 | Mark a spot, and go back to it, in practice and freeride | Q and T, or B and Y / Circle and Triangle |
 | Main menu, from pause or results | Home |
 | Balance on a rail | Left and right arrows |
@@ -46,12 +50,14 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Hide the riding HUD | Ctrl+J |
 | Quit | Alt+F4 |
 
-Right-click in a menu for all the settings: the DLSS modes, Frame Generation, full screen, the HUD, the frame rate, and controller vibration. Right-clicking does nothing during a ride.
+Everything else is in the options.
 
 ## Where things are kept
 
 - Settings: `%APPDATA%\Downhill\settings.ini`
 - Ghosts of your best runs: `%APPDATA%\Downhill`, one file for each mountain, mode and snow
+- Music: the `music` folder beside the game, see [MUSIC.md](MUSIC.md)
+- Photos: `Pictures\Downhill`
 - Replays: `Downloads\Downhill Replays`
 
 ## Building
@@ -79,6 +85,9 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | `--test-modes` | The same for races, slalom, practice and the four kinds of snow, on the course given. |
 | `--mode NAME`, `--snow N` | `score`, `race`, `trial`, `slalom`, `practice`, `freeride` or, for `--ride-bench`, `tour`; and 0 natural, 1 powder, 2 icy, 3 slush. |
 | `--proof-modes DIR` | Pictures of every mode and its screens. |
+| `--test-options` | Checks the settings, their saved form and the key bindings. |
+| `--proof-options DIR`, `--proof-tricks DIR`, `--proof-life DIR` | Pictures of the options, the grabs and presses, and the life on the mountain. |
+| `--proof-music FILE.wav` | Plays the music folder under a ride, in silence, and writes what would be heard. |
 | `--proof DIR` | Writes offscreen PNG frames of the real game to `DIR`, then GPU timings on stderr. |
 | `--bench`, `--bench-hd`, `--bench-4k` | 360 live-paced ticks down the course with no window, at 1920x1080 for `--bench-hd` and 3840x2160 for `--bench-4k`. |
 | `--ride-bench N` | Rides for N seconds in a window and reports presentation times. Add `--fullscreen` for full screen, or `--behind` to stay under other windows and off the keyboard. |
@@ -97,12 +106,16 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | `Renderer.h` | Launch bakes, per-frame culling and encoding, adaptive resolution, and the DLSS path | `src/Renderer.h` |
 | `Dlss.h` | DLSS, Frame Generation and Reflex through NVIDIA Streamline | None. New on Windows. |
 | `UI.h` | Titles, HUD, pause and results | `src/UI.h` |
+| `Options.h`, `Photo.h` | The options and their pages; the free camera | New |
+| `Music.h` | The music folder: decoding, crossfades and loudness | New |
 | `Font.h` | Lettering, with Jost and Nunito Sans | `src/UI.h` and `src/Renderer.h` |
 | `Wasapi.h` | Sound output at 48 kHz stereo | `src/SnowAudio.h` |
 | `Movie.h` | H.264 and AAC export through Media Foundation | `src/Movie.h` |
 | `FilmExport.h` | Offline render of a replay clip | `src/FilmExport.h` |
 | `../src/Field.h` | Rivals, ghost, medals and the tour | new |
 | `../src/Scenery.h` | Nets, flags, piste markers and the crowd | new |
+| `../src/Goals.h` | The goals and snowmen of each mountain | new |
+| `../src/Life.h` | Chairlift, animals, birds, people and machines | new |
 | `Pads.h` | Xbox pads through XInput, and DualShock 4 and DualSense through raw HID | `src/Controller.h` and `src/ControllerHaptics.h` |
 | `Compat.h` | Win32 headers, in an order that keeps the short names in `Shared.metal` clear of the system's | None |
 | `tools/shaders.py` | Translates the Metal shaders to Slang, then to SPIR-V in `Shaders.inc` | `src/Shared.metal` and `src/Shaders.metal` |

@@ -50,7 +50,7 @@ struct Par {
     long score = 0;
     static Sim ride(World& W, int play, bool tricks) {
         Sim s;
-        s.rival = true;
+        s.rival = s.deep = true;
         s.play = play;
         s.reset(&W);
         s.start();
@@ -222,7 +222,7 @@ struct Field {
     void make(Rival& q, int i) {
         q = Rival();
         q.who = i;
-        q.s.rival = true;
+        q.s.rival = q.s.deep = true;
         q.s.play = play;
         q.wander = R.r(0, 100);
         q.skill = PEOPLE[i].speed + push(level) + (play == PLAY_PRACTICE ? R.r(-1.5f, .1f) : R.r(-.10f, .10f));
@@ -261,6 +261,11 @@ struct Field {
                 for (auto& o : r)
                     if (&o != &q)
                         give(o.s);
+            }
+            if (q.s.air && in.jump) { // each has his favourites
+                const uint h = hashu((uint)q.who * 71u + (uint)q.s.landings * 13u);
+                in.up = h & 1u ? 1.f : 0.f;
+                in.brake = h & 6u ? 0.f : 1.f;
             }
             q.s.step(in);
             q.s.bumpT += dt;
