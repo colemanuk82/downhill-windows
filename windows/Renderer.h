@@ -8,6 +8,7 @@
 #include "Font.h"
 #include <future>
 #include "../src/Rider.h"
+#include "../src/Field.h"
 
 static double nowS() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -110,7 +111,7 @@ struct Renderer {
     FrameU base;
     V3 sun, sunF;
     struct Pipes {
-        MTLRenderPipelineState ter, far, sky, tree, imp, rider, grain, flake, fin;
+        MTLRenderPipelineState ter, far, sky, tree, imp, rider, grain, flake, puff, fin;
         MTLComputePipelineState pow, light, shaft;
     } pipe[3]; // full, lite, temporal
     MTLRenderPipelineState pUp, pUI, pTreeSh, pTerSh, pImpB, pShade;
@@ -137,13 +138,15 @@ struct Renderer {
         R0 = 12,
         R1 = 15,
         PROPS = 18,
-        NMESH = 19,
-        IMP = 19,
-        NBUCKET = 20
+        GATES_ = 19, // the course gates, and the slalom: the mode shows one or the other
+        POLES = 20,
+        NMESH = 21,
+        IMP = 21,
+        NBUCKET = 22
     }; // the last bucket holds portraits, which have no mesh
     static const int COLS = 2048, ROWS = 720, SECT = 32, RINGN = 3, MAXSPLAT = 170000, MAXGRAIN = 28000, FLAKES = 1500;
     struct Slot {
-        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles;
+        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff;
     } slot[RINGN];
     int ring = 0;
     size_t instCap = 0;
@@ -226,7 +229,7 @@ struct Renderer {
         o.clampDepth = o.bias = dep == MTLPixelFormatDepth16Unorm; // the sun maps
         if (lite == 2 && dep == F_DEP) { // the temporal scene pass carries the rider's motion beside the colour
             o.color.push_back(MTLPixelFormatRGBA32Float);
-            o.writes = strcmp(v, "riderV") ? 1 : 2;
+            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") ? 1 : 2; // and that of flags and crowd
             o.samples = 1;
             o.coverage = false;
         }
@@ -297,6 +300,7 @@ struct Renderer {
             jobs.push_back([=, this] { p->far = rend("farV", "farF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->sky = rend("skyV", "skyF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->grain = rend("grainV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
+            jobs.push_back([=, this] { p->puff = rend("puffV", "puffF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->flake = rend("flakeV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->fin = rend("finalV", "finalF", F_OUT, no, 1, 0, false, v); });
             jobs.push_back([=, this] { p->pow = kern("powder", v); });
@@ -359,7 +363,9 @@ struct Renderer {
             f.get();
         if (w->farT.empty())
             w->plantFar();
-        meshes[PROPS] = makeProps(*w);
+        meshes[PROPS] = makeProps(*w, PROP_FIXED);
+        meshes[GATES_] = makeProps(*w, PROP_GATES);
+        meshes[POLES] = makeProps(*w, PROP_POLES);
         fprintf(stderr, "world ready %.2fs  %zu + %zu trees\n", nowS() - t0, w->nearT.size(), w->farT.size());
         upload(meshes, bough, tile, TN, fbm, FN2);
         if (!err.empty())
@@ -372,6 +378,23 @@ struct Renderer {
                 gpu.allocated.load() / 1e9);
         return true;
     }
+    // what the snow is like, everywhere on the run. Again when the player asks for other snow; the GPU must be idle
+    void snowfall() {
+        const Geo& g = W->G;
+        std::vector<__fp16> pack((size_t)g.cnx * g.cnz * 4);
+        par(g.cnz, [&, this](int j) {
+            for (int i = 0; i < g.cnx; i++) {
+                const float x = g.cx0 + i * g.ccell, z = g.cz0 + j * g.ccell, dx = x - W->xc(z);
+                const F4 snow = snowToday(haldenSnow(x, z, dx));
+                __fp16* o = &pack[((size_t)j * g.cnx + i) * 4];
+                o[0] = snow.x;
+                o[1] = snow.y;
+                o[2] = snow.z;
+                o[3] = dx;
+            }
+        });
+        put(tPack, pack.data(), (size_t)g.cnx * 8);
+    }
     void upload(std::vector<Mesh>& M, const Bake& bough, const std::vector<__fp16>& tile, int TN,
                 const std::vector<__fp16>& fbm, int FN2) {
         const Geo& G = W->G;
@@ -380,7 +403,7 @@ struct Renderer {
         put(tC, W->C.data(), (size_t)G.cnx * 4);
         // Bake the board's actual contact materials once. The last channel follows
         // the piste centreline, so groomer ribs stay continuous around its bends.
-        std::vector<__fp16> cn((size_t)G.cnx * G.cnz * 4), pack(cn.size());
+        std::vector<__fp16> cn((size_t)G.cnx * G.cnz * 4);
         par(G.cnz, [&, this](int j) {
             for (int i = 0; i < W->G.cnx; i++) {
                 const Geo& g = W->G;
@@ -389,11 +412,6 @@ struct Renderer {
                 size_t k = (size_t)j * g.cnx + i;
                 float dx = x - W->xc(z);
                 float rock = ss(1.0f, 1.5f, std::sqrt(gx * gx + gz * gz)) * ss(2, 8, std::fabs(dx) - W->hw(z));
-                F4 snow = haldenSnow(x, z, dx);
-                pack[k * 4] = snow.x;
-                pack[k * 4 + 1] = snow.y;
-                pack[k * 4 + 2] = snow.z;
-                pack[k * 4 + 3] = dx;
                 cn[k * 4] = gx;
                 cn[k * 4 + 1] = gz;
                 cn[k * 4 + 2] = mx(.35f, W->AO[k]);
@@ -403,7 +421,7 @@ struct Renderer {
         tCN = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
         put(tCN, cn.data(), (size_t)G.cnx * 8);
         tPack = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
-        put(tPack, pack.data(), (size_t)G.cnx * 8);
+        snowfall();
         tTL = tex2(MTLPixelFormatRGBA16Float, TN, TN, true, R);
         put(tTL, tile.data(), (size_t)TN * 8);
         tFb = tex2(MTLPixelFormatRGBA16Float, FN2, FN2, true, R);
@@ -499,8 +517,9 @@ struct Renderer {
         for (auto& s : slot) {
             s.patch = buf(nullptr, 640 * sizeof(PatchI));
             s.inst = buf(nullptr, instCap * sizeof(TInst));
-            s.prim = buf(nullptr, 128 * sizeof(Prim));
-            s.was = buf(nullptr, 128 * sizeof(Prim));
+            s.prim = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim)); // the player, then the rivals; 128 of them end on a 256-byte boundary
+            s.was = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim));
+            s.puff = buf(nullptr, MAXPUFF * sizeof(PuffI));
             s.em = buf(nullptr, 400 * sizeof(EmState));
             s.cum = buf(nullptr, 400 * 4);
             s.ui = buf(nullptr, 2048 * sizeof(UIQ));
@@ -796,7 +815,7 @@ struct Renderer {
             return true;
         // Reuse the largest map seen so far across detail changes. In-flight buffers stay alive
         // until their frame has finished even if a window resize replaces them here.
-        size_t bytes = (riderTiles(512, 512) + 64 + riderTiles(w, h)) * sizeof(RiderTile);
+        size_t bytes = (riderTiles(512, 512) + 64 + 3 * riderTiles(w, h) + MAXRIV * 64) * sizeof(RiderTile);
         for (auto& s : slot) {
             if (!s.tiles || s.tiles.length < bytes)
                 s.tiles = buf(nullptr, bytes);
@@ -917,11 +936,83 @@ struct Renderer {
         }
     }
 
+    // binRider for the screen, kept to one rectangle of tiles
+    static void binPart(std::vector<RiderTile>& out, int x0, int y0, int x1, int y1, int w, int h, const Rig& rig, int n, const Cam& cam) {
+        const int pitch = x1 - x0 + 1;
+        out.assign((size_t)pitch * (y1 - y0 + 1), RiderTile{});
+        const float scale = .5f * w / cam.tanH;
+        for (int i = 0; i < n; ++i) {
+            const Prim& b = rig.P[(size_t)i];
+            V3 c = {b.o.x, b.o.y, b.o.z};
+            if (b.m.x < .5f || b.m.x > 3.5f)
+                c = c + v3(b.Y.x, b.Y.y, b.Y.z) * (.5f * b.o.w);
+            c = c - cam.p;
+            const float r = b.e.w + b.m.z + .032f, x = dot(c, cam.r), y = -dot(c, cam.u), z = dot(c, cam.f);
+            int a0 = x0, b0 = y0, a1 = x1, b1 = y1;
+            if (z > r + .001f) {
+                auto project = [&](float a, float sign, int dim) {
+                    const float q = a + sign * r, pixel = .5f * dim + scale * q / (z - (q * sign > 0 ? r : -r));
+                    return (int)mx(-1e6f, mn(1e6f, pixel + sign * 2));
+                };
+                a0 = std::max(x0, project(x, -1, w) / RIDER_TILE - 1); // one more than needed: division rounds toward zero
+                a1 = std::min(x1, project(x, 1, w) / RIDER_TILE);
+                b0 = std::max(y0, project(y, -1, h) / RIDER_TILE - 1);
+                b1 = std::min(y1, project(y, 1, h) / RIDER_TILE);
+            }
+            for (int v = b0; v <= b1; v++)
+                for (int u = a0; u <= a1; u++)
+                    out[(size_t)(v - y0) * pitch + (u - x0)].bits[i / 32] |= 1u << (i % 32);
+        }
+    }
+    std::vector<RiderTile> guestTiles;
+
     // s.stamps is consumed. target may be a drawable or an offscreen texture.
     std::vector<Prim> lastPrims;
     std::vector<RiderTile> tileScratch;
     F4 lastCamF4[4]{};
     int cutW = 0;
+    // the others in the picture. Filled by the game for each frame, and used up by it
+    struct Guest {
+        Body body;
+        Suit suit;
+        bool ghost = false;
+        int who = 0; // the same rider from frame to frame
+    };
+    struct PuffI {
+        float x, y, z, r, a, spin, x0, x1;
+    };
+    static const int MAXPUFF = 420;
+    std::vector<Guest> guests;
+    std::vector<Puff> puffs;
+    std::vector<Prim> guestPrims[MAXRIV];
+    struct Drawn { // a guest on his way to the screen
+        F4 q, bb0, bb1, own;
+        Suit suit;
+        int nPrim;
+        size_t prim, tiles;
+    };
+    static bool rect(V3 lo, V3 hi, const Cam& cam, float asp, F4& q) { // the part of the screen a box covers, in clip units
+        q = {1, 1, -1, -1};
+        bool full = false;
+        int behind = 0;
+        for (int k = 0; k < 8; k++) {
+            V3 p = v3(k & 1 ? hi.x : lo.x, k & 2 ? hi.y : lo.y, k & 4 ? hi.z : lo.z) - cam.p;
+            float z = dot(p, cam.f);
+            if (z < .15f) {
+                full = true;
+                behind++;
+                continue;
+            }
+            float x = dot(p, cam.r) / z / cam.tanH, y = dot(p, cam.u) / z / (cam.tanH * asp);
+            q = {mn(q.x, x), mn(q.y, y), mx(q.z, x), mx(q.w, y)};
+        }
+        if (behind == 8)
+            return false;
+        if (full)
+            q = {-1, -1, 1, 1};
+        q = {mx(-1, q.x - .004f), mx(-1, q.y - .006f), mn(1, q.z + .004f), mn(1, q.w + .006f)};
+        return q.x < q.z && q.y < q.w;
+    }
     void frame(MTLCommandBuffer cb, MTLTexture target, Sim& s, const Body& b, const Cam& cam, double simT,
                double wall, float fade, const UIBatch& ui) {
         Slot& S = slot[ring];
@@ -998,6 +1089,64 @@ struct Renderer {
         binRider(tiles, rs, rs, rig, F.nPrim, rc, rr, ru, sun, F.rsO.w, true);
         binRider(tiles + sunTiles, T.W, T.H, rig, F.nPrim, cp, cam.r, cam.u, cam.f, cam.tanH, false);
         memcpy(S.tiles.contents, tiles, tileScratch.size() * sizeof(RiderTile));
+        // the others: the same figure in his own colours. Each gets a tile map of just the part of the screen he covers
+        std::vector<Drawn> drawn;
+        int cast = 0;
+        {
+            size_t at = (tileScratch.size() + 63) & ~(size_t)63;
+            const size_t room = S.tiles.length / sizeof(RiderTile);
+            for (const Guest& g : guests) {
+                if (g.who < 0 || g.who >= MAXRIV)
+                    continue;
+                auto& was = guestPrims[g.who];
+                const float away = len(g.body.p - cp);
+                if (away > 700) {
+                    was.clear();
+                    continue;
+                }
+                if (!g.ghost && len(g.body.p - b.p) < 60 && cast < MAXRIV)
+                    F.riv[cast++] = f4(g.body.p + UP * .1f, .55f + .75f * g.body.stance);
+                Rig h;
+                buildRider(g.body, (float)std::fmod(wall, 4096) + 7.3f * g.who, h);
+                const size_t n = std::min<size_t>(h.P.size(), 32 * RIDER_WORDS);
+                Drawn d;
+                d.prim = (size_t)(1 + g.who) * 128;
+                memcpy((Prim*)S.prim.contents + d.prim, h.P.data(), n * sizeof(Prim));
+                if (temporal) {
+                    if (cut || was.size() != h.P.size() || len(v3(was[0].o.x, was[0].o.y, was[0].o.z) - v3(h.P[0].o.x, h.P[0].o.y, h.P[0].o.z)) > 4)
+                        was = h.P;
+                    memcpy((Prim*)S.was.contents + d.prim, was.data(), n * sizeof(Prim));
+                }
+                was = h.P;
+                V3 a, z;
+                h.bounds(a, z);
+                if (!rect(a, z, cam, asp, d.q))
+                    continue;
+                const int x0 = std::max(0, (int)((d.q.x * .5f + .5f) * T.W) - 2) / RIDER_TILE, x1 = std::min(T.W - 1, (int)((d.q.z * .5f + .5f) * T.W) + 2) / RIDER_TILE,
+                          y0 = std::max(0, (int)((.5f - d.q.w * .5f) * T.H) - 2) / RIDER_TILE, y1 = std::min(T.H - 1, (int)((.5f - d.q.y * .5f) * T.H) + 2) / RIDER_TILE;
+                const size_t need = (size_t)(x1 - x0 + 1) * (y1 - y0 + 1);
+                if (at + need > room)
+                    continue;
+                binPart(guestTiles, x0, y0, x1, y1, T.W, T.H, h, (int)n, cam);
+                memcpy((RiderTile*)S.tiles.contents + at, guestTiles.data(), need * sizeof(RiderTile));
+                d.tiles = at;
+                at = (at + need + 63) & ~(size_t)63;
+                d.nPrim = (int)n;
+                d.bb0 = f4(a, 0);
+                d.bb1 = f4(z, 0);
+                d.suit = g.suit;
+                d.own = {(float)(x0 * RIDER_TILE), (float)(y0 * RIDER_TILE), (float)((x1 - x0 + 1) * RIDER_TILE), g.ghost ? 2.f : 1.f};
+                drawn.push_back(d);
+            }
+        }
+        const int nPuff = (int)std::min<size_t>(puffs.size(), MAXPUFF);
+        for (int i = 0; i < nPuff; i++) {
+            const Puff& p = puffs[(size_t)i];
+            const float u = p.age / p.life;
+            ((PuffI*)S.puff.contents)[i] = {p.p.x, p.p.y, p.p.z, p.r, p.a * ss(0, .08f, u) * (1 - u) * (1 - u), p.spin + .8f * p.age, 0, 0};
+        }
+        guests.clear();
+        puffs.clear();
         // powder window
         const int maxN = (int)((EM_LIFE + .08f) * EM_RATE);
         int n = std::min<int>(maxN, (int)s.em.size());
@@ -1056,8 +1205,9 @@ struct Renderer {
                   std::floor((b.p.z - 10.f) / GH), float(pg.first & 65535u)};
         pu.grid = F.grid;
         pg.grid = F.grid;
-        F.mood = {HOURS[CO.light].window, 0, 0, 0};
-        F.misc = {(float)s.nextGate, s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
+        F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, 0};
+        F.own = {0, 0, (float)T.W, 0};
+        F.misc = {(float)(s.play == PLAY_SLALOM ? s.nextPole : s.nextGate), s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
 
         // terrain patches round the rider
         const float c0 = .07f;
@@ -1144,7 +1294,12 @@ struct Renderer {
             if (d < 420 && seen(v3(t.x, t.y, t.z), 1.6f * t.s + .4f))
                 bucket[(d < 34 * ql.lod ? R0 : R1) + t.var].push_back(tInst(t, 1));
         }
-        bucket[PROPS].push_back({{0, 0, 0, 1}, {1, 0, 0, 0}, {.5f, 1, 0, -1}});
+        const TInst whole = {{0, 0, 0, 1}, {1, 0, 0, 0}, {.5f, 1, 0, -1}};
+        bucket[PROPS].push_back(whole);
+        if (s.play == PLAY_SLALOM)
+            bucket[POLES].push_back(whole);
+        else if (s.play != PLAY_FREE)
+            bucket[GATES_].push_back(whole);
         size_t at = 0, off[NBUCKET];
         TInst* TI = (TInst*)S.inst.contents;
         lastTris = np * 2048;
@@ -1201,18 +1356,20 @@ struct Renderer {
             toz = oz;
             for (size_t i = 0; i < s.stamps.size(); i += 32) {
                 int k = (int)std::min<size_t>(32, s.stamps.size() - i);
-                float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+                float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f, room = 2.1f;
                 for (int j = 0; j < k; j++) {
+                    if (s.stamps[i + j].b.x > 5)
+                        room = 3.6f; // a landing throws snow wider than a turn
                     F4 a = s.stamps[i + j].a;
                     x0 = mn(x0, mn(a.x, a.z));
                     x1 = mx(x1, mx(a.x, a.z));
                     z0 = mn(z0, mn(a.y, a.w));
                     z1 = mx(z1, mx(a.y, a.w));
                 }
-                int ax = std::max(ox, (int)std::floor((x0 - 2.1f) / TRAIL_C)),
-                    bx = std::min(ox + TRAIL_N, (int)std::ceil((x1 + 2.1f) / TRAIL_C)),
-                    az = std::max(oz, (int)std::floor((z0 - 2.1f) / TRAIL_C)),
-                    bz = std::min(oz + TRAIL_N, (int)std::ceil((z1 + 2.1f) / TRAIL_C));
+                int ax = std::max(ox, (int)std::floor((x0 - room) / TRAIL_C)),
+                    bx = std::min(ox + TRAIL_N, (int)std::ceil((x1 + room) / TRAIL_C)),
+                    az = std::max(oz, (int)std::floor((z0 - room) / TRAIL_C)),
+                    bz = std::min(oz + TRAIL_N, (int)std::ceil((z1 + room) / TRAIL_C));
                 if (bx <= ax || bz <= az)
                     continue;
                 TrailU u = {ax, az, k, 0};
@@ -1330,6 +1487,27 @@ struct Renderer {
                 r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4);
             }
         }
+        for (const Drawn& d : drawn) {
+            r.setRenderPipelineState(PL.rider);
+            FrameU Q = F;
+            Q.nPrim = d.nPrim;
+            Q.bb0 = d.bb0;
+            Q.bb1 = d.bb1;
+            Q.own = d.own;
+            Q.suit[0] = d.suit.jacket;
+            Q.suit[1] = d.suit.pants;
+            Q.suit[2] = d.suit.helmet;
+            r.setFragmentBytes(&Q, sizeof Q, 0);
+            r.setVertexBytes(&d.q, sizeof d.q, 1);
+            r.setFragmentBuffer(S.prim, d.prim * sizeof(Prim), 1);
+            if (temporal)
+                r.setFragmentBuffer(S.was, d.prim * sizeof(Prim), 3);
+            r.setFragmentBuffer(S.tiles, d.tiles * sizeof(RiderTile), 2);
+            r.setFragmentTextures({tNT, tSM, RSM, vLight});
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4);
+        }
+        if (!drawn.empty())
+            r.setFragmentBytes(&F, sizeof F, 0);
         mesh(0, NMESH);
         {
             r.setRenderPipelineState(PL.ter);
@@ -1386,8 +1564,14 @@ struct Renderer {
             r.setVertexBuffer(bGrain, 0, 1);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, pg.count);
         }
+        if (nPuff) {
+            r.setRenderPipelineState(PL.puff);
+            r.setVertexBuffer(S.puff, 0, 1);
+            r.setFragmentTextures({tSM, tFb});
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nPuff);
+        }
         r.setRenderPipelineState(PL.flake);
-        r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, FLAKES);
+        r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES);
         r.endEncoding();
 
         e = cb.computeCommandEncoder();

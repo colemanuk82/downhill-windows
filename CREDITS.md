@@ -6,7 +6,7 @@
 
 ## The fork
 
-The Windows port, DLSS and Frame Generation, the course format, the terrain tools and the six Swiss tracks were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
+The Windows port, DLSS and Frame Generation, the course format, the terrain tools the six Swiss tracks, the parks, the rivals, the modes and the race-day scenery were vibecoded by Claude, Anthropic's AI, for [colemanuk82](https://github.com/colemanuk82).
 
 ## Inspiration
 

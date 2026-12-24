@@ -467,7 +467,7 @@ struct Renderer {
                 size_t k = (size_t)j * g.cnx + i;
                 float dx = x - W->xc(z);
                 float rock = ss(1.0f, 1.5f, std::sqrt(gx * gx + gz * gz)) * ss(2, 8, std::fabs(dx) - W->hw(z));
-                F4 snow = haldenSnow(x, z, dx);
+                F4 snow = snowToday(haldenSnow(x, z, dx));
                 pack[k * 4] = snow.x;
                 pack[k * 4 + 1] = snow.y;
                 pack[k * 4 + 2] = snow.z;
@@ -1148,6 +1148,7 @@ struct Renderer {
         pu.grid = F.grid;
         pg.grid = F.grid;
         F.mood = {HOURS[CO.light].window, 0, 0, 0};
+        F.own = {0, 0, (float)T.W, 0};
         F.misc = {(float)s.nextGate, s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
 
         // terrain patches round the rider
@@ -1292,18 +1293,20 @@ struct Renderer {
             toz = oz;
             for (size_t i = 0; i < s.stamps.size(); i += 32) {
                 int k = (int)std::min<size_t>(32, s.stamps.size() - i);
-                float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+                float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f, room = 2.1f;
                 for (int j = 0; j < k; j++) {
+                    if (s.stamps[i + j].b.x > 5)
+                        room = 3.6f; // a landing throws snow wider than a turn
                     F4 a = s.stamps[i + j].a;
                     x0 = mn(x0, mn(a.x, a.z));
                     x1 = mx(x1, mx(a.x, a.z));
                     z0 = mn(z0, mn(a.y, a.w));
                     z1 = mx(z1, mx(a.y, a.w));
                 }
-                int ax = std::max(ox, (int)std::floor((x0 - 2.1f) / TRAIL_C)),
-                    bx = std::min(ox + TRAIL_N, (int)std::ceil((x1 + 2.1f) / TRAIL_C)),
-                    az = std::max(oz, (int)std::floor((z0 - 2.1f) / TRAIL_C)),
-                    bz = std::min(oz + TRAIL_N, (int)std::ceil((z1 + 2.1f) / TRAIL_C));
+                int ax = std::max(ox, (int)std::floor((x0 - room) / TRAIL_C)),
+                    bx = std::min(ox + TRAIL_N, (int)std::ceil((x1 + room) / TRAIL_C)),
+                    az = std::max(oz, (int)std::floor((z0 - room) / TRAIL_C)),
+                    bz = std::min(oz + TRAIL_N, (int)std::ceil((z1 + room) / TRAIL_C));
                 if (bx <= ax || bz <= az)
                     continue;
                 TrailU u = {ax, az, k, 0};

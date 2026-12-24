@@ -606,6 +606,11 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
                  (1.0f - float3(0.070f, 0.048f, 0.018f) * ss(-0.15f, 0.55f, fb.x + 0.5f * fb.y));
         S.alb *= mix(float3(0.875f, 0.930f, 0.985f), float3(1.02f), cav);
         S.alb *= mix(float3(1.0f), float3(0.58f, 0.73f, 0.88f), glaze);
+        if (F.mood.y == 3.0f) { // spring slush: wet, grey in the hollows, shining toward the sun
+            S.alb *= mix(float3(0.90f, 0.905f, 0.90f), float3(0.74f, 0.77f, 0.79f), sat(0.65f - 0.8f * d1.w + 0.35f * ds - 0.3f * cav));
+            S.spec += 0.10f;
+            S.gloss = 46.0f;
+        }
         S.alb *= 1.0f - float3(0.15f, 0.084f, 0.025f) * ds * (0.52f + 0.48f * dep);
         if (cn.w < -0.02f) {
             Surf Q = S;
@@ -635,6 +640,15 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
             vis = sunStatic(Q, F, SM, 0.0f) * shd * (1.0f - 0.81f * shade);
             if (vis > 0.0f && t < 60.0f)
                 vis *= sunRider(P, F, RS, 0.37f, 0.02f) * exp(-0.75f * lightTau(P, F, Lt));
+            for (int i = 0; i < int(F.mood.z) && vis > 0.0f; i++) { // the rivals' shadows: a standing capsule each
+                float3 f = F.riv[i].xyz - P;
+                if (dot(f.xz, f.xz) > 196.0f)
+                    continue;
+                float h = F.riv[i].w, ly = 1.0f - L.y * L.y, k = clamp((L.y * dot(f, L) - f.y) / max(ly, 0.02f), 0.0f, h);
+                float3 g = f + float3(0.0f, k, 0.0f);
+                float s = max(dot(g, L), 0.0f), r = length(g - L * s), soft = 0.05f + 0.035f * s;
+                vis *= 1.0f - 0.92f * (1.0f - ss(0.21f - soft, 0.21f + soft, r));
+            }
         }
         // Grazing light skims the crust. Shield the lee pockets from the direct
         // beam while retaining blue skylight and bright glints above the ridges.
@@ -706,6 +720,22 @@ kernel void trailStamp(uint2 id [[thread_position_in_grid]], constant TrailU& U 
         d /= l;
         float2 q = float2(x, z) - a.xy;
         float u = dot(q, d);
+        if (b.x > 5.0f) { // a landing: an oval bowl, a rim of heaved-up blocks, and spray lying out along the way he was going
+            float2 c = q - d * (0.5f * l);
+            float a1 = dot(c, d) / (0.5f * l + b.z), a2 = (c.x * d.y - c.y * d.x) / b.z, ang = atan2(a2, a1),
+                  r = sqrt(a1 * a1 + a2 * a2) + 2.6f * n1 + 0.10f * gn(ang * 2.2f, a.x + a.y, 51u);
+            if (r > 2.6f)
+                continue;
+            any0 = true;
+            float bowl = 1.0f - ss(0.25f, 1.05f, r), k = (r - 1.13f) / (r < 1.13f ? 0.14f : 0.34f),
+                  rays = sat(0.5f + 0.9f * gn(ang * 5.0f, 0.4f * a.x + a.y, 52u)), front = 0.72f + 0.28f * sign(a1) * min(1.0f, abs(a1)),
+                  fall = sat(1.0f - (r - 1.0f) / (0.55f + 0.95f * rays)) * ss(0.85f, 1.05f, r);
+            cutD = min(cutD, -b.y * bowl * (1.0f + 0.16f * gn(x * 5.0f, z * 5.0f, 53u)));
+            float lump = max(0.95f * crumbs(x, z, 0.11f, 0.70f * fall, 54u), 0.85f * crumbs(x - 0.3f * z, z + 0.2f * x, 0.24f, 0.34f * fall, 55u));
+            berm = max(berm, b.y * front * (0.62f * exp(-k * k) * (0.7f + 0.5f * rays)) + lump * sat(b.y * 7.0f) * (0.35f + 0.65f * b.w));
+            mark = max(mark, max(bowl, 0.8f * fall) * sat(0.45f + 6.0f * b.y));
+            continue;
+        }
         if (u < -0.05f || u > l + 0.05f)
             continue;
         float s = q.x * d.y - q.y * d.x, e = b.x, ae = fabs(e), loose = b.w, boost = ss(0.10f, 0.19f, b.y);
@@ -1019,10 +1049,46 @@ vertex GraO flakeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
            travel = mean * F.camP.w + float3(0.70f * sin(a), 0.15f * sin(b), 0.20f * cos(b)),
            c = F.camP.xyz + F.camF.xyz * 7.5f, base = float3(u01(h1), u01(h2), u01(h3));
     float3 offset = fract(base + (travel - c) / B) - 0.5f, p = c + offset * B;
-    float d = length(p - F.camP.xyz), size = 0.0016f + 0.0028f * u01(h), r = max(size, d * F.camF.w * 0.60f);
+    float d = length(p - F.camP.xyz), size = (0.0016f + 0.0028f * u01(h)) * (F.mood.y == 1.0f ? 1.5f : 1.0f), r = max(size, d * F.camF.w * 0.60f);
     float fade = 1.0f - ss(0.38f, 0.5f, max(max(abs(offset.x), abs(offset.y)), abs(offset.z)));
     return streak(vid, iid, p, w, r,
                   (0.30f + 0.45f * u01(hashu(h3))) * ss(0.5f, 1.9f, d) * fade * size / r, F);
+}
+// snow thrown up by the rivals: soft round puffs, moved on the CPU
+struct PuffI {
+    F4 p; // w radius
+    F4 a; // cover, spin
+};
+struct PufO {
+    float4 pos [[position]];
+    float3 P;
+    float2 q;
+    float2 al; // cover, spin
+};
+vertex PufO puffV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]],
+                  const device PuffI* I [[buffer(1)]]) {
+    PuffI i = I[iid];
+    PufO o;
+    o.q = float2(vid & 1u ? 1.0f : -1.0f, vid & 2u ? 1.0f : -1.0f);
+    o.P = i.p.xyz + (F.camR.xyz * o.q.x + F.camU.xyz * o.q.y) * i.p.w;
+    o.al = i.a.xy;
+    o.pos = proj(o.P, F);
+    return o;
+}
+fragment float4 puffF(PufO in [[stage_in]], constant FrameU& F [[buffer(0)]], depth2d_array<float> SM [[texture(0)]],
+                      texture2d<float> Fb [[texture(1)]]) {
+    float r2 = dot(in.q, in.q);
+    if (r2 > 1.0f)
+        discard_fragment();
+    float z = sqrt(1.0f - r2), c = cos(in.al.y), s = sin(in.al.y);
+    float2 u = float2(in.q.x * c - in.q.y * s, in.q.x * s + in.q.y * c);
+    float n = Fb.sample(sRep, u * 0.11f + in.al.y).x + 0.6f * Fb.sample(sRep, u * 0.31f + 0.3f * in.al.y).y;
+    float a = in.al.x * z * z * sat(0.72f + 0.95f * n);
+    float3 N = F.camR.xyz * in.q.x + F.camU.xyz * in.q.y - F.camF.xyz * z;
+    float nl = sat(dot(N, F.sun.xyz) * 0.5f + 0.5f), vis = sunStatic(in.P, F, SM, 0.0f), t = length(in.P - F.camP.xyz);
+    float3 col = SUNP * (0.16f + 0.62f * nl * nl) * vis + float3(0.27f, 0.41f, 0.68f);
+    a *= ss(0.4f, 1.4f, t);
+    return float4(col * a, a);
 }
 fragment float4 grainF(GraO in [[stage_in]], constant FrameU& F [[buffer(0)]]) {
     float r2 = dot(in.q, in.q);
@@ -1053,6 +1119,9 @@ struct TreO {
     float var [[flat]];
     uint mat [[flat]];
     float4 inst [[flat]];
+#ifdef TEMPORAL
+    float3 was; // where this point stood a frame ago
+#endif
 };
 static float3 octN(uint a) {
     float2 e = float2(float(short(a & 0xffffu)), float(short(a >> 16))) / 32767.0f;
@@ -1066,6 +1135,21 @@ static float3 octN(uint a) {
 static inline float3 orient(float3 p, float4 r) {
     p = float3(p.x * r.x - p.z * r.y, p.y, p.x * r.y + p.z * r.x);
     return p + float3(r.z, 0.0f, r.w) * p.y - float3(0.0f, r.z * p.x + r.w * p.z, 0.0f);
+}
+// How far the breeze, or the excitement, has carried a vertex of a national flag or of someone in the crowd at time tm.
+static float3 sceneryMove(uint mat, float3 P, float3 N, float2 uv, float fx, float tm) {
+    if (mat == uint(M_NATION)) {
+        float a = tm * 6.2f - uv.x * 7.5f + P.z * 1.7f + uv.y * 0.9f;
+        return N * (fx * (0.17f * sin(a) + 0.05f * sin(tm * 10.3f - uv.x * 14.0f + P.z))) +
+               float3(0.0f, fx * fx * 0.06f * sin(tm * 3.1f + P.z), 0.0f);
+    }
+    float ph = uv.x * 6.2831853f, h = uv.y * 2.5f, w = 6.5f + 4.0f * fract(uv.x * 7.0f);
+    float cheer = ss(-0.2f, 0.7f, sin(tm * 0.7f + ph * 3.0f)) * fx; // excitement comes in bursts
+    float up = 0.018f * sin(tm * 2.3f + ph) * ss(0.7f, 1.0f, h);
+    if (fx > 0.6f)
+        up += max(0.0f, sin(tm * w + ph)) * 0.20f * ss(0.2f, 0.7f, cheer);
+    float side = h * 0.030f * sin(tm * 1.7f + ph) + max(h - 1.15f, 0.0f) * 0.16f * cheer * sin(tm * w * 1.3f + ph);
+    return float3(side * 0.7f, up, side * 0.7f);
 }
 vertex TreO treeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]],
                   const device Vtx* V [[buffer(1)]], const device TInst* I [[buffer(2)]]) {
@@ -1083,15 +1167,105 @@ vertex TreO treeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
         P += float3(1.0f, 0.0f, 0.4f) * (k * k * 0.055f * sin(tm * 1.1f + t.m.x * 40.0f) +
                                          0.010f * sat(length(q.xz)) * sin(tm * 2.7f + q.y * 2.0f + t.m.x * 90.0f));
     }
-    o.P = P;
     o.N = orient(octN(v.n), t.r);
-    o.q = q;
     o.uv = float2(v.uv) / 65535.0f;
+    float3 still = P;
+    if (o.mat == uint(M_NATION) || o.mat == uint(M_CROWD))
+        P += sceneryMove(o.mat, still, o.N, o.uv, fx, tm);
+#ifdef TEMPORAL
+    o.was = P;
+    if (o.mat == uint(M_NATION) || o.mat == uint(M_CROWD))
+        o.was = still + sceneryMove(o.mat, still, o.N, o.uv, fx, F.pP.w);
+#endif
+    if (o.mat == uint(M_NATION)) { // the folds tilt the cloth to the light
+        float a = tm * 6.2f - o.uv.x * 7.5f + still.z * 1.7f + o.uv.y * 0.9f;
+        o.N = normalize(o.N - float3(-o.N.z, 0.0f, o.N.x) * ((0.17f * sin(a) - o.uv.x * 1.27f * cos(a)) / 1.7f));
+    }
+    o.P = P;
+    o.q = q;
     o.ao = float(v.m.z) / 255.0f;
     o.var = float(v.m.y) / 255.0f;
     o.inst = float4(t.m.x, t.m.y, t.m.z, t.p.w);
     o.pos = proj(P, F);
     return o;
+}
+// paint and jackets, in the order of the PT_ names in Scenery.h
+static float3 paintCol(int i) {
+    if (i == 0) return float3(0.52f, 0.025f, 0.018f);
+    if (i == 1) return float3(0.012f, 0.13f, 0.52f);
+    if (i == 2) return float3(0.80f, 0.53f, 0.012f);
+    if (i == 3) return float3(0.014f, 0.24f, 0.075f);
+    if (i == 4) return float3(0.85f, 0.19f, 0.006f);
+    if (i == 5) return float3(0.66f, 0.055f, 0.22f);
+    if (i == 6) return float3(0.008f, 0.30f, 0.31f);
+    if (i == 7) return float3(0.14f, 0.035f, 0.30f);
+    if (i == 8) return float3(0.74f, 0.76f, 0.78f);
+    if (i == 9) return float3(0.012f, 0.030f, 0.11f);
+    if (i == 10) return float3(0.29f, 0.55f, 0.030f);
+    if (i == 11) return float3(0.19f, 0.016f, 0.032f);
+    if (i == 12) return float3(0.010f, 0.011f, 0.014f);
+    if (i == 13) return float3(0.060f, 0.072f, 0.095f);
+    if (i == 14) return float3(0.52f, 0.27f, 0.17f);
+    if (i == 15) return float3(0.19f, 0.13f, 0.065f);
+    if (i == 16) return float3(0.46f, 0.36f, 0.16f);
+    return float3(0.030f, 0.033f, 0.042f);
+}
+// National flags. p.x runs from the hoist to the fly, p.y from the top down; each in its own proportions.
+static float3 nationFlag(int c, float2 p) {
+    float3 white = float3(0.80f, 0.81f, 0.82f), red = float3(0.55f, 0.016f, 0.022f), blue = float3(0.006f, 0.040f, 0.23f);
+    float u = p.x, v = p.y;
+    if (c == 0) { // Switzerland, square
+        float x = fabs(u - 0.5f), y = fabs(v - 0.5f);
+        return (x < 0.09375f && y < 0.3125f) || (y < 0.09375f && x < 0.3125f) ? white : red;
+    }
+    if (c == 1) // France
+        return u < 0.33333f ? float3(0.0f, 0.022f, 0.29f) : u < 0.66667f ? white : float3(0.74f, 0.010f, 0.018f);
+    if (c == 2) // Italy
+        return u < 0.33333f ? float3(0.0f, 0.26f, 0.060f) : u < 0.66667f ? float3(0.87f, 0.88f, 0.86f) : float3(0.61f, 0.024f, 0.030f);
+    if (c == 3) // Austria
+        return v > 0.33333f && v < 0.66667f ? white : float3(0.57f, 0.012f, 0.027f);
+    if (c == 4) // Germany
+        return v < 0.33333f ? float3(0.008f, 0.008f, 0.008f) : v < 0.66667f ? float3(0.72f, 0.0f, 0.0f) : float3(0.93f, 0.62f, 0.0f);
+    if (c == 5) { // Norway, 22 by 16
+        float x = u * 22.0f, y = v * 16.0f;
+        if ((x > 7.0f && x < 9.0f) || (y > 7.0f && y < 9.0f))
+            return float3(0.0f, 0.016f, 0.105f);
+        return (x > 6.0f && x < 10.0f) || (y > 6.0f && y < 10.0f) ? white : float3(0.49f, 0.004f, 0.024f);
+    }
+    if (c == 6) { // Sweden, 16 by 10
+        float x = u * 16.0f, y = v * 10.0f;
+        return (x > 5.0f && x < 7.0f) || (y > 4.0f && y < 6.0f) ? float3(0.99f, 0.60f, 0.0f) : float3(0.0f, 0.145f, 0.38f);
+    }
+    if (c == 7) { // Finland, 18 by 11
+        float x = u * 18.0f, y = v * 11.0f;
+        return (x > 5.0f && x < 8.0f) || (y > 4.0f && y < 7.0f) ? float3(0.0f, 0.028f, 0.23f) : white;
+    }
+    if (c == 8) // Japan
+        return length(float2((u - 0.5f) * 1.5f, v - 0.5f)) < 0.3f ? float3(0.50f, 0.0f, 0.026f) : white;
+    if (c == 9) { // United Kingdom, 60 by 30: the red saltire counterchanged, broad white uppermost at the hoist
+        float x = u * 60.0f, y = v * 30.0f, ax = fabs(x - 30.0f), ay = fabs(y - 15.0f);
+        if (ax < 3.0f || ay < 3.0f)
+            return red;
+        if (ax < 5.0f || ay < 5.0f)
+            return white;
+        float d1 = (2.0f * y - x) * 0.4472136f, d2 = (2.0f * y + x - 60.0f) * 0.4472136f, s = x < 30.0f ? 1.0f : -1.0f;
+        if ((d1 * s > 0.0f && d1 * s < 2.0f) || (d2 * s > 0.0f && d2 * s < 2.0f))
+            return red;
+        return fabs(d1) < 3.0f || fabs(d2) < 3.0f ? white : blue;
+    }
+    if (c == 10) // Netherlands
+        return v < 0.33333f ? float3(0.42f, 0.012f, 0.020f) : v < 0.66667f ? white : float3(0.012f, 0.060f, 0.26f);
+    if (u < 0.5f - fabs(v - 0.5f)) // Czechia
+        return float3(0.006f, 0.062f, 0.21f);
+    return v < 0.5f ? white : float3(0.68f, 0.006f, 0.010f);
+}
+// Orange netting: a diamond mesh cut from the panel's uv, a rope along the top and bottom. Returns how much of the pixel it covers.
+static float netCover(float2 uv, float fp) {
+    float a = uv.x * 20.0f + uv.y * 15.0f, b = uv.x * 20.0f - uv.y * 15.0f;
+    float d = 0.5f - max(fabs(fract(a) - 0.5f), fabs(fract(b) - 0.5f)); // distance to the nearest cord, in cells
+    float cord = 1.0f - ss(0.15f - fp * 6.0f, 0.15f + fp * 6.0f, d);
+    float c = mix(cord, 0.70f, ss(0.007f, 0.022f, fp)); // far off it is a steady veil, never a moire
+    return uv.y < 0.035f || uv.y > 0.965f ? 1.0f : c;
 }
 // Both meshes in a distance transition own complementary portions of the
 // existing four samples. Dissolving entire pixels leaves a visible screen door.
@@ -1111,7 +1285,20 @@ static uint forestCoverage(float fade, float coverage, float2 pixel) {
     uint start = uint(4.0f * lo + rn), end = uint(4.0f * mix(lo, hi, coverage) + rn);
     return (1u << end) - (1u << start);
 }
-fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant FrameU& F [[buffer(0)]],
+#ifdef TEMPORAL
+struct PropO {
+    float4 color [[color(0)]];
+    float4 m [[color(1)]]; // motion in pixels, the depth it belongs to, 1; zero for all that stands still
+    uint mask [[sample_mask]];
+};
+#endif
+#ifndef TEMPORAL
+struct PropO {
+    float4 color [[color(0)]];
+    uint mask [[sample_mask]];
+};
+#endif
+fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant FrameU& F [[buffer(0)]],
                       texture2d<float> BG [[texture(0)]], depth2d_array<float> SM [[texture(1)]],
                       texture3d<float> NT [[texture(2)]], texture2d<float> Fb [[texture(3)]],
                       texture2d<float> WM [[texture(4)]], texture3d<float> Lt [[texture(5)]],
@@ -1124,7 +1311,13 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
     int m = int(in.mat);
     if (m == M_FAN)
         cov = sat((bg.w - 0.5f) / fw + 0.5f);
-    uint mask = forestCoverage(in.inst.y, cov * ss(0.27f, 1.10f, t), in.pos.xy + F.jit.z);
+    float fade = in.inst.y;
+    if (m == M_NET) { // cut out by dithering its coverage
+        fade = netCover(in.uv, fp);
+        if (fade <= 0.001f)
+            discard_fragment();
+    }
+    uint mask = forestCoverage(fade, cov * ss(0.27f, 1.10f, t), in.pos.xy + F.jit.z);
     if (!mask)
         discard_fragment();
     Surf S = newSurf(N, SNOWA);
@@ -1233,6 +1426,26 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
             float tx = WM.sample(sLin, float2(in.uv.x, in.uv.y)).x;
             S.alb = mix(float3(0.016f, 0.030f, 0.062f), float3(0.90f), tx);
         }
+        if (m == M_NET) {
+            S.alb = float3(0.86f, 0.105f, 0.0f);
+            S.trans = 0.25f;
+            S.wrap = 0.25f;
+        } else if (m == M_NATION) {
+            S.alb = nationFlag(int(round(in.var * 255.0f)), in.uv);
+            S.trans = 0.35f;
+            S.wrap = 0.35f;
+        } else if (m == M_CROWD || m == M_PAINT) {
+            int c = int(round(in.var * 255.0f));
+            S.alb = paintCol(c);
+            S.trans = 0.0f;
+            S.wrap = 0.35f;
+            S.sheen = c == 14 ? 0.0f : 0.05f;
+            if (c == 16) {
+                S.spec = 0.5f;
+                S.gloss = 40.0f;
+            }
+            ao = in.ao;
+        }
         N = bump(NT, N, in.P, 26.0f, 0.10f * ow(0.04f, fp), 109u);
     }
     S.N = N;
@@ -1248,7 +1461,18 @@ fragment CoverO treeF(TreO in [[stage_in]], bool front [[front_facing]], constan
         col += SUNC * glitter(float3(in.P.x, 0.0f, in.P.z + in.P.y), N, normalize(L - rd), fp) * 3.0f * vis;
     if (m == M_POLE && in.var > 0.9f) // a lit window
         col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);
-    return CoverO{float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f), mask};
+    PropO o;
+    o.color = float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
+    o.mask = mask;
+#ifdef TEMPORAL
+    o.m = float4(0.0f);
+    if (m == M_NATION || m == M_CROWD) {
+        float w = max(dot(v, F.camF.xyz), 0.02f);
+        float2 n = float2(dot(v, F.camR.xyz) / F.camR.w, dot(v, F.camU.xyz) / F.camU.w) / w;
+        o.m = float4(motion(in.was - F.pP.xyz, n, F), in.pos.z, 1.0f);
+    }
+#endif
+    return o;
 }
 // ---- portraits: every variety of tree, drawn at launch from its finest mesh on eight bearings. Beyond the first few rows the forest is
 // made of these, relit per pixel from stored normals, occlusion and depth, so a fir at two hundred metres still has all its boughs
@@ -1595,7 +1819,7 @@ vertex RidO riderV(uint vid [[vertex_id]], constant F4& R [[buffer(1)]]) {
     return o;
 }
 static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n, thread const uchar* ls, int m0,
-                      texture3d<float> NT) {
+                      texture3d<float> NT, constant FrameU& F) {
     float e = clamp(fp * 0.6f, 0.0022f, 0.02f);
     float2 k = float2(1.0f, -1.0f);
     int id;
@@ -1616,7 +1840,7 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
     if (m == M_JACKET) {
         bool shell = b.Y.w < 0.10f;
         float hy = b.m.x > 3.5f ? q.y - hemY(NT, q, b.m.w, sd) : q.y;
-        S.alb = float3(0.70f, 0.130f, 0.022f) *
+        S.alb = (F.suit[0].w > 0.0f ? F.suit[0].xyz : float3(0.70f, 0.130f, 0.022f)) *
                 (0.90f + 0.12f * vn3(NT, q * 14.0f, 111u) + 0.10f * vn3(NT, q * 3.7f, 109u));
         S.alb *= mix(1.0f, 0.80f + 0.28f * ss(-0.6f, 0.7f, cloth(NT, q, L, sd)), mid);
         if (!shell) {
@@ -1636,7 +1860,7 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         S.gloss = shell ? 20.0f : 8.0f;
         cling = 0.12f;
     } else if (m == M_PANTS) {
-        S.alb = float3(0.040f, 0.041f, 0.046f) * (0.85f + 0.30f * vn3(NT, q * 11.0f, 113u)) *
+        S.alb = (F.suit[0].w > 0.0f ? F.suit[1].xyz : float3(0.040f, 0.041f, 0.046f)) * (0.85f + 0.30f * vn3(NT, q * 11.0f, 113u)) *
                 mix(1.0f, 0.72f + 0.46f * ss(-0.6f, 0.7f, cloth(NT, q, L, sd)), mid);
         S.N = bump(NT, S.N, q, 38.0f, 0.12f * ow(0.026f, fp), 109u);
         S.wrap = 0.08f;
@@ -1652,7 +1876,7 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         cling = 0.24f;
         S.N = bump(NT, S.N, q, 70.0f, 0.12f * ow(0.014f, fp), 115u);
     } else if (m == M_HELMET) {
-        S.alb = float3(0.030f, 0.031f, 0.034f);
+        S.alb = F.suit[0].w > 0.0f ? F.suit[2].xyz : float3(0.030f, 0.031f, 0.034f);
         S.spec = 0.10f;
         S.gloss = 34.0f;
         S.fres = 0.04f;
@@ -1706,6 +1930,8 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
                                        0.35f * vn3(NT, float3(q.x * 5.0f, q.y * 4.0f, 3.0f), 126u)));
             S.alb = mix(S.alb, float3(0.36f),
                         ss(b.X.w - 0.012f, b.X.w - 0.007f, fabs(q.x)) * (1.0f - ss(L - 0.30f, L - 0.24f, fabs(q.y))));
+            if (F.suit[0].w > 0.0f)
+                S.alb = S.alb.y * 2.3f * F.suit[2].xyz + 0.02f;
             S.spec = 0.20f;
             S.gloss = 46.0f;
             S.fres = 0.045f;
@@ -1762,11 +1988,16 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     float3 o = F.camP.xyz,
            d = normalize(F.camF.xyz + F.camR.xyz * (rn.x * F.camR.w) + F.camU.xyz * (rn.y * F.camU.w)),
            L = F.sun.xyz;
-    float t0 = 0.05f, t1 = 60.0f, px = F.camF.w;
+    float t0 = 0.05f, t1 = 900.0f, px = F.camF.w;
+    if (F.own.w > 1.5f) { // a ghost is half there: every other pixel, moving on each frame
+        uint2 g = uint2(in.pos.xy);
+        if (((g.x + g.y * 3u + uint(F.frame) * 3u) % 5u) > 1u)
+            discard_fragment();
+    }
     if (!boxHit(o, 1.0f / d, F.bb0.xyz, F.bb1.xyz, t0, t1))
         discard_fragment();
     uchar ls[96];
-    int m = gather(o, d, P, tiles, uint2(in.pos.xy), F.W, ls, 0.03f), id = 0, bid = 0;
+    int m = gather(o, d, P, tiles, uint2(in.pos.xy - F.own.xy), uint(F.own.z), ls, 0.03f), id = 0, bid = 0;
     if (m == 0)
         discard_fragment();
     float t = t0, best = 1e9f, bt = 0.0f;
@@ -1799,7 +2030,12 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     }
     float3 Q = o + d * t;
     float fp = t * px;
-    Surf S = surfRider(Q, id, fp, P, F.nPrim, ls, m, NT);
+    Surf S = surfRider(Q, id, fp, P, F.nPrim, ls, m, NT, F);
+    if (F.own.w > 1.5f) {
+        S.alb = mix(S.alb, float3(0.45f, 0.75f, 1.0f), 0.75f);
+        S.spec = 0.0f;
+        S.fres = 0.0f;
+    }
     if (dot(S.N, d) > 0.0f)
         S.N = normalize(S.N - d * (1.02f * dot(S.N, d)));
     int k;

@@ -904,6 +904,266 @@ struct Space {
     }
 };
 
+// ------------------------------------------------- crowd, rival and signals
+
+// People at the finish: a bed of talking, shouting voices with whoops, claps and cowbells.
+// Voices are a buzzy source through two moving formants, one syllable after another.
+struct Crowd {
+    struct Voice {
+        Svf one, two;
+        double phase = 0., hz = 180., step = 0., syl = 0., rate = 4., amp = 0., next = 0., bend = 0.;
+        double l = .7, r = .7;
+    };
+    struct Whoop {
+        Svf form;
+        double age = 0., span = 0., phase = 0., from = 0., to = 0., l = 0., r = 0.;
+        bool active = false;
+    };
+    struct Clap {
+        Svf body;
+        double age = 0., decay = .006, l = 0., r = 0.;
+        bool active = false;
+    };
+    struct Bell {
+        double age = 0., p = 0., q = 0., sp = 0., sq = 0., l = 0., r = 0.;
+        int more = 0;
+        bool active = false;
+    };
+    Rng r{0x2f6b91d3u};
+    std::array<Voice, 14> voices;
+    std::array<Whoop, 4> whoops;
+    std::array<Clap, 10> claps;
+    std::array<Bell, 3> bells;
+    Drift swell{r, .37}, ripple{r, 1.1};
+    Glide gain, side;
+    double excite = 0.;
+
+    Crowd() {
+        for (size_t i = 0; i < voices.size(); ++i) {
+            Voice& v = voices[i];
+            const double where = -.8 + 1.6 * double((i * 5) % voices.size()) / double(voices.size() - 1);
+            const Stereo p = pan(1., where);
+            v.l = p.l;
+            v.r = p.r;
+            v.syl = r.next();
+            v.phase = r.next();
+            speak(v);
+        }
+    }
+    void speak(Voice& v) {
+        // Open vowels as the crowd gets louder.
+        static constexpr double vowels[6][2] = {{730., 1090.}, {570., 840.},  {660., 1720.},
+                                                {440., 1020.}, {640., 1190.}, {530., 1840.}};
+        const double(&f)[2] = vowels[r.next() < .5 * excite ? 0 : r.bits() % 6u];
+        const double size = r.range(.88, 1.2);
+        v.rate = r.range(3.1, 5.9);
+        v.hz = r.logrange(115., 310.) * (1. + .45 * excite);
+        v.bend = r.range(-.14, .14);
+        v.next = r.next() < .16 * (1. - excite) ? .12 : r.range(.45, 1.);
+        v.one.tune(f[0] * size, 4.5);
+        v.two.tune(f[1] * size, 6.);
+    }
+    void control(double level, double pan_, double loud) {
+        gain.target = loud;
+        side.target = .7 * pan_;
+        excite = bound(level, 0., 1.);
+        for (Voice& v : voices) {
+            v.syl += v.rate * (1. + .25 * excite) * kStep;
+            if (v.syl >= 1.) {
+                v.syl -= 1.;
+                v.amp = v.next;
+                speak(v);
+            }
+            v.step = v.hz * (1. + v.bend * (v.syl - .5)) * kDt;
+        }
+        if (loud < 1e-5)
+            return;
+        if (r.next() < kStep * (.8 + 7. * excite))
+            for (Whoop& w : whoops)
+                if (!w.active) {
+                    const Stereo p = pan(r.range(.35, 1.), r.range(-.85, .85));
+                    w = Whoop{};
+                    w.span = r.range(.35, .85);
+                    w.from = r.range(320., 520.);
+                    w.to = w.from * r.range(1.35, 2.);
+                    w.form.tune(r.range(850., 1350.), 2.2);
+                    w.l = p.l;
+                    w.r = p.r;
+                    w.active = true;
+                    break;
+                }
+        if (r.next() < kStep * (9. + 45. * excite))
+            for (Clap& c : claps)
+                if (!c.active) {
+                    const Stereo p = pan(r.range(.3, 1.), r.range(-.9, .9));
+                    c.age = 0.;
+                    c.decay = r.range(.004, .011);
+                    c.body.clear();
+                    c.body.tune(r.logrange(900., 2600.), 1.6);
+                    c.l = p.l;
+                    c.r = p.r;
+                    c.active = true;
+                    break;
+                }
+        if (r.next() < kStep * (.45 + 1.2 * excite))
+            for (Bell& b : bells)
+                if (!b.active) {
+                    const Stereo p = pan(r.range(.4, 1.), r.range(-.8, .8));
+                    const double f = r.range(520., 720.);
+                    b.sp = f * kDt;
+                    b.sq = f * 1.504 * kDt;
+                    b.p = b.q = b.age = 0.;
+                    b.more = 1 + int(5. * r.next());
+                    b.l = p.l;
+                    b.r = p.r;
+                    b.active = true;
+                    break;
+                }
+    }
+    Stereo tick() {
+        const double g = gain.tick(), p = side.tick();
+        if (gain.target < 1e-5 && g < 1e-5)
+            return {};
+        const double wave = 1. + .22 * swell.tick(r) + .12 * ripple.tick(r);
+        Stereo sum;
+        for (Voice& v : voices) {
+            v.phase += v.step;
+            if (v.phase >= 1.)
+                v.phase -= 1.;
+            const double buzz = 2. * v.phase - 1. + .7 * r.bipolar();
+            // Raised cosine without the call: each syllable swells and falls away.
+            const double u = v.syl * (1. - v.syl) * 4.;
+            const double x = (v.one.band(buzz) + .65 * v.two.band(buzz)) * (.12 + v.amp * u * u);
+            sum.l += x * v.l * .2;
+            sum.r += x * v.r * .2;
+        }
+        for (Whoop& w : whoops) {
+            if (!w.active)
+                continue;
+            const double u = w.age / w.span;
+            w.age += kDt;
+            if (u >= 1.) {
+                w.active = false;
+                continue;
+            }
+            w.phase += mix(w.from, w.to, ease(u * 2.2) - .35 * ease(u * 2. - 1.)) * kDt;
+            if (w.phase >= 1.)
+                w.phase -= 1.;
+            const double x = w.form.band(2. * w.phase - 1. + .25 * r.bipolar()) * fade(u, 0., .18) * fade(u, 1., .6);
+            sum.l += x * w.l * .24;
+            sum.r += x * w.r * .24;
+        }
+        for (Clap& c : claps) {
+            if (!c.active)
+                continue;
+            const double x = c.body.band(r.bipolar()) * fade(c.age, 0., .0008) * std::exp(-c.age / c.decay);
+            c.age += kDt;
+            if (c.age > c.decay * 8.)
+                c.active = false;
+            sum.l += x * c.l * .22;
+            sum.r += x * c.r * .22;
+        }
+        for (Bell& b : bells) {
+            if (!b.active)
+                continue;
+            b.p += b.sp;
+            b.q += b.sq;
+            b.p -= std::floor(b.p);
+            b.q -= std::floor(b.q);
+            // The next clank starts from where this one has decayed to.
+            const double x = std::tanh(1.8 * (std::sin(kTau * b.p) + .7 * std::sin(kTau * b.q))) *
+                             fade(b.age, 0., .0025) * fade(b.age, .17, .12) * std::exp(-b.age / .055);
+            b.age += kDt;
+            if (b.age >= .17) {
+                b.age = 0.;
+                if (--b.more <= 0)
+                    b.active = false;
+            }
+            sum.l += x * b.l * .045;
+            sum.r += x * b.r * .045;
+        }
+        const double k = g * wave;
+        return {sum.l * k * std::sqrt(1. - p), sum.r * k * std::sqrt(1. + p)};
+    }
+};
+
+// Another board nearby: the hiss and scrape, heard through cold air.
+struct Rival {
+    Rng r{0x63a0c4e9u};
+    Drift rough{r, 11.}, chatter{r, 43.};
+    Band base{390., .8}, snow{1150., 1.}, edge{2250., 1.5};
+    One dull;
+    Ears ears;
+    Glide hiss, scrape, side;
+    const double gDull = pole(2400.);
+    void control(double level, double pan_, double cut) {
+        hiss.target = level;
+        scrape.target = level * cut;
+        side.target = .9 * pan_;
+    }
+    Stereo tick() {
+        const double h = hiss.tick(), s = scrape.tick(), p = side.tick();
+        if (hiss.target < 1e-5 && h < 1e-5)
+            return {};
+        const double a = rough.tick(r), b = chatter.tick(r), x = r.noise(), z = r.noise();
+        const double y = (.6 * base(x) + .42 * snow(x)) * h * (1. + .3 * a) +
+                         (.7 * edge(z) + .3 * snow(z)) * s * bound(1. + .5 * a + .5 * b, .1, 2.);
+        return ears.place(dull.low(y, gDull), p) * .028;
+    }
+};
+
+// Start beeps and medal bells.
+struct Signals {
+    struct Note {
+        double wait = 0., age = 0., phase = 0., step = 0., hold = 0., decay = .1, gain = 0.;
+        bool bell = false, active = false;
+    };
+    std::array<Note, 10> notes{};
+    void add(double wait, double hz, double hold, double decay, double gain, bool bell) {
+        Note* n = &notes[0];
+        for (Note& v : notes) {
+            if (!v.active) {
+                n = &v;
+                break;
+            }
+            if (v.age > n->age)
+                n = &v;
+        }
+        *n = Note{wait, 0., 0., hz * kDt, hold, decay, gain, bell, true};
+    }
+    Stereo tick() {
+        double sum = 0.;
+        for (Note& n : notes) {
+            if (!n.active)
+                continue;
+            if (n.wait > 0.) {
+                n.wait -= kDt;
+                continue;
+            }
+            const double t = n.age;
+            n.age += kDt;
+            n.phase += n.step;
+            n.phase -= std::floor(n.phase);
+            const double w = kTau * n.phase;
+            double y, e;
+            if (n.bell) {
+                const double fall = std::exp(-t / n.decay);
+                y = std::sin(w) + .3 * fall * std::sin(2. * w) + .14 * fall * fall * std::sin(3. * w);
+                e = fade(t, 0., .006) * fall * fade(t, n.decay * 5., n.decay * 3.);
+                if (t >= n.decay * 5.)
+                    n.active = false;
+            } else {
+                y = std::sin(w) + .16 * std::sin(2. * w) + .06 * std::sin(3. * w);
+                e = fade(t, 0., .008) * fade(t, n.hold + n.decay, n.hold);
+                if (t >= n.hold + n.decay)
+                    n.active = false;
+            }
+            sum += y * e * n.gain;
+        }
+        return {sum, sum};
+    }
+};
+
 struct Master {
     Svf hpL, hpR;
     One warmL, warmR, sides, tiltL, tiltR;
@@ -940,7 +1200,7 @@ struct Master {
 
 // ---------------------------------------------------------- shared control
 
-enum class Cue : uint8_t { landing, hit, gate, finish };
+enum class Cue : uint8_t { landing, hit, gate, finish, cheer, beep, chime };
 struct Message {
     Cue cue = Cue::gate;
     float amount = 0.f;
@@ -948,6 +1208,7 @@ struct Message {
 
 struct Controls {
     std::atomic<float> loose{0.f}, ice{0.f}, speed{0.f}, turn{0.f}, brake{0.f}, height{0.f};
+    std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
@@ -1011,6 +1272,16 @@ class Engine {
     Master master;
     Surface surface;
     Drift patch{r, .33};
+
+    // Added voices keep their own noise, so the sounds above are untouched when these are idle.
+    Crowd crowd;
+    Rival rival;
+    Signals signals;
+    double crowdLevel = 0., crowdSide = 0., crowdSlow = 0., rivalLevel = 0., rivalSide = 0., rivalCut = 0.;
+    double cheerAge = 10., cheerStrength = 0., cheerHeard = 0.;
+    double live = 0., liveTo = 0., awake = 0., awakeTo = 0., now = 0.;
+    double cheerAsked = -10., beepAsked = -10., chimeAsked = -10.;
+    int beepWas = -1, chimeWas = 0;
 
     int clock = 0, gateIndex = 0;
     double loose = 0., ice = 0., speedA = 0., speedB = 0., turn = 0., brake = 0., heightA = 0., heightB = 0.;
@@ -1112,6 +1383,43 @@ class Engine {
             cloud(.12, 1.3, 90., .035, 2600., 11500., -.2, .2, .95, .7);
             gateIndex = 0;
             break;
+        // Repeats within a moment are one request, so these may be called every frame.
+        case Cue::cheer: {
+            const double s = bound(double(m.amount), 0., 2.);
+            if (now - cheerAsked > .5) {
+                cheerAge = std::min(cheerAge, fade(cheerAge, 3.2, 1.4) > 0. ? .25 : 0.);
+                cheerStrength = s;
+            } else
+                cheerStrength = std::max(cheerStrength, s);
+            cheerAsked = now;
+            break;
+        }
+        case Cue::beep: {
+            const int n = m.amount > 0.f ? 1 + int(m.amount) : 0;
+            if (n != beepWas || now - beepAsked > .5) {
+                if (n)
+                    signals.add(0., 659.255, .09, .07, .085, false);
+                else
+                    signals.add(0., 987.767, .42, .22, .1, false);
+            }
+            beepWas = n;
+            beepAsked = now;
+            break;
+        }
+        case Cue::chime: {
+            const int medal = int(m.amount);
+            if (medal != chimeWas || now - chimeAsked > .5) {
+                // Gold climbs furthest.
+                static constexpr double tune[3][4] = {{523.251, 659.255, 783.991, 1046.502},
+                                                      {493.883, 622.254, 739.989, 0.},
+                                                      {440., 554.365, 0., 0.}};
+                for (int k = 0; k < 5 - medal; ++k)
+                    signals.add(.13 * k, tune[medal - 1][k], 0., k == 4 - medal ? .42 : .24, .065, true);
+            }
+            chimeWas = medal;
+            chimeAsked = now;
+            break;
+        }
         }
     }
 
@@ -1211,6 +1519,27 @@ class Engine {
         contactGain.target = contactBus * (1. - .8 * stun);
         eventGain.target = eventBus;
         muffle.target = .6 * stun;
+
+        now += kStep;
+        liveTo = riding || results ? 1. : 0.;
+        awakeTo = paused ? 0. : 1.;
+        crowdLevel += (double(controls.crowd.load(relaxed)) - crowdLevel) * lag(.06);
+        crowdSide += (double(controls.crowdPan.load(relaxed)) - crowdSide) * lag(.08);
+        crowdSlow += (crowdLevel - crowdSlow) * lag(1.1);
+        const double surge = std::max(0., crowdLevel - crowdSlow);
+        const double near = crowdLevel > 1e-4 ? sq(crowdLevel) : 0.;
+        cheerAge += kStep;
+        const double roar = fade(cheerAge, 0., .3) * fade(cheerAge, 3.2, 1.4);
+        const double reach = cheerStrength > 1. ? 1. : cheerStrength * near;
+        cheerHeard += (roar * reach - cheerHeard) * lag(.03);
+        const double shout = cheerHeard > 1e-5 ? cheerHeard : 0.;
+        // Paused is silent; the bed also stays off the title screen.
+        crowd.control(std::min(1., roar * std::min(1., cheerStrength) + 1.5 * surge), crowdSide,
+                      .28 * near * (1. + .9 * surge) * live + .5 * shout * awake);
+        rivalLevel += (double(controls.rival.load(relaxed)) - rivalLevel) * lag(.08);
+        rivalSide += (double(controls.rivalPan.load(relaxed)) - rivalSide) * lag(.08);
+        rivalCut += (double(controls.rivalCut.load(relaxed)) - rivalCut) * lag(.05);
+        rival.control((rivalLevel > 1e-4 ? rivalLevel : 0.) * live, rivalSide, rivalCut);
     }
 
     Stereo sample() {
@@ -1246,6 +1575,10 @@ class Engine {
             if (b.active)
                 tone += b.tick();
         mixdown += tone * eg;
+
+        live = bound(live + (liveTo > live ? 1. : -1.) * (liveTo == live ? 0. : 1. / (.03 * kRate)), 0., 1.);
+        awake = bound(awake + (awakeTo > awake ? 1. : -1.) * (awakeTo == awake ? 0. : 1. / (.03 * kRate)), 0., 1.);
+        mixdown += crowd.tick() + rival.tick() + signals.tick() * awake;
 
         // Linear ramps reach exact digital silence in 20 ms.
         output = bound(output + (outputOn ? 1. : -1.) / (.02 * kRate), 0., 1.);
@@ -1296,6 +1629,33 @@ class SnowAudio {
         engine_->controls.ice.store(clean(ice, 0.f, 1.f), std::memory_order_relaxed);
     }
     void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
+    // Finish-line crowd: nearness 0..1 and side -1..1.
+    void crowd(float level, float pan) {
+        engine_->controls.crowd.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.crowdPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
+    }
+    // Nearest rival: board level, side and edge scrape.
+    void others(float level, float pan, float cut) {
+        engine_->controls.rival.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.rivalPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.rivalCut.store(clean(cut, 0.f, 1.f), std::memory_order_relaxed);
+    }
+    // The crowd erupts. Above 1 it is heard however far away they are.
+    void cheer(float strength) {
+        const float s = clean(strength, 0.f, 2.f);
+        if (s > 0.f)
+            engine_->controls.push(snowaudio_detail::Cue::cheer, s);
+    }
+    // Countdown: n > 0 a short beep, 0 the go tone.
+    void beep(int n) {
+        if (n >= 0)
+            engine_->controls.push(snowaudio_detail::Cue::beep, float(std::min(n, 100)));
+    }
+    // 1 gold, 2 silver, 3 bronze.
+    void chime(int medal) {
+        if (medal >= 1 && medal <= 3)
+            engine_->controls.push(snowaudio_detail::Cue::chime, float(medal));
+    }
     void update(float speedMps, float turn, float braking, bool airborne, float heightAboveGroundM, float landing,
                 bool hit, bool gate, bool finish, int mode, bool muted) {
         using snowaudio_detail::Cue;

@@ -117,6 +117,7 @@ Copy `scrapyard.toml` (park), `lantern.toml` (village), `amberwood.toml` (trench
 | --- | --- |
 | `mode race` | or `park`, `pipe`, `air`. Outside a race there are no gates to chase and no time bonus |
 | `light day` | or `golden`, `dusk`, `night` |
+| `crowd 120` | people at the finish, 0 to 220. Without it the game chooses for the course (none on a pipe) |
 | `rail TYPE z0 dx0 h0 z1 dx1 h1 w` | something to grind, from one end to the other. `TYPE` is `rail`, `box`, `log`, `pipe`, `fence` or `roof`. `dx` is metres right of the centre line, `h` the height above the snow |
 | `pipe z0 z1 flat radius height` | a superpipe on the centre line |
 | `house z dx yaw w d h` | a solid building |

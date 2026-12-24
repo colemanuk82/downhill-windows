@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # Metal numbers vertex and fragment arguments separately. Here they share one descriptor set. Gpu.h uses the same offsets.
 VB, VT, FB, FT = 0, 8, 32, 40
 TWO = {"impV", "impF", "shafts", "riderV", "riderF", "treeV", "treeF", "terrainV", "terrainF", "farV", "farF", "skyV",
-       "skyF", "grainV", "grainF", "flakeV", "finalV", "finalF", "powder", "lightVol"}  # built full and lite
+       "skyF", "grainV", "grainF", "flakeV", "puffV", "puffF", "finalV", "finalF", "powder", "lightVol"}  # built full and lite
 
 PRELUDE = r'''
 #define F4 float4

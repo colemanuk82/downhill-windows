@@ -69,6 +69,7 @@ struct Geo {
 };
 
 // Each tile collects a conservative superset of possible ray hits in primitive order.
+#define MAXRIV 7
 #define RIDER_TILE 16
 #define RIDER_WORDS 3
 struct RiderTile {
@@ -103,6 +104,9 @@ struct FrameU {
     F4 jit;            // sub-pixel offset of this frame in clip units, z a dither shift. Zero without temporal upscaling
     F4 mood; // x how bright lit windows look
     F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
+    F4 own;     // which figure this draw is: its tile map's corner in pixels and its width; 0 the player, 1 a rival, 2 a ghost
+    F4 suit[3]; // jacket, trousers, helmet and board; w 1 to use them
+    F4 riv[MAXRIV]; // rivals near enough to throw a shadow: where they stand, and how tall
     int W, Hh, nPrim, frame;
 };
 
@@ -157,7 +161,11 @@ enum {
     M_BUCKLE = 21,
     M_FLAG = 30,
     M_POLE = 31,
-    M_BANNER = 32
+    M_BANNER = 32,
+    M_NET = 33,
+    M_NATION = 34,
+    M_CROWD = 35,
+    M_PAINT = 36
 };
 
 // ---------------------------------------------------------------- scalar maths

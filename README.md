@@ -14,7 +14,9 @@
   <a href="#play-on-windows">Play</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#replays">Replays</a> ·
+  <a href="#ways-to-ride">Modes</a> ·
   <a href="TRACKS.md">Make a track</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
   <a href="CREDITS.md">Credits</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="LICENSE">MIT</a>
@@ -40,12 +42,39 @@ What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk8
 - more than one mountain, and a [method for building new tracks](TRACKS.md) from real laser scans
 - six real Swiss mountains, from an easy forest cruise to an expert face
 - rails, grinds with balance, a superpipe and six designed maps
+- racing against five rivals, slalom, time trials, practice, freeride and an eight-event tour
+- snow that keeps the shape of every turn and landing, and four kinds of it
+- safety netting, piste markers, national flags and a crowd at the finish
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
 
 | ![The rider sets off from a groomed bench with a snow-covered Swiss range ahead.](docs/bruson-start.jpg) | ![The rider is upside down over a piste cut through snow-laden firs.](docs/bruson-trees.jpg) |
 | --- | --- |
 | **Bruson.** The mountains ahead are the real ones. | **The trees** mostly stand where the scan found them. Gaps in it are filled to match the forest around. |
+
+## Ways to ride
+
+Everything is open from the start. Nothing has to be unlocked.
+
+| | What it is |
+| --- | --- |
+| **World Tour** | Eight events on eight maps, in different snow. Points for every place, against the same five rivals |
+| **Race** | Six on the line, first down wins. Gates and clean landings give a burst of speed |
+| **Time trial** | You, the clock and the ghost of your best run |
+| **Slalom** | Down the last stretch of the mountain between pairs of poles. A miss costs three seconds |
+| **Score run** | The original: gates, tricks and time, all for points |
+| **Practice** | Other riders on the hill and no result. Mark a spot, and go back to it as often as you like |
+| **Freeride** | The mountain to yourself, on or off the piste |
+
+| ![Six riders in different colours on the start line under national flags.](docs/race-start.jpg) | ![A rider following a rival's track through deep powder, past orange netting.](docs/race-powder.jpg) |
+| --- | --- |
+| ![Riding between slalom panels in golden light.](docs/slalom.jpg) | ![The run in to the finish, with flags, banners and a crowd.](docs/finish.jpg) |
+
+**The rivals** are Mika, Yuna, Bastien, Dax and Ingrid. Each has their own colours and their own strengths, and they carve, jump and leave tracks in the same snow as you. They come in three strengths: cruising, quick and fierce.
+
+**The snow** can be natural, fresh powder, icy hardpack or spring slush. Each rides, looks and marks differently. Turns cut a furrow, braking ploughs one, and a landing leaves a crater.
+
+**Medals** are measured, not typed in: the game rides each run itself, in the snow you picked, and sets gold, silver and bronze from that. So a track you add gets fair ones too.
 
 ## The mountains
 
@@ -92,7 +121,7 @@ Steer up a wall and the lip throws you up and back on to the same wall. Spin, fl
 
 ## Play on Windows
 
-You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, the **left and right arrows** change mountain.
+You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, **up and down** change the mode and **left and right** the mountain. **C** changes the snow and **V** the rivals.
 
 ## Build and play on a Mac
 
@@ -142,6 +171,9 @@ Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It appl
 | Backflip / frontflip | Z / X | LB / RB | L1 / R1 |
 | Pause or resume | Esc | Menu | Options |
 | Ride again from results | Return | A | Cross |
+| Mark a spot, in practice and freeride | Q | B | Circle |
+| Back to the mark | T | Y | Triangle |
+| Main menu, from pause or results | Home | B, from results | Circle, from results |
 
 Tap a flip button for one rotation. Hold it on a big drop to go around again. **R** restarts the run, **M** toggles sound and **Control + Command + F** toggles full screen.
 

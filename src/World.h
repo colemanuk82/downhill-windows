@@ -201,6 +201,7 @@ struct Course {
                                 {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
                                 {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
     std::vector<std::string> credits;
+    int crowd = -1; // people at the finish; -1: by the course
     // the survey
     float nx0 = 0, nz0 = 0, ncell = 0, flo = 0;
     int nnx = 0, nnz = 0;
@@ -255,6 +256,8 @@ struct Course {
                 in >> sunFar[0] >> sunFar[1];
             else if (k == "river")
                 in >> river;
+            else if (k == "crowd")
+                in >> crowd;
             else if (k == "treeline")
                 in >> treeline;
             else if (k == "fog")
@@ -395,6 +398,7 @@ static const float GATE_HALF = 3.6f;
 struct Gate {
     float x, y, z;
 };
+static constexpr float POLE_HALF = 2.6f; // half the opening of a slalom gate
 struct Obst {
     float x, y, z, r, h;
     int kind;
@@ -424,13 +428,47 @@ static const float TREE_W[6] = {
     2.70f, 2.20f, 3.0f, 2.25f,
     1.35f, 1.30f}; // reach of the boughs as drawn. TREE_R spaces the planting, and with it the colliders, so it stays put
 
+// What the mountain is covered in today. Natural is the original mix, left alone to the last bit; the others lean on it, so that
+// drifts, wind crust and the groomed strip still show through.
+enum SnowDay { SNOW_NATURAL, SNOW_POWDER, SNOW_ICY, SNOW_SLUSH, NSNOW };
+static int SNOWDAY = SNOW_NATURAL;
+static const char* const SNOW_NAMES[NSNOW] = {"Natural snow", "Fresh powder", "Icy hardpack", "Spring slush"};
+static const char* const SNOW_NOTES[NSNOW] = {"A bit of everything", "Deep, soft and slow to turn", "Fast, loud, little grip", "Heavy and wet, drags on the flats"};
+static F4 snowToday(F4 s) { // loose, ice, groomed, depth
+    if (SNOWDAY == SNOW_POWDER)
+        return {mn(1.f, .74f + .26f * s.x), 0, .06f * s.z, .24f + .62f * s.w};
+    if (SNOWDAY == SNOW_ICY) {
+        const float ice = mn(1.f, .52f + .55f * s.y + .12f * s.z);
+        return {s.x * .22f, ice, s.z * .45f * (1 - ice), s.w * .20f};
+    }
+    if (SNOWDAY == SNOW_SLUSH)
+        return {.40f + .22f * s.x, 0, .25f * s.z, .085f + .16f * s.w};
+    return s;
+}
+
+struct World;
+static void planScenery(World&); // Scenery.h
 struct World {
+    struct Net { // safety netting along the outside of a bend: its posts, and which side of the line (+1: +x)
+        std::vector<V3> p;
+        float side;
+    };
+    struct Spot { // someone watching
+        float x, z, yaw;
+        int row;
+    };
+    std::vector<Net> nets;
+    std::vector<Spot> crowd;
+    std::vector<V3> crowdAt; // a few centres of the crowd, for the noise it makes
+    int crowdN = 0;
     Geo G;
     std::vector<float> T, MAP, C, AO, DYE;
     std::vector<Tree> nearT, farT, rocks;
     std::vector<Obst> obst;
     std::vector<std::vector<int>> bins;
     Gate gates[64], alternate;
+    std::vector<Gate> poles; // the slalom, laid over the last stretch of the run: the middle of each pair
+    float poleZ = 0;         // where it starts
     struct Rail {
         V3 a, b;      // ends of the riding edge
         V3 d;         // along it, in plan
@@ -462,7 +500,7 @@ struct World {
 
     // ------------------------------------------------ course and surface
     float xc(float z) const { return tabv(T.data(), G, z, 1); }
-    F4 snowAt(float x, float z) const { return haldenSnow(x, z, x - xc(z)); }
+    F4 snowAt(float x, float z) const { return snowToday(haldenSnow(x, z, x - xc(z))); }
     float zRun() const { return CO.longRun() ? Z_FINISH + 150 : 1575.f; } // ground looked after for the rider
     float hw(float z) const { return tabv(T.data(), G, z, 2); }
     float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
@@ -634,6 +672,40 @@ struct World {
         for (int i = 0; i < NGATE; i++)
             gates[i].y = H(gates[i].x, gates[i].z);
         alternate.y = H(alternate.x, alternate.z);
+        layPoles();
+    }
+
+    // Pairs of poles, a turn to each side, down the last half kilometre and into the finish. Kickers, rails and drops are left room.
+    void layPoles() {
+        poles.clear();
+        if (CO.mode != MODE_RACE)
+            return;
+        poleZ = mx(20.f, Z_FINISH - 560);
+        int sd = 1;
+        for (float z = poleZ + 38; z < Z_FINISH - 24 && poles.size() < 60;) {
+            const float room = mx(1.f, mn(4.3f, hw(z) - POLE_HALF - 1.2f));
+            float x = 0;
+            bool ok = false;
+            for (int k = 0; k < 4 && !ok; k++) { // this side, the other side, then nearer the middle
+                x = xc(z) + (k & 1 ? -sd : sd) * room * (k < 2 ? 1.f : .45f);
+                ok = true;
+                for (auto& q : KICKS)
+                    ok &= !(z > q.z - q.L - 9 && z < q.z + 26 && std::fabs(x - xc(q.z) - q.dx) < q.hw + POLE_HALF + .6f);
+                for (auto& q : DROPS)
+                    ok &= !(z > q.z - 12 && z < q.z + 30);
+                for (auto& q : rails)
+                    ok &= !(z > q.a.z - 12 && z < q.b.z + 8 && mn(std::fabs(x - q.a.x), std::fabs(x - q.b.x)) < POLE_HALF + 1);
+            }
+            if (!ok) {
+                z += 6;
+                continue;
+            }
+            poles.push_back({x, H(x, z), z});
+            sd = x > xc(z) ? -1 : 1;
+            z += 23 + 3.5f * u01(hashu((uint)poles.size() * 97u + 5u));
+        }
+        if (poles.size() < 8)
+            poles.clear();
     }
 
     // ------------------------------------------------ planting beside the run
@@ -779,6 +851,7 @@ struct World {
             stamp(t.x, t.z, TREE_R[t.var] * t.s * .95f, .34f * t.s, t.var == 5 ? .15f : .46f);
         for (auto& t : rocks)
             stamp(t.x, t.z, t.s * 1.25f, .14f * t.s, .34f);
+        planScenery(*this);
     }
     void plantFar() { // forests over the rest of our mountain
         const float cell = 6.9f;
@@ -1360,8 +1433,11 @@ static Mesh makeRock(uint seed, int nu, int nv) {
     return m;
 }
 
+#include "Scenery.h"
+
 // gates, lip markers and the finish, in world space
-static Mesh makeProps(const World& W) {
+enum PropPart { PROP_FIXED, PROP_GATES, PROP_POLES, PROP_ALL }; // the course gates and the slalom are drawn or left out by the mode
+static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
     Mesh m;
     auto pole = [&](V3 b, float h, float r, float var) {
         tube(m, {b - UP * .5f, b + UP * (h * .5f), b + UP * h}, {r, r, r * .8f}, 7, M_POLE, var, 0, 1);
@@ -1390,10 +1466,29 @@ static Mesh makeProps(const World& W) {
             cloth(a, b, .95f, 1.95f, 6, 4, M_FLAG, (g + .5f) / 255.f, .5f);
         }
     };
-    for (int g = 0; g < NGATE; g++)
-        gateFlags(W.gates[g], g);
-    if (FORK_GATE >= 0)
-        gateFlags(W.alternate, FORK_GATE + 128);           // high bit selects the freestyle flags
+    if (part == PROP_POLES) {
+        for (size_t g = 0; g < W.poles.size(); g++) { // two short panels, blue and orange by turns; the inner pole of each is the one to round
+            const Gate& q = W.poles[g];
+            const float turn = q.x > W.xc(q.z) ? -1.f : 1.f;
+            for (int sd = -1; sd <= 1; sd += 2) {
+                const float x0 = q.x + sd * POLE_HALF, x1 = x0 + sd * .72f;
+                V3 a = v3(x0, W.H(x0, q.z), q.z), b = v3(x1, W.H(x1, q.z), q.z);
+                a.y = b.y = mx(a.y, b.y);
+                pole(a, 1.75f, .019f, .2f);
+                pole(b, sd == turn ? 1.75f : 1.15f, .019f, .2f);
+                cloth(a, b, .55f, sd == turn ? 1.62f : 1.05f, 4, 4, M_FLAG, ((g & 1 ? 128 : 0) + (float)std::min<size_t>(g, 120) + .5f) / 255.f, .35f);
+            }
+        }
+        return m;
+    }
+    if (part != PROP_FIXED) {
+        for (int g = 0; g < NGATE; g++)
+            gateFlags(W.gates[g], g);
+        if (FORK_GATE >= 0)
+            gateFlags(W.alternate, FORK_GATE + 128);       // high bit selects the freestyle flags
+        if (part == PROP_GATES)
+            return m;
+    }
     auto block = [&](V3 c, V3 s, float yaw, uint sd) { // a shovel-cut block of snow, corners worn round
         const int nu = 8, nv = 12;
         std::vector<V3> p(nu * nv), sp(nu, c);
@@ -1558,6 +1653,7 @@ static Mesh makeProps(const World& W) {
         a.y = b.y = y;
         cloth(a, b, 4.5f, 6.2f, 30, 4, M_BANNER, 0, .4f);
     }
+    buildScenery(m, W);
     return m;
 }
 

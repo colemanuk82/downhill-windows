@@ -7,7 +7,9 @@
 
 enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
 enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
-           A_DLSS, A_GENERATE }; // the last two on Windows only
+           A_DLSS, A_GENERATE, // from here on, Windows only
+           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN,
+           A_PLAY0 }; // A_PLAY0 + n picks the nth mode of the menu, the tour last
 
 struct PadLabels {
     const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip;
@@ -59,7 +61,7 @@ inline PadReport readPad(GCExtendedGamepad* p) {
 struct Pad {
     using K = PadReport;
 #ifdef _WIN32
-    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT};
+    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MENU, A_MUTE, A_FULL, A_DLSS, A_GENERATE, A_QUIT};
 #else
     static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT};
 #endif

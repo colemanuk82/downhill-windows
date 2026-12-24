@@ -246,6 +246,7 @@ struct Player {
     std::shared_ptr<const Clip> clip;
     Director director;
     Sim scene;
+    int play = PLAY_SCORE; // which gates stand on the hill
     Body body{};
     Pulse pulse;
     float elapsed = 0, frame = 0;
@@ -257,6 +258,7 @@ struct Player {
         scene = Sim();
         scene.W = w;
         scene.phase = RIDE;
+        scene.play = play;
         scene.em.reserve(clip->frames.size());
         scene.cum.reserve(clip->frames.size());
         tick = -1;
