@@ -1138,11 +1138,17 @@ vertex GraO flakeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
            travel = mean * F.camP.w + float3(0.70f * sin(a), 0.15f * sin(b), 0.20f * cos(b)),
            c = F.camP.xyz + F.camF.xyz * 7.5f, base = float3(u01(h1), u01(h2), u01(h3));
     float3 offset = fract(base + (travel - c) / B) - 0.5f, p = c + offset * B;
+    if (iid & 1u) { // at speed, loose snow close over the piste goes by underneath
+        float lift = u01(h2) * u01(h2);
+        p.y = F.rider.y + F.slope.x * (p.x - F.rider.x) + F.slope.y * (p.z - F.rider.z) + 0.03f + 0.7f * lift;
+        offset.y = 0.0f;
+        w *= float3(1.0f, 0.0f, 1.0f);
+    }
     float d = length(p - F.camP.xyz), size = (0.0016f + 0.0028f * u01(h)) * (F.mood.y == 1.0f ? 1.5f : 1.0f) * (iid % 23u == 0u ? 3.2f : 1.0f), // a few big enough to see
           r = max(size, d * F.camF.w * 0.60f);
     float fade = 1.0f - ss(0.38f, 0.5f, max(max(abs(offset.x), abs(offset.y)), abs(offset.z)));
     return streak(vid, iid, p, w, r,
-                  (0.30f + 0.45f * u01(hashu(h3))) * ss(0.5f, 1.9f, d) * fade * size / r, F);
+                  (iid & 1u ? 1.5f * F.fx.w : 1.0f) * (0.30f + 0.45f * u01(hashu(h3))) * ss(0.5f, 1.9f, d) * fade * size / r, F);
 }
 // Weather snow in three depths round the lens: a few big soft ones close by, a shower of clear ones, a fine screen far off;
 // in a storm some are driven along the ground as well. Each is wrapped in its own box carried ahead of the camera.
@@ -1237,12 +1243,12 @@ vertex WindO windV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
     uint h3 = hashu(h2 + iid + uint(floor(run)) * 131u); // a new place every time round
     float s = fract(run), an = TAU * u01(h3);
     float2 dir = float2(cos(an), sin(an));
-    float far = 0.56f + 0.55f * s + 0.16f * u01(hashu(h3)), len = 0.05f + 0.09f * F.fx.y * s, wide = 0.0011f + 0.0012f * u01(h);
+    float far = 0.50f + 0.58f * s + 0.16f * u01(hashu(h3)), len = 0.05f + 0.20f * F.fx.y * s, wide = 0.0011f + 0.0012f * u01(h);
     WindO o;
     o.q = float2(vid & 1u ? 1.0f : -1.0f, vid & 2u ? 1.0f : -1.0f);
     float2 p = dir * (far + 0.5f * len * o.q.x) + float2(-dir.y, dir.x) * (wide * o.q.y);
     p.y *= 0.85f;
-    o.al = 0.20f * F.fx.y * sin(3.14159f * s);
+    o.al = 0.34f * F.fx.y * sin(3.14159f * s);
     o.pos = float4(p.x, p.y, 0.999f, 1.0f);
     return o;
 }
@@ -1454,6 +1460,8 @@ static float3 paintCol(int i) {
 static float3 nationFlag(int c, float2 p) {
     float3 white = float3(0.80f, 0.81f, 0.82f), red = float3(0.55f, 0.016f, 0.022f), blue = float3(0.006f, 0.040f, 0.23f);
     float u = p.x, v = p.y;
+    if (c == 13 && u < 0.5f && v < 0.5f) // New Zealand's canton is the Union
+        c = 9, u *= 2.0f, v *= 2.0f;
     if (c == 0) { // Switzerland, square
         float x = fabs(u - 0.5f), y = fabs(v - 0.5f);
         return (x < 0.09375f && y < 0.3125f) || (y < 0.09375f && x < 0.3125f) ? white : red;
@@ -1493,8 +1501,32 @@ static float3 nationFlag(int c, float2 p) {
             return red;
         return fabs(d1) < 3.0f || fabs(d2) < 3.0f ? white : blue;
     }
+    if (c == 12) { // Canada, 2 by 1: red sides and a plain leaf, drawn as its right half and mirrored
+        const float2 L[12] = {float2(0.0f, -0.38f), float2(0.08f, -0.22f), float2(0.15f, -0.26f), float2(0.12f, -0.05f),
+                              float2(0.27f, -0.17f), float2(0.37f, -0.11f), float2(0.31f, 0.04f), float2(0.34f, 0.08f),
+                              float2(0.15f, 0.19f), float2(0.02f, 0.19f), float2(0.02f, 0.36f), float2(0.0f, 0.36f)};
+        float2 q = float2(fabs(u - 0.5f) * 2.0f, v - 0.5f);
+        bool leaf = false;
+        for (int i = 0, j = 11; i < 12; j = i++)
+            if ((L[i].y > q.y) != (L[j].y > q.y) && q.x < L[i].x + (L[j].x - L[i].x) * (q.y - L[i].y) / (L[j].y - L[i].y))
+                leaf = !leaf;
+        return leaf || u < 0.25f || u > 0.75f ? red : white;
+    }
     if (c == 10) // Netherlands
         return v < 0.33333f ? float3(0.42f, 0.012f, 0.020f) : v < 0.66667f ? white : float3(0.012f, 0.060f, 0.26f);
+    if (c == 13) { // New Zealand, 60 by 30: the Union in the canton, four red stars edged white for the Southern Cross
+        float2 q = float2(u * 60.0f, v * 30.0f);
+        float d = min(min(length(q - float2(45.0f, 6.0f)), length(q - float2(39.0f, 13.0f))),
+                      min(length(q - float2(51.0f, 11.5f)), length(q - float2(45.0f, 24.0f))));
+        return d < 1.6f ? red : d < 2.6f ? white : blue;
+    }
+    if (c == 14) { // the United States: thirteen stripes, and the stars as even dots
+        if (u < 0.4f && v < 0.53846f) {
+            float2 q = float2(u / 0.4f * 6.0f, v / 0.53846f * 5.0f) - 0.5f, o = fabs(q - round(q));
+            return length(o * float2(1.0f, 0.8f)) < 0.24f ? white : float3(0.012f, 0.030f, 0.130f);
+        }
+        return (int(v * 13.0f) & 1) == 0 ? float3(0.45f, 0.006f, 0.025f) : white;
+    }
     if (u < 0.5f - fabs(v - 0.5f)) // Czechia
         return float3(0.006f, 0.062f, 0.21f);
     return v < 0.5f ? white : float3(0.68f, 0.006f, 0.010f);
@@ -2535,7 +2567,12 @@ vertex FinO finalV(uint vid [[vertex_id]], constant PostU& U [[buffer(0)]], dept
 fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], texture2d<float> H [[texture(0)]],
                        texture2d<float> B1 [[texture(1)]], texture2d<float> B2 [[texture(2)]],
                        texture2d<float> PW [[texture(3)]], depth2d<float> D [[texture(4)]],
-                       texture2d<float> SH [[texture(5)]]) {
+                       texture2d<float> SH [[texture(5)]]
+#ifdef TEMPORAL
+                       ,
+                       texture2d<float> MV [[texture(6)]]
+#endif
+                       ) {
     float2 uv = in.n * float2(0.5f, -0.5f) + 0.5f, sz = float2(H.get_width(), H.get_height()), px = 1.0f / sz,
            r = float2(in.n.x, in.n.y * sz.y / sz.x);
     float r2 = dot(r, r);
@@ -2556,6 +2593,27 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
         M = mix(M, (l2 < lo || l2 > hi) ? A : B, 0.45f);
     } else
         M = max(M + 0.22f * (M - 0.25f * (a + b + c + e)), 0.25f * M);
+#endif
+#ifdef TEMPORAL
+    if (U.s.w > 0.0f) { // the shutter stays open: what rushes past is drawn out along its way, and the rider, who does not, stays sharp
+        float2 m = MV.sample(sNear, uv).xy * U.s.xy;
+        float l = length(m * float2(1.0f, sz.y / sz.x));
+        if (l > 0.0012f) {
+            m *= min(1.0f, U.s.z / l);
+            float j = u01(hash2(int(in.pos.x), int(in.pos.y), uint(U.a.y) * 31u + 7u)) - 0.5f, ws = 1.0f;
+            float3 sum = M;
+            for (int i = 0; i < 10; i++) {
+                float2 q = uv + m * ((float(i) + 0.5f + j) / 10.0f - 0.5f);
+                if (any(q < 0.0f) || any(q > 1.0f))
+                    continue;
+                float2 o = MV.sample(sNear, q).xy * U.s.xy;
+                float w = sat(length(o * float2(1.0f, sz.y / sz.x)) / min(l, U.s.z) * 2.5f - 0.35f); // nothing is taken from what stands still in the picture
+                sum += sq(H.sample(sLin, q).xyz) * w;
+                ws += w;
+            }
+            M = sum / ws;
+        }
+    }
 #endif
     float3 v = usq(min(M, 0.995f));
     float3 b1 = B1.sample(sLin, uv).xyz;

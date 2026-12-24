@@ -146,6 +146,7 @@ struct LInst { // something alive (Life.h), with where it was a frame ago
 }; // xyz scale; yaw pitch roll phase; amp pose, pose amp before; xyz yaw before; pitch roll phase before, seed
 struct PostU {
     F4 a, b;
+    F4 s;    // the smear of speed: what a frame of motion (render pixels) is worth in picture widths and heights, the longest allowed, and 1 if there is motion to read
     F4 m, n; // the light of the hour: gain in the highlights, w how much colour is lost; gain in the shadows, w how much of all this
 }; // exposure, frame, vignette, desat; sun ndc xy, sun visible, fade
 struct UIQ {

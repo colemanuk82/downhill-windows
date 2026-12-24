@@ -1,0 +1,79 @@
+# Cedar Chute: written by make_world.py, do not edit by hand
+id cedarchute
+name Cedar Chute
+place Coast Mountains, Canada
+level Hard
+mode race
+finish 2704
+edition 0
+sun 11 38.0
+sunfar 18 36.0
+light golden
+river -1243
+treeline 112
+fog -243
+gate 45.0 -0.85
+gate 75.6 -0.52
+gate 135.0 1.80
+gate 176.5 0.36
+gate 218.0 -0.42
+gate 257.0 -1.80
+gate 297.1 -0.35
+gate 337.2 0.42
+gate 375.0 1.17
+gate 488.5 0.35
+gate 530.0 -0.42
+gate 569.0 -1.80
+gate 609.8 -0.35
+gate 650.6 0.41
+gate 689.0 1.15
+gate 753.0 1.11
+gate 793.8 0.36
+gate 834.6 -0.42
+gate 873.0 -1.80
+gate 913.1 -0.36
+gate 953.2 0.43
+gate 991.0 1.12
+gate 1103.8 0.35
+gate 1144.6 -0.41
+gate 1183.0 -1.80
+gate 1223.8 -0.35
+gate 1264.6 0.41
+gate 1303.0 1.14
+gate 1416.5 0.35
+gate 1458.0 -0.41
+gate 1497.0 -1.80
+gate 1537.1 -0.35
+gate 1577.2 0.41
+gate 1615.0 1.19
+gate 1679.0 1.13
+gate 1719.8 0.35
+gate 1760.6 -0.42
+gate 1799.0 -1.13
+gate 1911.1 -0.35
+gate 1951.2 0.42
+gate 1989.0 1.17
+gate 2166.5 0.35
+gate 2208.0 -0.41
+gate 2247.0 -1.80
+gate 2287.8 -0.35
+gate 2328.6 0.42
+gate 2367.0 1.13
+gate 2479.8 0.36
+gate 2559.0 -1.80
+gate 2593.0 -0.47
+gate 2659.0 0.76
+gate 2690.0 0.00
+kick 401.0 0.0 1.4 11 3.0
+kick 1017.0 0.0 1.7 12 3.0
+kick 1329.0 0.0 1.5 11 3.0
+kick 1825.0 0.0 2.0 13 3.0
+kick 2079.0 0.0 1.6 12 3.0
+kick 2393.0 0.0 1.8 12 3.0
+rail log 701.0 3.00 0.32 741.0 3.00 0.32 0.6
+rail log 1627.0 -3.00 0.32 1667.0 -3.00 0.32 0.6
+rail log 2001.0 3.00 0.32 2041.0 3.00 0.32 0.6
+crowd 180
+credit Mountain shape: Copernicus GLO-30. The line and the detail are invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

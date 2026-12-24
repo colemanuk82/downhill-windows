@@ -1,0 +1,65 @@
+# Schist Ribs: written by make_world.py, do not edit by hand
+id schistribs
+name Schist Ribs
+place Remarkables, New Zealand
+level Hard
+mode race
+finish 2432
+edition 0
+sun 23 95.0
+sunfar 29 90.0
+light day
+river -1032
+treeline -1311
+fog -32
+gate 46.0 -1.19
+gate 145.0 1.80
+gate 191.9 0.30
+gate 238.8 -0.36
+gate 283.0 -1.80
+gate 328.6 -0.29
+gate 374.1 0.35
+gate 417.0 1.80
+gate 461.9 0.30
+gate 506.8 -0.35
+gate 549.0 -1.80
+gate 593.9 -0.29
+gate 638.8 0.34
+gate 681.0 1.19
+gate 812.6 0.29
+gate 858.1 -0.34
+gate 901.0 -1.16
+gate 975.0 -1.19
+gate 1019.9 -0.29
+gate 1064.8 0.34
+gate 1107.0 1.19
+gate 1239.9 0.28
+gate 1286.8 -0.33
+gate 1331.0 -1.13
+gate 1463.2 -0.28
+gate 1509.5 0.33
+gate 1553.0 1.16
+gate 1684.6 0.29
+gate 1730.1 -0.34
+gate 1773.0 -1.16
+gate 1847.0 -1.16
+gate 1893.2 -0.28
+gate 1939.5 0.33
+gate 1983.0 1.16
+gate 2114.6 0.28
+gate 2160.1 -0.33
+gate 2203.0 -1.20
+gate 2324.7 -0.45
+gate 2394.0 0.94
+gate 2418.0 0.00
+kick 715.0 0.0 1.4 11 3.0
+kick 1141.0 0.0 1.7 12 3.0
+kick 1365.0 0.0 1.5 12 3.0
+kick 1587.0 0.0 1.9 13 3.0
+kick 2017.0 0.0 1.6 12 3.0
+kick 2237.0 0.0 1.8 12 3.0
+rail rail 915.0 3.00 0.32 961.0 3.00 0.32 0.6
+rail rail 1787.0 -3.00 0.32 1833.0 -3.00 0.32 0.6
+credit Mountain shape: Copernicus GLO-30. The line and the detail are invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

@@ -220,7 +220,7 @@ static void buildScenery(Mesh& m, const World& W) {
     }
 
     // ---- national flags: hoist at the pole, u along the fly and v down, the breeze carrying them all toward +x
-    static const float ASPECT[12] = {1.f, 1.5f, 1.5f, 1.5f, 1.667f, 1.375f, 1.6f, 1.636f, 1.5f, 2.f, 1.5f, 1.5f};
+    static const float ASPECT[13] = {1.f, 1.5f, 1.5f, 1.5f, 1.667f, 1.375f, 1.6f, 1.636f, 1.5f, 2.f, 1.5f, 1.5f, 2.f};
     auto flag = [&](float x, float z, int nation, float tall, float fh) {
         const V3 b = snowAt(x, z), head = b + UP * tall;
         rod(b - UP * .5f, head, .055f, .032f, 7, M_POLE, 0);
@@ -245,7 +245,8 @@ static void buildScenery(Mesh& m, const World& W) {
             x += side * 1.1f;
         return x;
     };
-    const int host = CO.place.find("Switzerland") != std::string::npos ? 0 : 5;
+    auto in = [&](const char* land) { return CO.place.find(land) != std::string::npos; };
+    const int host = in("Switzerland") ? 0 : in("France") ? 1 : in("Japan") ? 8 : in("Canada") ? 12 : in("New Zealand") ? 13 : in("Alaska") || in("USA") ? 14 : 5; // past 11 is past the deck: flown only at home
     Rng F{(uint)CO.id.size() * 77u + 3u};
     int deck = (int)(F() * 12);
     const int perSide = 6 + (int)(F() * 2.99f);

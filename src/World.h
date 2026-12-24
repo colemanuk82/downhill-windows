@@ -239,16 +239,18 @@ struct Course {
     };
     std::vector<Plant> trees, stones;
     bool real() const { return nnx > 0; }
+    bool zigzag = false; // real switchbacks, legs across the hill: distances and gates are square to the line, not along x
+    bool bendy = false; // linked bends far off the fall line (make_world.py): the line between gates follows the course
     bool longRun() const { return finish > 1560; } // the original's sizes hold up to here
     // Halden comes in two lengths: as first written, which only the pinned self-test rides, and twice that, which everyone else does.
     float sink = 0; // how far the made-up range is set down, so that the longer run still finishes well above the valley
     bool haldenLong() const { return !real() && edition > 0; }
     static Course halden() {
         Course c;
-        c.edition = 2;
+        c.edition = 3;
         c.finish = 2848;
         c.end = c.finish + 76;
-        c.sink = 450;
+        c.sink = 575;
         c.river -= c.sink;
         c.treeline -= c.sink * .5f;
         c.drops.push_back({1715, -.14f, 2.2f, 3.5f, .50f, 60, "GULLY GAP"});
@@ -308,6 +310,8 @@ struct Course {
                 in >> sunFar[0] >> sunFar[1];
             else if (k == "river")
                 in >> river;
+            else if (k == "zigzag")
+                zigzag = true;
             else if (k == "edition")
                 in >> edition;
             else if (k == "crowd")
@@ -356,9 +360,57 @@ struct Course {
             }
         }
         end = finish + 76;
+        if (mode == MODE_RACE) // he comes down further along now that it is steeper, so a gate just past a landing stands nearer the lip's own line
+            for (GateK& g : gates) {
+                auto settle = [&](float z, float dx) {
+                    if (g.z > z + 15 && g.z < z + 85)
+                        g.dx = lrp(g.dx, dx, .55f);
+                };
+                for (auto& q : drops)
+                    settle(q.z, 0);
+                for (auto& q : kicks)
+                    if (std::fabs(q.dx) < 2)
+                        settle(q.z, q.dx);
+            }
+        edition += mode == MODE_RACE || mode == MODE_PARK; // steepened, below
         if (fork >= (int)gates.size())
             fork = -1;
         return gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 7100;
+    }
+    // The surveyed runs are gentler than they feel on snow, so a race or a park is tipped further downhill: the whole mountain is
+    // sheared with it, near ground and far, so nothing comes apart. The start and the finish keep their own slope.
+    static constexpr float STEEP = .42f; // the grade a race is brought up towards
+    float steeper = 0;                   // added grade
+    float shear(float z) const {         // metres to take off the height at z
+        const float a = 18, b = 85, c = finish - 210, d = finish - 120; // eased in over a..b and out over c..d
+        auto in = [](float t, float w) { t = mx(0.f, mn(t, w)); return w * (t / w) * (t / w) * (t / w) * (1 - .5f * t / w); }; // the integral of a smoothstep
+        return steeper * (in(z - a, b - a) + mx(0.f, z - b) - in(z - c, d - c) - mx(0.f, z - d));
+    }
+    void steepen() {
+        if ((mode != MODE_RACE && mode != MODE_PARK) || zigzag) // a switchback's pitch is all its own
+            return;
+        auto at = [&](float x, float z) {
+            const int i = std::clamp((int)((x - nx0) / ncell), 0, nnx - 1), j = std::clamp((int)((z - nz0) / ncell), 0, nnz - 1);
+            return near_[(size_t)j * (size_t)nnx + (size_t)i];
+        };
+        const float grade = (at(xc[320], 0) - at(xc[(size_t)((finish + 160) * 2)], finish)) / finish;
+        steeper = mode == MODE_PARK ? .05f : mn(.11f, mx(0.f, STEEP - grade)) * (1 - ss(.375f, .40f, grade)); // one that was steep already is left so
+        for (int j = 0; j < nnz; j++) {
+            const float y = shear(nz0 + (float)j * ncell);
+            for (int i = 0; i < nnx; i++)
+                near_[(size_t)j * (size_t)nnx + (size_t)i] -= y;
+        }
+        const float cell = 36000.f / 2048;
+        for (size_t j = 0; j < 2048; j++) {
+            const float y = shear(-2000 + (float)j * cell);
+            for (size_t i = 0; i < 2048; i++)
+                range[j * 2048 + i] -= y;
+        }
+        const float all = shear(finish + 100);
+        river -= all;
+        treeline -= .5f * all;
+        if (fog != 0)
+            fog -= all;
     }
     // And the mountain.
     template <class P> bool survey(const P& path) {
@@ -419,6 +471,10 @@ struct Course {
             return false;
         nnx = nx;
         nnz = nz;
+        bendy = false; // over 1.2 m sideways in 2 m of fall line: beyond what the other mountains ever do
+        for (size_t i = 320; i + 4 < xc.size() && (float)i * .5f - 160 < finish; i += 4)
+            bendy |= std::fabs(xc[i + 4] - xc[i]) > 1.2f;
+        steepen();
         return true;
     }
 };
@@ -451,6 +507,7 @@ static const float GATE_HALF = 3.6f;
 
 struct Gate {
     float x, y, z;
+    V3 v() const { return v3(x, y, z); }
 };
 static constexpr float POLE_HALF = 2.6f; // half the opening of a slalom gate
 struct Obst {
@@ -584,9 +641,10 @@ struct World {
     void plantFlags() {
         posts.clear();
         auto pair = [&](float x, float z, float half, float wide, int kind) {
+            const float a = gateYaw(z), c = std::cos(a), s = std::sin(a); // 1 and 0 but on a switchback
             for (int sd = -1; sd <= 1; sd += 2) {
-                const float x0 = x + sd * half, x1 = x0 + sd * wide;
-                posts.push_back({v3(.5f * (x0 + x1), mx(H(x0, z), H(x1, z)), z), .5f * wide, kind});
+                const float r0 = sd * half, r1 = r0 + sd * wide, rm = .5f * (r0 + r1);
+                posts.push_back({v3(x + rm * c, mx(H(x + r0 * c, z - r0 * s), H(x + r1 * c, z - r1 * s)), z - rm * s), .5f * wide, kind});
             }
         };
         for (int g = 0; g < NGATE; g++)
@@ -596,7 +654,10 @@ struct World {
         for (auto& q : poles)
             pair(q.x, q.z, POLE_HALF, .72f, 1);
         for (auto& k : KICKS)
-            pair(xc(k.z) + k.dx, k.z - .8f, k.hw + .25f, .34f, 2);
+        {
+            const V3 m = atLip(k, -.8f, 0);
+            pair(m.x, m.z, k.hw + .25f, .34f, 2);
+        }
         std::sort(posts.begin(), posts.end(), [](const Post& a, const Post& b) { return a.p.z < b.p.z; });
         standUp();
     }
@@ -660,6 +721,27 @@ struct World {
     float zRun() const { return CO.longRun() ? Z_FINISH + 150 : 1575.f; } // ground looked after for the rider
     float hw(float z) const { return tabv(T.data(), G, z, 2); }
     float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
+    // a metre along x is this much square to a switchback's line; 1 on every other mountain
+    float square(float z) const { return CO.zigzag ? std::cos(spineYaw(z)) : 1.f; }
+    float gateYaw(float z) const { return CO.zigzag ? spineYaw(z) : 0.f; }
+    // metres ridden to z: down the hill, except on a switchback, where its legs run across it
+    std::vector<float> ridden; // every half metre from G.z0; empty unless zigzag
+    float along(float z) const {
+        if (ridden.empty())
+            return z;
+        const float u = mx(0.f, mn((z - G.z0) / G.dz, (float)ridden.size() - 1.001f));
+        return lrp(ridden[(size_t)u], ridden[(size_t)u + 1], u - std::floor(u));
+    }
+    // where (x, z) lies from a lip: metres past it down the run, and across from its middle
+    void fromLip(const Kick& k, float x, float z, float& past, float& side) const {
+        const float dx = x - xc(k.z) - k.dx, dz = z - k.z, a = gateYaw(k.z);
+        past = CO.zigzag ? dx * std::sin(a) + dz * std::cos(a) : dz;
+        side = CO.zigzag ? dx * std::cos(a) - dz * std::sin(a) : dx;
+    }
+    V3 atLip(const Kick& k, float past, float side) const { // and back again, on the snow
+        const float a = gateYaw(k.z), x = xc(k.z) + k.dx + past * std::sin(a) + side * std::cos(a), z = k.z + past * std::cos(a) - side * std::sin(a);
+        return v3(x, H(x, z), z);
+    }
     float H(float x, float z) const {
         float u = (x - G.cx0) / G.ccell, v = (z - G.cz0) / G.ccell;
         if (!C.empty() && u > 3 && v > 3 && u < G.cnx - 4 && v < G.cnz - 4)
@@ -692,7 +774,7 @@ struct World {
         if (z <= gates[0].z)
             return lrp(xc(z), gates[0].x, ss(gates[0].z - 45, gates[0].z, z));
         for (int i = 0; i + 1 < NGATE; i++)
-            if (z < gates[i + 1].z && gates[i + 1].z - gates[i].z > 130) // few gates: follow the course between them
+            if (z < gates[i + 1].z && (gates[i + 1].z - gates[i].z > 130 || CO.bendy)) // few gates, or bends: follow the course between them
                 return xc(z) + lrp(gates[i].x - xc(gates[i].z), gates[i + 1].x - xc(gates[i + 1].z), ss(gates[i].z, gates[i + 1].z, z));
             else if (z < gates[i + 1].z)
                 return lrp(gates[i].x, gates[i + 1].x, ss(gates[i].z, gates[i + 1].z, z));
@@ -701,11 +783,13 @@ struct World {
     float kickH(float x, float z) const {
         float b = 0;
         for (auto& k : KICKS) {
-            float u = (z - (k.z - k.L)) / k.L;
-            if (u <= 0 || z > k.z + 1.2f)
+            float past, side;
+            fromLip(k, x, z, past, side);
+            float u = (past + k.L) / k.L;
+            if (u <= 0 || past > 1.2f)
                 continue;
-            float lat = 1 - ss(k.hw, k.hw + 1.7f, std::fabs(x - xc(k.z) - k.dx));
-            b = mx(b, lat * k.h * (u <= 1 ? u * u : 1 - ss(0, 1.0f, z - k.z)));
+            float lat = 1 - ss(k.hw, k.hw + 1.7f, std::fabs(side));
+            b = mx(b, lat * k.h * (u <= 1 ? u * u : 1 - ss(0, 1.0f, past)));
         }
         return b;
     }
@@ -721,6 +805,65 @@ struct World {
                 b = mx(b, lat * d.d * (u <= 1 ? u * u : 1 - ss(0, d.w, z - d.z)));
             }
         return b;
+    }
+    // Every run was cut much the same width all the way down. This opens it into bowls and closes it into chutes, by long smooth
+    // turns, and leaves room for whatever was built: gates, lips, landings, rails, houses, pipes, the start and the finish.
+    std::vector<float> was; // half the width as it was cut, at every step of the table
+    float cutWidth(float z) const {
+        const float u = mx(0.f, mn((z - G.z0) / G.dz, (float)was.size() - 1.001f));
+        return was.empty() ? hw(z) : lrp(was[(size_t)u], was[(size_t)u + 1], u - std::floor(u));
+    }
+    void varyWidth() {
+        was.clear();
+        if (CO.zigzag || (CO.mode != MODE_RACE && CO.mode != MODE_PARK) || (!CO.real() && !CO.haldenLong()))
+            return;
+        uint seed = 5381;
+        for (char c : CO.id)
+            seed = seed * 33u ^ (uint8_t)c;
+        const size_t n = (size_t)G.nz;
+        std::vector<float> least(n, 6.4f), most(n, 24.f), w(n);
+        was.resize(n);
+        auto zone = [&](std::vector<float>& v, float a, float b, float x, bool low) {
+            for (int i = std::max(0, (int)((a - G.z0) / G.dz)); i <= std::min((int)n - 1, (int)((b - G.z0) / G.dz)); i++)
+                v[(size_t)i] = low ? mx(v[(size_t)i], x) : mn(v[(size_t)i], x);
+        };
+        for (auto& g : GATES)
+            zone(least, g.z - 14, g.z + 14, std::fabs(g.dx) + 5.6f, true);
+        if (FORK_GATE >= 0)
+            zone(least, GATES[(size_t)FORK_GATE].z - 40, GATES[(size_t)FORK_GATE].z + 130, 11.5f, true);
+        for (auto& k : KICKS)
+            zone(least, k.z - 34, k.z + 70, mx(8.5f, std::fabs(k.dx) + k.hw + 3), true);
+        for (auto& d : DROPS)
+            zone(least, d.z - 26, d.z + 75, 8.5f, true), zone(most, d.z - 30, d.z + 20, 15.f, false); // the lip runs from side to side
+        for (auto& r : CO.rails)
+            zone(least, r.z0 - 26, r.z1 + 26, mx(std::fabs(r.dx0), std::fabs(r.dx1)) + 4, true);
+        for (auto& h : CO.houses)
+            zone(most, h.z - 24, h.z + 24, mx(6.f, std::fabs(h.dx) - .6f * mx(h.w, h.d) - 1.5f), false);
+        if (CO.mode == MODE_RACE) // the slalom's turns
+            zone(least, Z_FINISH - 575, Z_FINISH, 9, true);
+        for (size_t i = 0; i < n; i++) {
+            const float z = G.z0 + (float)i * G.dz;
+            was[i] = T[i * NC + 2];
+            const float bend = std::fabs(xc(z + 14) - 2 * xc(z) + xc(z - 14)) / 196, // tight bends were cut, and banked, to their width
+                        free = ss(35, 110, z) * (1 - ss(Z_FINISH - 170, Z_FINISH - 100, z)) * (1 - ss(.006f, .014f, bend));
+            const float a = 1.25f * gn(z / 105.f, 4.f, seed) + .7f * gn(z / 260.f, 8.f, seed + 1u), f = a > 0 ? 1 + 1.15f * a : 1 / (1 - 1.15f * a);
+            bool cut = false; // a pipe keeps its walls
+            for (auto& p : PIPES)
+                cut |= z > p.z0 - 60 && z < p.z1 + 60;
+            const float to = mn(mx(was[i] * f, least[i]), mx(most[i], least[i]));
+            w[i] = cut ? was[i] : lrp(was[i], to, free);
+        }
+        for (int pass = 0; pass < 2; pass++) { // no steps in the edge
+            std::vector<double> sum(n + 1, 0);
+            for (size_t i = 0; i < n; i++)
+                sum[i + 1] = sum[i] + w[i];
+            for (size_t i = 0; i < n; i++) {
+                const size_t a = i > 20 ? i - 20 : 0, b = std::min(n - 1, i + 20);
+                w[i] = (float)((sum[b + 1] - sum[a]) / (double)(b + 1 - a));
+            }
+        }
+        for (size_t i = 0; i < n; i++)
+            T[i * NC + 2] = w[i];
     }
     void buildCourse() {
         memset(&G, 0, sizeof G);
@@ -742,7 +885,7 @@ struct World {
                 step -= d.d * ss(d.z, d.z + d.w, z);
             }
             y[i] = acc + step;
-            acc += s * G.dz;
+            acc += (s - (CO.haldenLong() ? .045f * ss(18, 85, z) * (1 - ss(Z_FINISH - 210, Z_FINISH - 120, z)) : 0.f)) * G.dz;
         }
         for (int i = 0; i < G.nz; i++) {
             float z = G.z0 + i * G.dz, *r = &T[(size_t)i * NC];
@@ -755,6 +898,17 @@ struct World {
             if (CO.real()) {
                 r[1] = CO.xc[(size_t)i];
                 r[2] = CO.hw[(size_t)i];
+            }
+        }
+        varyWidth();
+        ridden.clear();
+        if (CO.zigzag) {
+            ridden.resize((size_t)G.nz);
+            double run = G.z0;
+            for (int i = 0; i < G.nz; i++) {
+                ridden[(size_t)i] = (float)run;
+                const float d = (T[(size_t)mn(i + 1, G.nz - 1) * NC + 1] - T[(size_t)i * NC + 1]) / G.dz;
+                run += std::sqrt(1 + d * d) * G.dz;
             }
         }
         G.lo = -1100 - CO.sink;
@@ -781,10 +935,10 @@ struct World {
         G.fz0 = -2000;
         G.fcell = 36000.f / 2048;
         G.fn = 2048;
-        G.cx0 = CO.real() ? -240.f : -160.f;
+        G.cx0 = CO.zigzag ? -330.f : CO.real() ? -240.f : -160.f;
         G.cz0 = -120;
         G.ccell = .5f;
-        G.cnx = CO.real() ? 960 : 640;
+        G.cnx = CO.zigzag ? 1320 : CO.real() ? 960 : 640;
         G.cnz = CO.longRun() ? (int)(Z_FINISH + 396) * 2 : 3640;
         // the wide grid is 4 km square; a run past 3 km takes it at half the grain so that both ends stay on it
         const bool vast = Z_FINISH > 3000;
@@ -810,16 +964,19 @@ struct World {
             float z = G.cz0 + j * G.ccell;
             for (int i = 0; i < G.cnx; i++) {
                 float x = G.cx0 + i * G.ccell, dye = 0;
-                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z) + rough.height(x, z, x - xc(z));
+                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z) + rough.lie(x - xc(z), z) + rough.height(x, z, x - xc(z));
                 for (
                     auto& k :
                     KICKS) { // dyed lip and side rails, and the shade that gathers along the cut flanks: paint only, the shape is untouched
-                    float s = std::fabs(x - xc(k.z) - k.dx), u = (z - k.z + k.L) / k.L;
+                    float past, s;
+                    fromLip(k, x, z, past, s);
+                    s = std::fabs(s);
+                    const float u = (past + k.L) / k.L;
                     if (u < 0 || u > 1.1f || s > k.hw + 4)
                         continue;
-                    if (std::fabs(z - k.z + .9f) < .3f && s < k.hw)
+                    if (std::fabs(past + .9f) < .3f && s < k.hw)
                         dye = 1;
-                    if (u > .22f && z < k.z - .6f && std::fabs(s - k.hw + .30f) < .26f)
+                    if (u > .22f && past < -.6f && std::fabs(s - k.hw + .30f) < .26f)
                         dye = mx(dye, .8f);
                     if (s > k.hw)
                         AO[(size_t)j * G.cnx + i] *= 1 - .38f * mn(1, u) * ss(4.0f, 1.2f, s - k.hw);
@@ -889,7 +1046,7 @@ struct World {
     // Pairs of poles, a turn to each side, down the last half kilometre and into the finish. Kickers, rails and drops are left room.
     void layPoles() {
         poles.clear();
-        if (CO.mode != MODE_RACE)
+        if (CO.mode != MODE_RACE || CO.zigzag) // no slalom across the hill
             return;
         poleZ = mx(20.f, Z_FINISH - 560);
         int sd = 1;
@@ -941,12 +1098,31 @@ struct World {
         std::vector<V3> placed;
         if (CO.real()) // where the survey found them, as tall as it found them
             for (auto& t : CO.trees) {
-                if (std::fabs(t.x - xc(t.z)) > 97 || t.z < -60 || t.z > zRun())
+                const float off = std::fabs(t.x - xc(t.z));
+                if (off > 97 || t.z < -60 || t.z > zRun())
+                    continue;
+                // felled where the run was opened out, but for one here and there to ride round
+                if (off > cutWidth(t.z) - 1 && off < hw(t.z) + 1.3f && (std::fabs(t.x - lineX(t.z)) < 6.5f || hash2((int)(t.x * 4), (int)(t.z * 4), 91u) % 22u))
                     continue;
                 int var;
                 float s = fitTree(t, var);
                 addTree(placed, R, t.x, t.z, var, s);
             }
+        if (CO.real() && !was.empty() && !CO.trees.empty()) { // and the wood closes in where it was narrowed
+            std::vector<uint16_t> wood((size_t)(Z_FINISH / 12 + 2) * 2, 0); // how much of it there is each side, by the dozen metres
+            for (auto& t : CO.trees)
+                if (const float d = t.x - xc(t.z); t.z > 0 && t.z < Z_FINISH && std::fabs(d) < cutWidth(t.z) + 14)
+                    wood[(size_t)(t.z / 12) * 2 + (d > 0)]++;
+            Rng Q{90210};
+            for (float z = 60; z < Z_FINISH - 90; z += 1.7f)
+                for (int sd = 0; sd < 2; sd++) {
+                    const float in = hw(z) + 1.6f, room = cutWidth(z) + 1.5f - in, k = Q(), u = Q(), v = Q();
+                    if (room < 1 || k > .10f * room || wood[(size_t)(z / 12) * 2 + (size_t)sd] < 3)
+                        continue;
+                    const float x = xc(z) + (sd ? 1.f : -1.f) * (in + room * u);
+                    addTree(placed, R, x, z, v < .3f ? 0 : v < .6f ? 1 : v < .8f ? 3 : 4, .62f + .4f * Q());
+                }
+        }
         // timber islands inside the corridor, nudged clear of the gate line
         static const float ISL[][4] = {{274, -6.2f, 0, .82f},  {283, 7.2f, 1, .8f},    {419, 6.6f, 3, .75f},
                                        {429, -7.6f, 0, .8f},   {463, -4.6f, 4, .9f},   {613, 5.4f, 1, .8f},
@@ -1694,8 +1870,9 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
     };
     auto gateFlags = [&](const Gate& gate, int g) {
         for (int sd = -1; sd <= 1; sd += 2) {
-            float z = gate.z, x0 = gate.x + sd * GATE_HALF, x1 = x0 + sd * 1.0f;
-            V3 a = v3(x0, W.H(x0, z), z), b = v3(x1, W.H(x1, z), z);
+            const float yw = W.gateYaw(gate.z), c = std::cos(yw), s = std::sin(yw), r0 = sd * GATE_HALF, r1 = r0 + sd * 1.0f;
+            const float x0 = gate.x + r0 * c, x1 = gate.x + r1 * c, z0 = gate.z - r0 * s, z1 = gate.z - r1 * s;
+            V3 a = v3(x0, W.H(x0, z0), z0), b = v3(x1, W.H(x1, z1), z1);
             a.y = b.y = mx(a.y, b.y);
             pole(a, 2.15f, .020f, .2f);
             pole(b, 2.15f, .020f, .2f);
@@ -1864,21 +2041,21 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
         for (int sd = -1; sd <= 1; sd += 2)
             for (float z = k.z - k.L * .74f; z < k.z - .2f;
                  z += Q.r(.86f, 1.02f)) { // both flanks faced with blocks, stepping up to the lip
-                float u = (z - k.z + k.L) / k.L, x = W.xc(k.z) + k.dx + sd * (k.hw + .62f + Q.r(-.05f, .08f)),
+                float u = (z - k.z + k.L) / k.L, off = sd * (k.hw + .62f + Q.r(-.05f, .08f)),
                       h = .16f + .20f * u;
-                block(v3(x, W.H(x, z) + h * .55f, z), v3(.34f + .10f * u, h, .45f), Q.r(-.10f, .10f), Q.s);
+                const float yw = W.gateYaw(k.z);
+                block(W.atLip(k, z - k.z, off) + UP * (h * .55f), v3(.34f + .10f * u, h, .45f), yw + Q.r(-.10f, .10f), Q.s);
                 if (u > .55f) {
-                    x += sd * Q.r(.62f, .80f);
-                    block(v3(x, W.H(x, z) + h * .35f, z + Q.r(-.2f, .2f)), v3(.38f, h * .95f, .44f), Q.r(-.25f, .25f),
+                    off += sd * Q.r(.62f, .80f);
+                    block(W.atLip(k, z - k.z + Q.r(-.2f, .2f), off) + UP * (h * .35f), v3(.38f, h * .95f, .44f), yw + Q.r(-.25f, .25f),
                           Q.s);
                 }
             }
     for (auto& k : KICKS)
         for (int sd = -1; sd <= 1; sd += 2) {
-            float x = W.xc(k.z) + k.dx + sd * (k.hw + .25f), z = k.z - .8f;
-            V3 a = v3(x, W.H(x, z), z);
+            V3 a = W.atLip(k, -.8f, sd * (k.hw + .25f));
             pole(a, 1.35f, .014f, .8f);
-            cloth(a, a + v3(sd * .34f, 0, 0), 1.02f, 1.32f, 3, 2, M_FLAG, 254.5f / 255.f, .3f);
+            cloth(a, a + rightOf(W.gateYaw(k.z)) * (sd * .34f), 1.02f, 1.32f, 3, 2, M_FLAG, 254.5f / 255.f, .3f);
         }
     {
         float z = Z_FINISH, c = W.xc(z), hw = 9.5f;

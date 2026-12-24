@@ -1,0 +1,123 @@
+# Larch Bends: big linked turns from an open bowl down into larches above Argentiere, the Aiguilles Rouges across the valley.
+id = "larchbends"
+name = "Larch Bends"
+place = "Chamonix Valley, France"
+level = "Medium"
+mode = "race"
+crowd = 110
+seed = 907
+
+[where]
+lat = 45.96604
+lon = 6.96469
+heading = 300            # across the valley to the Aiguilles Rouges
+
+[line]                # z is down the run, x to the rider's right
+length = 2665
+bends = [[0, 0], [45, 0], [145, -42], [279, 48], [415, -46], [487, -46], [619, 44], [683, 44], [818, -48], [950, 46], [1022, 46], [1156, -48], [1228, -48], [1364, 46], [1496, -44], [1560, -44], [1694, 48], [1766, 48], [1898, -46], [1970, -46], [2104, 44], [2176, 44], [2310, -46], [2374, -46], [2508, 46], [2620, 0], [2665, 0]]
+half_width = [[-20, 15], [500, 14], [1300, 12.5], [4000, 12.5]]
+grades = [[0, -0.31], [500, -0.33], [900, -0.26], [1400, -0.3], [1800, -0.25], [2300, -0.29], [4000, -0.26]]
+bank = [10.0, 0.25]
+berm = [2.4, 7.0]
+gates = 48
+gate_gap = 28
+
+[terrain]
+detail = 1.0
+spines = 1.6
+ledges = 0.8
+rocks = 0.9
+
+[trees]                     # bare bowl above, open larch wood below
+spacing = 6.6
+density = 0.8
+cover = 0.45
+clearing = 100.0
+height = [7.0, 14.0]
+
+[snow]
+treeline = 1960
+
+[light]
+sun = [27, 195]
+sunfar = [30, 198]
+mood = "day"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[[kick]]
+z = 441
+dx = 0
+h = 1.3
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 976
+dx = 0
+h = 1.5
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1182
+dx = 0
+h = 1.8
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 1720
+dx = 0
+h = 1.4
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1924
+dx = 0
+h = 1.6
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 2130
+dx = 0
+h = 1.5
+L = 11
+hw = 3.0
+
+[[rail]]
+type = "rail"
+z0 = 631
+dx0 = 3
+h0 = 0.32
+z1 = 671
+dx1 = 3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "box"
+z0 = 1508
+dx0 = -3
+h0 = 0.32
+z1 = 1548
+dx1 = -3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "rail"
+z0 = 2322
+dx0 = 3
+h0 = 0.32
+z1 = 2362
+dx1 = 3
+h1 = 0.32
+w = 0.6

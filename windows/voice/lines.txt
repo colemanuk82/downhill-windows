@@ -149,3 +149,13 @@ unlucky_3 | So close, maybe!
 goal_1 | Goal!
 goal_2 | Job done!
 snowman_1 | Snowman!
+mode_checkpoint_1 | Checkpoint!
+mode_knockout_1 | Knockout!
+mountain_powderbirch_1 | Powder Birches!
+mountain_ravenspines_1 | Raven Spines!
+mountain_cedarchute_1 | Cedar Chute!
+mountain_larchbends_1 | Larch Bends!
+mountain_longnight_1 | Longnight Sweep!
+mountain_schistribs_1 | Schist Ribs!
+mountain_cedarladder_1 | Cedar Ladder!
+mountain_chamoisstair_1 | Chamois Stair!

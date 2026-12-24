@@ -1,0 +1,67 @@
+# Raven Spines: written by make_world.py, do not edit by hand
+id ravenspines
+name Raven Spines
+place Chugach, Alaska
+level Expert
+mode race
+finish 2368
+edition 0
+sun 12 70.0
+sunfar 18 75.0
+light day
+river -1282
+treeline -1514
+fog -282
+gate 45.0 -0.88
+gate 77.3 -0.50
+gate 109.6 0.57
+gate 140.0 1.80
+gate 185.9 0.31
+gate 231.8 -0.36
+gate 275.0 -1.03
+gate 415.9 -0.27
+gate 461.8 0.32
+gate 505.0 1.22
+gate 645.9 0.27
+gate 691.8 -0.32
+gate 735.0 -1.80
+gate 780.9 -0.28
+gate 826.8 0.33
+gate 870.0 1.20
+gate 915.0 0.00
+gate 945.0 1.17
+gate 991.9 0.27
+gate 1038.8 -0.32
+gate 1083.0 -1.17
+gate 1223.9 -0.27
+gate 1269.8 0.32
+gate 1313.0 1.80
+gate 1358.9 0.28
+gate 1404.8 -0.33
+gate 1448.0 -1.20
+gate 1588.9 -0.27
+gate 1634.8 0.32
+gate 1678.0 1.22
+gate 1723.0 0.00
+gate 1753.0 1.24
+gate 1798.9 0.27
+gate 1844.8 -0.32
+gate 1888.0 -1.24
+gate 2028.9 -0.28
+gate 2074.8 0.34
+gate 2118.0 1.16
+gate 2250.4 0.43
+gate 2287.8 -0.50
+gate 2323.0 -0.83
+gate 2354.0 0.00
+kick 309.0 0.0 1.4 11 3.0
+kick 539.0 0.0 1.8 12 3.0
+kick 1117.0 0.0 1.6 12 3.0
+kick 1482.0 0.0 2.0 13 3.0
+kick 1922.0 0.0 1.7 12 3.0
+kick 2152.0 0.0 1.9 12 3.0
+rail rail 884.0 3.00 0.32 931.0 3.00 0.32 0.6
+rail rail 1692.0 -3.00 0.32 1739.0 -3.00 0.32 0.6
+credit Mountain shape: Copernicus GLO-30. The line and the detail are invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

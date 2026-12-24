@@ -1,0 +1,110 @@
+# Longnight Sweep: long linked bends down Fagernesfjellet above Narvik, low Arctic sun, the Ofotfjord frozen far below.
+id = "longnight"
+name = "Longnight Sweep"
+place = "Ofoten, Norway"
+level = "Medium"
+mode = "race"
+
+[where]
+lat = 68.418
+lon = 17.500
+heading = 290            # down to the Ofotfjord
+
+[line]                # z is down the run, x to the rider's right
+length = 2461
+bends = [[0, 0], [40, 0], [148, -46], [298, 54], [446, -50], [536, -50], [684, 55], [826, -48], [902, -48], [1052, 52], [1142, 52], [1290, -52], [1380, -52], [1526, 52], [1616, 52], [1762, -52], [1838, -52], [1984, 50], [2074, 50], [2216, -46], [2306, -46], [2416, 0], [2461, 0]]
+half_width = [[-20, 13], [3200, 13]]
+grades = [[0, -0.28], [500, -0.31], [900, -0.27], [1400, -0.32], [1900, -0.28], [3200, -0.27]]
+bank = [9.0, 0.24]
+berm = [2.3, 6.0]
+gate_gap = 30
+
+[terrain]
+detail = 1.1
+spines = 1.4
+ledges = 0.9
+rocks = 0.7
+
+[trees]                     # low birch along the line where the wood gives out
+spacing = 8.0
+density = 0.4
+cover = 0.15
+clearing = 80.0
+height = [3.0, 6.0]
+
+[snow]
+treeline = 650
+
+[light]
+sun = [9, 235]
+sunfar = [15, 240]
+mood = "dusk"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[[kick]]
+z = 480
+dx = 0
+h = 1.2
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1086
+dx = 0
+h = 1.3
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1324
+dx = 0
+h = 1.4
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1560
+dx = 0
+h = 1.3
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 2018
+dx = 0
+h = 1.5
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 2250
+dx = 0
+h = 1.6
+L = 12
+hw = 3.0
+
+[[rail]]
+type = "log"
+z0 = 840
+dx0 = 3
+h0 = 0.32
+z1 = 887
+dx1 = 3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "log"
+z0 = 1776
+dx0 = 3
+h0 = 0.32
+z1 = 1823
+dx1 = 3
+h1 = 0.32
+w = 0.6

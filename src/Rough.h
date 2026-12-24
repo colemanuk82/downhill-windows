@@ -20,6 +20,9 @@ struct Rough {
     std::vector<Rut> ruts;
     std::vector<float> line, worn; // the racing line's x and how worn it is, a value a metre from z = 0
     uint seed = 0;
+    // The lie of the ground, a value a metre: how it tips to one side, how far the sides stand above the middle (or fall away
+    // from it), the slow rollers, and half the width of the run
+    std::vector<float> tip, bowl, roll, half, pinch; // pinch: how high the shoulders of a chute stand
 
     bool on() const { return !line.empty(); }
     void clear() {
@@ -27,6 +30,7 @@ struct Rough {
         ruts.clear();
         line.clear();
         worn.clear();
+        tip.clear(), bowl.clear(), roll.clear(), half.clear(), pinch.clear();
     }
     static float at(const std::vector<float>& v, float z) {
         if (v.empty())
@@ -38,6 +42,61 @@ struct Rough {
     float lineAt(float z) const { return at(line, z); }
     float wornAt(float z) const { return z < 0 || z > (float)line.size() - 1 ? 0.f : at(worn, z); }
 
+    // Metres to add to the hill itself, so that no run is level from side to side: cambers that pull you off the line, banked and
+    // off-camber bends, gullies, crowns and rollers. It is all long and smooth. It fades back into the mountain outside the run
+    float lie(float d, float z) const {
+        if (tip.empty() || z < 0 || z > (float)tip.size() - 1)
+            return 0;
+        const float w = at(half, z), a = std::fabs(d), out = 1 - ss(0.f, 24.f, a - w - 1);
+        if (out <= 0)
+            return 0;
+        const float e = mx(-w - 3, mn(w + 3, d)), u = e / w;
+        float y = e * at(tip, z) + at(bowl, z) * (u * u - .33f);
+        const float r = at(roll, z);
+        if (r > .01f)
+            y += r * (.62f * gn(d / 10.f, z / 17.f, seed + 61u) + .40f * gn(d / 23.f + 7, z / 31.f, seed + 62u));
+        if (const float p = at(pinch, z); p > .02f) // a chute has walls
+            y += p * ss(-.5f, 7.f, a - w) * (1 - ss(10.f, 30.f, a - w));
+        return y * out;
+    }
+    template <class W> void layLie(const W& w, const std::vector<float>& bend) {
+        const int lv = CO.level == "Easy" ? 0 : CO.level == "Hard" ? 2 : CO.level == "Expert" ? 3 : 1;
+        static const float MUCH[4] = {.80f, 1.f, 1.f, .95f};
+        const float much = MUCH[lv] * (CO.mode == MODE_PARK ? .75f : CO.mode == MODE_AIR ? .5f : 1.f);
+        const size_t n = line.size();
+        tip.resize(n), bowl.resize(n), roll.resize(n), half.resize(n), pinch.resize(n);
+        // what was built has to stay as it was built: level at a take-off, a landing, a rail or a pipe
+        auto clear = [](float z, float a, float b, float left) { return 1 - (1 - left) * ss(a - 34, a, z) * (1 - ss(b, b + 34, z)); };
+        for (size_t i = 0; i < n; i++) {
+            const float z = (float)i;
+            float k = ss(28, 85, z) * (1 - ss(Z_FINISH - 75, Z_FINISH - 25, z));
+            for (auto& q : KICKS)
+                k = mn(k, clear(z, q.z - q.L - 14, q.z + 46, .12f));
+            for (auto& q : DROPS)
+                k = mn(k, clear(z, q.z - 16, q.z + q.w + 34, .15f));
+            for (auto& q : CO.rails)
+                k = mn(k, clear(z, q.z0 - 16, q.z1 + 10, .2f));
+            for (auto& q : PIPES)
+                k = mn(k, clear(z, q.z0 - 12, q.z1 + 12, 0.f));
+            half[i] = mx(5.f, w.hw(z));
+            pinch[i] = ss(60, 110, z) * (1 - ss(Z_FINISH - 160, Z_FINISH - 100, z)) * mn(3.4f, .75f * mx(0.f, w.cutWidth(z) - w.hw(z) - .8f));
+            const float turn = mx(-1.f, mn(1.f, at(bend, z) / .007f)), own = gn(z / 88.f, 3.f, seed + 51u), help = gn(z / 240.f, 9.f, seed + 52u) > -.18f ? 1.f : -.8f;
+            // a bend to the right (+) is banked by the left side standing higher, and now and then falls away instead
+            tip[i] = k * much * mx(-.19f, mn(.19f, .24f * own - .085f * turn * help)) * (CO.bendy ? .25f : 1.f); // bends come banked
+            bowl[i] = k * much * 1.5f * gn(z / 71.f, 5.f, seed + 53u);
+            roll[i] = k * much * (.42f + .34f * gn(z / 130.f, 7.f, seed + 54u));
+        }
+        for (auto* v : {&tip, &bowl, &roll}) { // no corners from one metre to the next
+            std::vector<float> s(n);
+            for (size_t i = 0; i < n; i++) {
+                float t = 0, c = 0;
+                for (size_t j = i > 9 ? i - 9 : 0; j <= std::min(n - 1, i + 9); j++)
+                    t += (*v)[j], c++;
+                s[i] = t / c;
+            }
+            v->swap(s);
+        }
+    }
     // how much of the patch is at this spot, 0 .. 1; d is metres right of the centre line
     static float cover(const Patch& p, float d, float z) {
         if (z <= p.z0 || z >= p.z1 || d <= p.d0 || d >= p.d1)
@@ -194,7 +253,7 @@ struct Rough {
     template <class W> void build(const W& w) {
         clear();
         // the short Halden that the self-test is pinned to stays as it was; there is nothing to wear in a pipe
-        if ((!CO.real() && CO.edition == 0) || CO.mode == MODE_PIPE)
+        if ((!CO.real() && CO.edition == 0) || CO.mode == MODE_PIPE || CO.zigzag) // ruts and tips run down x: not on legs across the hill
             return;
         seed = 2166136261u;
         for (char c : CO.id)
@@ -229,6 +288,7 @@ struct Rough {
             shifted[(size_t)i] = line[(size_t)i] + mx(-1.1f, mn(1.1f, bend[(size_t)i] * 130)); // they cut to the inside
         }
         line.swap(shifted);
+        layLie(w, bend);
         layPatches(w);
         layRuts(w, bend);
     }

@@ -1,0 +1,106 @@
+# Schist Ribs: bare ribs and gullies on the lake face of the Remarkables, tight linked bends above Wakatipu.
+id = "schistribs"
+name = "Schist Ribs"
+place = "Remarkables, New Zealand"
+level = "Hard"
+mode = "race"
+
+[where]
+lat = -45.027
+lon = 168.795
+heading = 270            # due west, down to Lake Wakatipu
+
+[line]                # z is down the run, x to the rider's right
+length = 2432
+bends = [[0, 0], [40, 0], [145, -50], [283, 60], [417, -56], [549, 60], [681, -60], [767, -60], [901, 60], [975, 60], [1107, -60], [1193, -60], [1331, 64], [1417, 64], [1553, -60], [1639, -60], [1773, 60], [1847, 60], [1983, -64], [2069, -64], [2203, 60], [2289, 60], [2394, 0], [2432, 0]]
+half_width = [[-20, 11.5], [200, 10.5], [3500, 10.5]]
+grades = [[0, -0.28], [500, -0.3], [900, -0.26], [1400, -0.3], [2000, -0.27], [3500, -0.26]]
+bank = [11.0, 0.31]
+berm = [3.0, 6.0]
+gate_gap = 34
+
+[terrain]
+detail = 1.2
+spines = 3.8
+ledges = 2.0
+rocks = 1.4
+
+[trees]
+density = 0.0
+
+[snow]
+treeline = 0
+
+[light]                     # southern winter midday: the sun stands low in the north
+sun = [23, 5]
+sunfar = [29, 0]
+mood = "day"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[[kick]]
+z = 715
+dx = 0
+h = 1.4
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1141
+dx = 0
+h = 1.7
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 1365
+dx = 0
+h = 1.5
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 1587
+dx = 0
+h = 1.9
+L = 13
+hw = 3.0
+
+[[kick]]
+z = 2017
+dx = 0
+h = 1.6
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 2237
+dx = 0
+h = 1.8
+L = 12
+hw = 3.0
+
+[[rail]]
+type = "rail"
+z0 = 915
+dx0 = 3
+h0 = 0.32
+z1 = 961
+dx1 = 3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "rail"
+z0 = 1787
+dx0 = -3
+h0 = 0.32
+z1 = 1833
+dx1 = -3
+h1 = 0.32
+w = 0.6

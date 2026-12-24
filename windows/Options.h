@@ -170,7 +170,7 @@ inline const std::vector<OptItem>& optItems() {
         choice(T_DISPLAY, "frameLimit", "Frame limit", &O::frameLimit, LIMIT, 7, "Most frames drawn each second");
         slider(T_DISPLAY, "fov", "Field of view", &O::fov, 70, 110, 1, F_DEGREES, "Wider shows more of the mountain");
         slider(T_DISPLAY, "exposure", "Brightness", &O::exposure, -4, 4, 1, F_STOPS, "Exposure, up to one stop either way");
-        slider(T_DISPLAY, "blur", "Motion blur", &O::blur, 0, 100, 5, F_PERCENT, "How far flying snow is drawn out. 50 is as designed");
+        slider(T_DISPLAY, "blur", "Motion blur", &O::blur, 0, 100, 5, F_PERCENT, "How far the rushing snow and scenery are drawn out. 50 is as designed");
         slider(T_DISPLAY, "vignette", "Vignette", &O::vignette, 0, 100, 5, F_PERCENT, "Darkened corners. 50 is as designed");
         toggle(T_DISPLAY, "showFps", "Show frame rate", &O::showFps, "Ctrl+I switches too");
 

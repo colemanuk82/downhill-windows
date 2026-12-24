@@ -1,0 +1,123 @@
+# Cedar Chute: a walled run like a bob track through old forest on the Coast Mountains, facing Black Tusk in low sun.
+id = "cedarchute"
+name = "Cedar Chute"
+place = "Coast Mountains, Canada"
+level = "Hard"
+mode = "race"
+crowd = 180
+seed = 412
+
+[where]
+lat = 50.0557
+lon = -122.9538
+heading = 212            # towards Black Tusk
+
+[line]                # z is down the run, x to the rider's right
+length = 2704
+bends = [[0, 0], [45, 0], [135, -40], [257, 50], [375, -44], [447, -44], [569, 48], [689, -48], [753, -48], [873, 44], [991, -46], [1063, -46], [1183, 50], [1303, -45], [1375, -45], [1497, 48], [1615, -48], [1679, -48], [1799, 46], [1871, 46], [1989, -48], [2053, -48], [2125, -48], [2247, 48], [2367, -46], [2439, -46], [2559, 44], [2659, 0], [2704, 0]]
+half_width = [[-20, 11], [4000, 11]]
+grades = [[0, -0.31], [450, -0.36], [800, -0.3], [1300, -0.36], [1750, -0.3], [2250, -0.35], [4000, -0.3]]
+bank = [13.0, 0.38]
+berm = [4.2, 6.0]
+gates = 52
+gate_gap = 30
+
+[terrain]
+detail = 1.1
+spines = 1.4
+ledges = 0.8
+rocks = 0.6
+
+[trees]                     # tall old forest, close on both sides
+spacing = 5.7
+density = 0.97
+cover = 0.75
+clearing = 140.0
+height = [11.0, 22.0]
+
+[snow]
+treeline = 2150
+
+[light]
+sun = [11, 250]
+sunfar = [18, 248]
+mood = "golden"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]
+
+[[kick]]
+z = 401
+dx = 0
+h = 1.4
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1017
+dx = 0
+h = 1.7
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 1329
+dx = 0
+h = 1.5
+L = 11
+hw = 3.0
+
+[[kick]]
+z = 1825
+dx = 0
+h = 2.0
+L = 13
+hw = 3.0
+
+[[kick]]
+z = 2079
+dx = 0
+h = 1.6
+L = 12
+hw = 3.0
+
+[[kick]]
+z = 2393
+dx = 0
+h = 1.8
+L = 12
+hw = 3.0
+
+[[rail]]
+type = "log"
+z0 = 701
+dx0 = 3
+h0 = 0.32
+z1 = 741
+dx1 = 3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "log"
+z0 = 1627
+dx0 = -3
+h0 = 0.32
+z1 = 1667
+dx1 = -3
+h1 = 0.32
+w = 0.6
+
+[[rail]]
+type = "log"
+z0 = 2001
+dx0 = 3
+h0 = 0.32
+z1 = 2041
+dx1 = 3
+h1 = 0.32
+w = 0.6

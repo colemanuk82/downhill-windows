@@ -77,7 +77,7 @@ static SnowContact boardSnow(F4 pack, float speed, float edge, float skid, float
 }
 
 // What a run is for. The first is the original score attack.
-enum Play { PLAY_SCORE, PLAY_RACE, PLAY_TRIAL, PLAY_SLALOM, PLAY_PRACTICE, PLAY_FREE, NPLAY };
+enum Play { PLAY_SCORE, PLAY_RACE, PLAY_TRIAL, PLAY_SLALOM, PLAY_PRACTICE, PLAY_FREE, PLAY_CHECKPOINT, PLAY_KNOCKOUT, NPLAY }; // new ones go at the end: records are kept by number
 
 struct Sim {
     static constexpr float DT = 1.f / 120.f;
@@ -101,6 +101,12 @@ struct Sim {
     static constexpr float GATE_FINE = 1.f;
     float penalty = 0;       // seconds added for missed slalom gates
     int missed = 0, nextPole = 0;
+    // Checkpoint: the clock runs down, and each gate made buys what `give` holds for it. Null in every other mode
+    const std::vector<float>* give = nullptr;
+    static constexpr float CENTRE_TIME = .2f, TRICK_TIME = .3f; // a gate taken through the middle, a trick landed
+    float left = 0, earned = 0, gain = 0, gainT = 9; // seconds in hand; all the small extras; the latest addition and its age
+    bool out = false;        // ended before the line: out of time, or knocked out
+    float aside = 0;         // and which side he pulls up on
     Phase phase = READY;
     double time = 0;
     float clock = 0, doneT = 0;
@@ -297,6 +303,7 @@ struct Sim {
     static constexpr float SWITCH_PAYS = 1.5f;
     // switch for long enough that it was ridden and not just flicked through
     bool switchEarns() const { return deep && sw && swFor > 1; }
+    float glide(float tuck) const { return lrp(.0072f, .0050f, tuck) * (deep ? .90f : 1.f); } // the drag of the air; the pinned run keeps its own
     void takeStance(const Input& in) {
         const bool tap = in.stance && !prevStance;
         prevStance = in.stance;
@@ -736,6 +743,8 @@ struct Sim {
         tumbleT = down;
         clock += RESPAWN_COST;
         fined += RESPAWN_COST;
+        if (give)
+            left = mx(0, left - RESPAWN_COST);
         boost = shove = shoveK = manual = manualV = 0;
         boosting = false;
         chain = pressDir = 0;
@@ -753,6 +762,24 @@ struct Sim {
         dropIn(W->lineX(z), z, W->spineYaw(z), 8);
         say("Back on line", "", 0);
         pulse.back = true;
+    }
+    void buy(float t) { // time on the checkpoint clock; additions close together are shown as one
+        if (!give || phase != RIDE)
+            return;
+        left += t;
+        gain = gainT < .6f ? gain + t : t;
+        gainT = 0;
+    }
+    void retire() { // the run is over where he is: he pulls up at the side
+        if (phase != RIDE)
+            return;
+        phase = DONE;
+        out = true;
+        doneT = 0;
+        invuln = 0;
+        aside = p.x > W->xc(p.z) ? 1.f : -1.f;
+        if (grind >= 0)
+            leaveRail(.4f, false);
     }
     void standAt(float x, float z) { // moved along the line, before the start
         p = v3(x, W->H(x, z), z);
@@ -841,6 +868,10 @@ struct Sim {
             pressScore += std::lround(pts * (1 - 1 / linked));
         if (!racing() && !sketchy)
             streak++; // a clean trick keeps the chain going
+        if (play == PLAY_CHECKPOINT && !sketchy && !(name.size() > 3 && name.compare(name.size() - 4, 4, " air") == 0)) {
+            earned += TRICK_TIME;
+            buy(TRICK_TIME);
+        }
         if (pts > bestTrick) {
             bestTrick = pts;
             bestName = name;
@@ -1105,9 +1136,9 @@ struct Sim {
         float gx, gz;
         W->grad(p.x, p.z, .45f, gx, gz);
         float sd = std::sin(dir), cd = std::cos(dir), sl = gx * sd + gz * cd, c = 1 / std::sqrt(1 + sl * sl),
-              side = std::fabs(p.x - W->xc(p.z)) - W->hw(p.z);
+              side = (std::fabs(p.x - W->xc(p.z)) - W->hw(p.z)) * W->square(p.z);
         readSnow(W->snowAt(p.x, p.z));
-        float acc = -GRAV * sl * c - .40f - contact.resistance - lrp(.0072f, .0050f, tuckS) * spd * spd -
+        float acc = -GRAV * sl * c - .40f - contact.resistance - glide(tuckS) * spd * spd -
                     .7f * lean * lean - brakeS * contact.braking * (6.6f + .05f * spd) -
                     .011f * spd * spd * sat((side - 3) / 10);
         if (phase == RIDE && spd < 7 && !in.brake) {
@@ -1127,7 +1158,7 @@ struct Sim {
             }
         } else if (phase == RIDE && tumbleT <= 0 && !in.brake) {
             // A push that fades out so far over what this slope would give him tucked: faster, but not another kind of fast
-            const float drag = lrp(.0072f, .0050f, tuckS), top2 = mx(18.f * 18.f, (-GRAV * sl * c - .40f - contact.resistance) / drag);
+            const float drag = glide(tuckS), top2 = mx(18.f * 18.f, (-GRAV * sl * c - .40f - contact.resistance) / drag);
             auto push = [&](float over, float most, float eager) {
                 const float limit = (1 + over) * std::sqrt(top2);
                 return spd < limit ? mn(most, ((1 + over) * (1 + over) - 1) * drag * top2 + eager * (limit - spd)) : 0.f;
@@ -1179,7 +1210,7 @@ struct Sim {
         if (tumbleT > 0)
             acc -= 3.0f * mx(0, spd - (6.f - 1.5f * snow.x)); // a fall slides farther on a firm surface
         if (phase == DONE)
-            acc = -settle(spd);
+            acc = -(out ? mx(settle(spd), 4.5f * sat(doneT / .4f)) : settle(spd));
         spd = mx(0, spd + acc * dt);
         float rate = lrp(2.5f, 1.30f, sat((spd - 5) / 21)) * lrp(1, .74f, tuckS) * lrp(1, 1.3f, brakeS);
         rate *= 1 + .12f * fwd - .18f * aft; // quick onto the nose, long and slow off the tail
@@ -1187,7 +1218,8 @@ struct Sim {
         if (pipe)
             rate = mx(rate, 2.1f);
         if (steerS * yaw > 0)
-            rate *= 1 - (pipe ? ss(1.25f, 1.50f, std::fabs(yaw)) : ss(.75f, 1.25f, std::fabs(yaw)));
+            rate *= 1 - (pipe ? ss(1.25f, 1.50f, std::fabs(yaw))
+                             : CO.zigzag ? ss(1.45f, 1.75f, std::fabs(yaw)) : ss(.75f, 1.25f, std::fabs(yaw))); // legs run well across the hill
         if (tumbleT > 0)
             rate *= .15f;
         rate *= 1 - .35f * sat(wobble);
@@ -1481,7 +1513,7 @@ struct Sim {
         pulse.hit = true;
         pulse.knock = KNOCK_POLE;
     }
-    bool contest() const { return play == PLAY_RACE || play == PLAY_TRIAL; } // against others or the clock: gates and tricks give speed
+    bool contest() const { return play == PLAY_RACE || play == PLAY_TRIAL || play == PLAY_KNOCKOUT; } // against others or the clock: gates and tricks give speed
     void gatesStep(V3 a) {
         const auto& poles = W->poles;
         if (topples && grind < 0 && tumbleT <= 0) {
@@ -1508,13 +1540,28 @@ struct Sim {
         }
         while (nextGate < NGATE && (play == PLAY_FREE || play == PLAY_SLALOM) && p.z >= W->gates[nextGate].z)
             nextGate++; // nobody is counting these
-        while (nextGate < NGATE && p.z >= W->gates[nextGate].z) {
+        while (nextGate < NGATE && play != PLAY_FREE && play != PLAY_SLALOM) {
             const Gate& g = W->gates[nextGate];
-            float t = p.z > a.z ? sat((g.z - a.z) / (p.z - a.z)) : 0, x = lrp(a.x, p.x, t);
+            float x = 0;
+            if (!CO.zigzag) {
+                if (p.z < g.z)
+                    break;
+                const float t = p.z > a.z ? sat((g.z - a.z) / (p.z - a.z)) : 0;
+                x = lrp(a.x, p.x, t);
+            } else { // a gate stands square to the line: it is crossed along the line, and x is measured along the gate
+                const float yw = W->gateYaw(g.z);
+                const V3 ahead = headOf(yw), over = rightOf(yw);
+                const float s0 = dot(a - g.v(), ahead), s1 = dot(p - g.v(), ahead);
+                if (!(p.z > g.z + 25 || (s1 >= 0 && p.z > g.z - 30)))
+                    break;
+                const float t = s1 > s0 ? sat(-s0 / (s1 - s0)) : 1;
+                x = g.x + dot(a + (p - a) * t - g.v(), over);
+            }
             const bool fork = nextGate == FORK_GATE;
             const bool left = fork && std::fabs(x - W->alternate.x) < GATE_HALF + .25f;
             const bool railed = grind >= 0 || (lastRail >= 0 && railGone < .9f); // a grind past a gate is through it,
-            const bool hit = left || std::fabs(x - g.x) < GATE_HALF + .25f || (railed && (!deep || std::fabs(x - g.x) < GATE_HALF + 2.5f)); // if the rail runs by it
+            const float near_ = deep && (air || groundT < 1) ? GATE_HALF + 1.5f : GATE_HALF + .25f; // out of a landing, through the flag will do
+            const bool hit = left || std::fabs(x - g.x) < near_ || (railed && (!deep || std::fabs(x - g.x) < GATE_HALF + 2.5f)); // if the rail runs by it
             if (fork && hit)
                 forkSide = left ? -1 : 1;
             nextGate++;
@@ -1526,7 +1573,12 @@ struct Sim {
                 int pts = (int)(150 * mult() * (switchEarns() ? SWITCH_PAYS : 1.f));
                 score += pts;
                 pulse.gate = true;
-                if (contest()) {
+                if (play == PLAY_CHECKPOINT) { // the seconds are the news here, not the points
+                    const float extra = std::fabs(x - g.x) < .6f ? CENTRE_TIME : 0;
+                    earned += extra;
+                    if (give && nextGate - 1 < (int)give->size())
+                        buy((*give)[(size_t)(nextGate - 1)] + extra);
+                } else if (contest()) {
                     if (!deep)
                         boost = mn(2.6f, boost + .55f);
                 } else if (call.t > 1.2f || call.tone == 2) {
@@ -1536,6 +1588,8 @@ struct Sim {
                 }
             } else if (deep && contest()) {
                 pulse.miss = true;
+                if (play == PLAY_KNOCKOUT) // there is no clock to fine, so it is paid in speed
+                    spd *= .70f;
                 fine();
             } else {
                 if (streak >= 2) {
@@ -1552,7 +1606,7 @@ struct Sim {
             pulse.finish = true;
             if (grind >= 0)
                 leaveRail(.4f, false);
-            timeBonus = racing() && play == PLAY_SCORE ? (long)(mx(0, 92 * mx(1.f, Z_FINISH / 1450) - clock) * 90) / 10 * 10 : 0;
+            timeBonus = racing() && play == PLAY_SCORE ? (long)(mx(0, 92 * mx(1.f, W->along(Z_FINISH) / 1450) - clock) * 90) / 10 * 10 : 0;
             cleanBonus = crashes + respawns == 0 ? 2000 : 0;
             score += timeBonus + cleanBonus;
             if (!rival && W->life)
@@ -1751,13 +1805,21 @@ struct Sim {
             prevFlip = raw.flip;
             return;
         }
-        if (phase == RIDE)
+        gainT += dt;
+        if (phase == RIDE) {
             clock += dt;
-        else {
+            if (give && (left -= dt) <= 0) {
+                left = 0;
+                retire();
+                say("Out of time", "", 2);
+            }
+        }
+        if (phase == DONE) {
             doneT += dt;
             in = Input();
             in.brake = doneT > .35f && spd > .2f;
-            in.steer = mx(-1, mn(1, (W->xc(p.z) - p.x) * .10f - yaw));
+            const float to_ = W->xc(p.z) + (out ? aside * mx(0, W->hw(p.z) - 1.2f) : 0.f);
+            in.steer = mx(-1, mn(1, (to_ - p.x) * .10f - yaw));
             if (spd < 6)
                 in.steer = 0;
         }
@@ -1834,10 +1896,10 @@ struct Sim {
             maxSpeed = mx(maxSpeed, spd);
         netCatch(a);
         gatesStep(a);
-        float side = std::fabs(p.x - W->xc(p.z)) - W->hw(p.z);
+        float side = (std::fabs(p.x - W->xc(p.z)) - W->hw(p.z)) * W->square(p.z);
         offLine = side > 11;
         if (phase == RIDE) {
-            if (side > (play == PLAY_FREE ? 60 : 34))
+            if (side > (play == PLAY_FREE ? 60 : CO.zigzag ? 22 : 34)) // on a switchback the next leg down is not far
                 recover();
             stuckT = spd < 1.2f && !in.brake ? stuckT + dt : 0;
             if (stuckT > 2.5f)
@@ -1858,7 +1920,10 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = f
         return in;
     // the machine uses its meter on the straight, except when the run it is setting is a score to be matched
     const bool spends = s.deep && s.rival && (s.style || s.contest()) && !s.air && s.grind < 0 && s.boost > .2f;
-    float look = 9 + s.spd * .55f, z = s.p.z + look, tx = W.lineX(z), push = 0;
+    float look = 9 + s.spd * .55f;
+    if (CO.bendy) // the same distance ahead along the run, which is less far down the hill: or it cuts every bend
+        look /= std::hypot(1.f, (W.xc(s.p.z + 10) - W.xc(s.p.z)) / 10);
+    float z = s.p.z + look, tx = W.lineX(z), push = 0;
     if (lane != 0)
         tx += lane * sat((mx(4.f, W.hw(z)) - 2.5f) / 5);
     if (s.play == PLAY_SLALOM && s.nextPole < (int)W.poles.size()) { // at the middle of the next pair, and past it early to the one after
@@ -1869,10 +1934,11 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = f
         tx = W.poles[g].x;
     }
     // with deep a gate missed costs time, so go at the next one itself once it is close, and do not cut the corner past it
-    if (s.deep && s.contest() && s.nextGate < NGATE) {
+    if (s.deep && (s.contest() || s.play == PLAY_CHECKPOINT) && s.nextGate < NGATE) { // and seconds are at stake at a checkpoint
         const float dz = W.gates[s.nextGate].z - s.p.z;
-        if (dz > 3 && dz < look) {
-            look = mx(8.f, dz);
+        const bool cp = s.play == PLAY_CHECKPOINT; // where a gate is worth seconds it is lined up from much further out
+        if (dz > (cp ? 0.f : 3.f) && dz < (cp ? mx(look, 48.f) : look)) {
+            look = mx(cp ? 7.f : 8.f, dz);
             tx = W.gates[s.nextGate].x + lane * .2f;
         }
     }
@@ -1909,10 +1975,15 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = f
     if (s.railWait <= 0 && !s.air && s.play != PLAY_SLALOM) { // something to grind, just ahead and within reach
         float best = 1e9f;
         for (auto& r : W.rails) {
-            const float dz = r.a.z - s.p.z, dx = r.a.x - s.p.x;
+            float dz = r.a.z - s.p.z, dx = r.a.x - s.p.x, deep_ = mx(3.f, dz); // how far on and across, and how far down
+            if (CO.zigzag) { // ahead and across are the rail's own, not the hill's
+                const float yw = W.spineYaw(r.a.z), ax = dx, az = dz;
+                dz = ax * std::sin(yw) + az * std::cos(yw), dx = ax * std::cos(yw) - az * std::sin(yw);
+                deep_ = mx(.5f, az);
+            }
             if (dz > 1.5f && dz < 34 && std::fabs(dx) < 1.f + dz * .16f && std::fabs(dx) + dz * .2f < best) {
                 best = std::fabs(dx) + dz * .2f;
-                look = mx(3.f, dz);
+                look = deep_;
                 tx = r.a.x;
             }
         }
@@ -1926,7 +1997,7 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = f
         }
     }
     // round the next patch of bumps, once the gate before it is made; a careless rider sometimes does not bother
-    if (s.play != PLAY_SLALOM && !s.air)
+    if (s.play != PLAY_SLALOM && s.play != PLAY_CHECKPOINT && !s.air)
         if (const Rough::Patch* q = W.rough.ahead(s.p.z + 5, 45)) {
             const bool first = s.nextGate < NGATE && W.gates[s.nextGate].z < q->z0 &&
                                std::fabs(W.gates[s.nextGate].x - W.xc(W.gates[s.nextGate].z) - q->clean) > 3.4f,
@@ -1949,14 +2020,20 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = f
             if (d.z > s.p.z)
                 lip = mn(lip, d.z - s.p.z);
         for (auto& k : KICKS)
-            if (k.z > s.p.z && k.h >= 1 && std::fabs(s.p.x - W.xc(k.z) - k.dx) < k.hw + 1)
-                lip = mn(lip, k.z - s.p.z);
+            if (k.h >= 1) {
+                float past, side;
+                W.fromLip(k, s.p.x, s.p.z, past, side);
+                if (past < 0 && std::fabs(side) < k.hw + 1)
+                    lip = mn(lip, -past);
+            }
         in.jump = lip < 13;
         if (s.play == PLAY_SLALOM) { // stays on the snow, and scrubs speed when the next pair is too far across
             in.jump = false;
             lip = 1e9f;
             in.brake = sat((std::fabs(wrapA(want - s.dir)) - .22f) * 3) * (s.spd > 11 ? .8f : 0);
         }
+        else if (s.deep && s.spd > 17 && lip > 9) // too fast for the turn ahead: scrub some off
+            in.brake = mx(in.brake, sat((std::fabs(wrapA(want - s.dir)) - .26f) * 3.2f) * .85f);
         if (lip < 7)
             in.steer *= .4f;
         if (s.deep && s.rival && s.style && std::fabs(in.steer) < .25f) // the pace-setter the medals come from has no style // now and then one takes a lip switch, for show, and turns back after

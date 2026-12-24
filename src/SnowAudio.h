@@ -2000,7 +2000,8 @@ class Engine {
         for (Cloud& c : clouds)
             c.tick(grains);
 
-        wind.control(v, open, falling, turn, brake);
+        const double racing = bound((speedB - 11.) / 18., 0., 1.); // flat out, the wind takes over
+        wind.control(v * (1. + .30 * racing), open, falling, turn, brake);
         board.control(s);
         const int hard = riding ? controls.rail.load(relaxed) : 0;
         rail.control(hard, v);
@@ -2034,7 +2035,7 @@ class Engine {
         eventBus += ((riding || results ? 1. : 0.) - eventBus) * lag(paused ? .03 : riding ? .05 : .2);
         // Just off the lip it goes quiet for a moment, then the wind comes up with the fall.
         const double lull = airborne && riding ? .48 * std::exp(-airTime / .5) * fade(airTime, 0., .08) : 0.;
-        airGain.target = airBus * (1. - .2 * impact) * (1. - .55 * stun) * (1. - lull) * (1. + .7 * blow);
+        airGain.target = airBus * (1. - .2 * impact) * (1. - .55 * stun) * (1. - lull) * (1. + .7 * blow) * (1. + .55 * (riding ? racing : 0.));
         contactGain.target = contactBus * (1. - .8 * stun);
         eventGain.target = eventBus;
         muffle.target = .6 * stun;

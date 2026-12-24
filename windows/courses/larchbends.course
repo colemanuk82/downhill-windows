@@ -1,0 +1,75 @@
+# Larch Bends: written by make_world.py, do not edit by hand
+id larchbends
+name Larch Bends
+place Chamonix Valley, France
+level Medium
+mode race
+finish 2665
+edition 0
+sun 27 -105.0
+sunfar 30 -102.0
+light day
+river -1084
+treeline -314
+fog -84
+gate 45.0 -0.72
+gate 79.0 -0.46
+gate 113.0 0.53
+gate 145.0 1.60
+gate 190.6 0.34
+gate 236.1 -0.40
+gate 279.0 -1.77
+gate 325.2 -0.33
+gate 371.5 0.39
+gate 415.0 0.89
+gate 531.9 0.34
+gate 576.8 -0.40
+gate 619.0 -0.90
+gate 683.0 -0.88
+gate 728.9 -0.34
+gate 774.8 0.39
+gate 818.0 1.80
+gate 862.9 0.34
+gate 907.8 -0.39
+gate 950.0 -0.94
+gate 1067.6 -0.33
+gate 1113.1 0.39
+gate 1156.0 0.91
+gate 1274.2 0.33
+gate 1320.5 -0.39
+gate 1364.0 -1.79
+gate 1408.9 -0.34
+gate 1453.8 0.40
+gate 1496.0 0.90
+gate 1560.0 0.89
+gate 1605.6 0.34
+gate 1651.1 -0.39
+gate 1694.0 -0.89
+gate 1810.9 -0.34
+gate 1855.8 0.39
+gate 1898.0 0.94
+gate 2015.6 0.34
+gate 2061.1 -0.40
+gate 2104.0 -0.87
+gate 2221.6 -0.34
+gate 2267.1 0.40
+gate 2310.0 0.87
+gate 2374.0 0.89
+gate 2419.6 0.34
+gate 2508.0 -1.53
+gate 2546.1 -0.41
+gate 2620.0 0.64
+gate 2651.0 0.00
+kick 441.0 0.0 1.3 11 3.0
+kick 976.0 0.0 1.5 11 3.0
+kick 1182.0 0.0 1.8 12 3.0
+kick 1720.0 0.0 1.4 11 3.0
+kick 1924.0 0.0 1.6 12 3.0
+kick 2130.0 0.0 1.5 11 3.0
+rail rail 631.0 3.00 0.32 671.0 3.00 0.32 0.6
+rail box 1508.0 -3.00 0.32 1548.0 -3.00 0.32 0.6
+rail rail 2322.0 3.00 0.32 2362.0 3.00 0.32 0.6
+crowd 110
+credit Mountain shape: Copernicus GLO-30. The line and the detail are invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

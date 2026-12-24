@@ -142,6 +142,32 @@ What works, from riding them:
 - A grind past a gate counts as making the gate.
 - A superpipe wants a slope of 25 to 30% and 15 to 20 metres a second on the way in.
 
+## Winding maps, anywhere in the world
+
+`windows/tools/make_world.py` bakes a map based on a real place from the Copernicus GLO-30 elevation model alone (30 m, worldwide, `Copernicus_DSM_COG_10_*.tif`). The mountain's shape is real; the detail, the trees, the boulders and the run are invented, and the mountain is regraded to meet the run.
+
+```sh
+python3 windows/tools/make_world.py --probe LAT LON --terrain DIR --length 2200     # how the ground falls on each heading
+python3 windows/tools/make_world.py windows/courses/src/ID.toml --terrain DIR --out windows/courses --review DIR
+```
+
+Choose the start high and a heading whose grade is near the design (-0.3 to -0.4) with little cross slope, or the regrade moves hundreds of metres (the bake prints how much). Copy `powderbirch.toml` (open wood) or `ravenspines.toml` (treeless, tight).
+
+| table | keys |
+| --- | --- |
+| top | `id`, `name`, `place`, `level`, `mode = "race"`, `seed` |
+| `[where]` | `lat`, `lon` of the start, `heading` (compass degrees, down the run) |
+| `[line]` | `length` (z of the finish), `bends = [[z, x], ...]` (each point the widest part of a bend, joined by half cosines; two with the same x are a straight), `half_width` (across the run), `grades = [[z, g], ...]` per metre ridden, `bank = [gain, most]`, `berm = [height, width]` round the outside of bends, `gates` (most), `gate_gap`, `shoulder` |
+| `[terrain]` | `detail` (rolls), `spines` (ribs and gullies, metres), `ledges` (rock bands), `rocks` |
+| `[trees]` | `density` (0 for none), `spacing`, `cover`, `clearing` (size), `height = [min, max]` |
+| `[snow]` | `treeline`, metres above the sea |
+| `[light]`, `[credits]` | as for the others; keep the two Copernicus lines and say what is invented |
+| `[[kick]]`, `[[rail]]`, `[[walls]]` | as for the designed maps below |
+
+Bends: with a swing of `dx` over `dz`, the steepest heading is atan(1.57 dx / dz) and the tightest radius 0.2 dz² / dx. About ±45 over 150 is easy, ±64 over 135 is expert. Keep the heading under 60 degrees or so: the board turns sluggishly beyond that. Put each kicker about 34 m into a straight of 90 m or more, and rails on straights of their own.
+
+The bake checks its own rules for these maps (25 m tightest radius, not 70 m). The game notices a winding line by itself (`Course::bendy`): the autopilot and the worn line follow the course between gates, and `--test` measures cross slope square to the line.
+
 ## 7. Credit it
 
 Put the attribution the data's licence asks for in `credits.lines` (the game shows the first line on its title screen) and all of it in [CREDITS.md](CREDITS.md).

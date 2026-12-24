@@ -1,0 +1,51 @@
+# Cedar Ladder: long switchbacks through forest above Whistler, after a drawing: legs of uneven length joined by hairpins.
+id = "cedarladder"
+name = "Cedar Ladder"
+place = "Whistler, Canada"
+level = "Medium"
+mode = "race"
+
+[where]
+lat = 50.0548
+lon = -122.9549
+heading = 225
+
+[line]                        # the hairpins' outer points in turn, m right of the start (page left in the drawing)
+legs = [64, -133, 112, 0, 61, -223, 5, -197, 223, -74, 150, -140, 190, -175, 110, -150]
+angle = [68.0, 66.0, 69.0, 67.0]
+radius = 26.0
+width = [9.0, 13.5]
+grade = 0.27
+bank = [8.0, 0.24]
+berm = [4.0, 7.0]
+kickers = [1.3, 1.5, 1.4, 1.6, 1.5, 1.7]
+rails = 3
+rail = "log"
+
+[terrain]
+detail = 1.1
+spines = 1.5
+ledges = 1.2
+rocks = 1.0
+
+[trees]
+spacing = 6.0
+density = 0.75
+cover = 0.45
+clearing = 90.0
+height = [7.0, 15.0]
+
+[snow]
+treeline = 1980
+
+[light]
+sun = [20, 200]
+sunfar = [26, 205]
+mood = "day"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]

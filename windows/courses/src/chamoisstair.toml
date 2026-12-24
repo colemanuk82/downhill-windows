@@ -1,0 +1,48 @@
+# Chamois Stair: treeless switchbacks high under Mont Blanc, long fast traverses and hard hairpins.
+id = "chamoisstair"
+name = "Chamois Stair"
+place = "Mont Blanc, France"
+level = "Hard"
+mode = "race"
+
+[where]
+lat = 45.8465
+lon = 6.9317
+heading = 165
+
+[line]
+legs = [150, -170, 210, -60, 190, -210, 130, -40, 200, -215, 90, -180, 205, -130, 170]
+angle = [70.0, 68.0, 71.0, 67.0, 69.0]
+radius = 25.5
+width = [8.5, 12.5]
+grade = 0.285
+bank = [8.0, 0.25]
+berm = [5.0, 7.0]
+shoulder = 1.3
+kickers = [1.6, 1.8, 1.5, 2.0, 1.7, 2.0]
+rails = 2
+rail = "rail"
+
+[terrain]
+detail = 1.2
+spines = 3.5
+ledges = 2.5
+rocks = 1.6
+
+[trees]
+density = 0.0
+
+[snow]
+treeline = 0
+
+[light]
+sun = [16, 230]
+sunfar = [23, 235]
+mood = "day"
+
+[credits]
+lines = [
+  "Mountain shape: Copernicus GLO-30. The line and the detail are invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+]

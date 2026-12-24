@@ -17,6 +17,9 @@ The parks and the grinding are a fan's nod to the snowboarding games of the late
 The six Swiss tracks and the six parks are built from these, both modified:
 
 - **swissALTI3D and swissSURFACE3D Raster**: ©swisstopo. [Terms of use](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices).
+- **Powder Birches** (Niseko, Japan) and **Raven Spines** (Chugach, Alaska) are based on Copernicus GLO-30 alone (notice below). Their lines, detail, trees and rocks are invented.
+- **Cedar Chute** (Coast Mountains, Canada) and **Larch Bends** (Chamonix Valley, France) are based on Copernicus GLO-30 alone too, with everything on it invented.
+- **Longnight Sweep** (Ofoten, Norway), **Schist Ribs** (Remarkables, New Zealand), **Cedar Ladder** (Whistler, Canada) and **Chamois Stair** (Mont Blanc, France), the same.
 - **Copernicus GLO-30**: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30.
 
 These terms go with the files in `windows/courses`. The MIT license covers the code, not the terrain data. Anyone passing a course on has to pass on its attribution too.

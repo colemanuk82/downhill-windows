@@ -7,7 +7,7 @@
 <p align="center">
   <strong>Backcountry snowboarding, now on Windows, with DLSS, Frame Generation and mountains built from real terrain scans.</strong><br>
   <strong>Vibecoded by Claude.</strong><br>
-  Thirteen long runs, five rivals, an arcade announcer and a punk rock soundtrack.
+  Twenty-one runs in seven countries, up to fifteen rivals, an arcade announcer and a punk rock soundtrack.
 </p>
 
 <p align="center">
@@ -42,6 +42,8 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 ## Features
 
+![Snow and trees streak past as the camera draws back from the rider.](docs/speed.jpg)
+
 | ![A backflip high above a wooded valley.](docs/edge.jpg) | ![Racing rivals down an open slope, with the boost bar filling.](docs/race.jpg) |
 | --- | --- |
 | ![Riding switch with a three-trick combo on the meter.](docs/hud.jpg) | ![A flip in falling snow above the trees.](docs/snowfall.jpg) |
@@ -50,6 +52,7 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 - Carve on edges that dig in, in four kinds of snow that ride, look and sound different
 - Shift your weight over the nose or the tail, press and butter, and swap feet to ride switch for higher scores
+- A camera that draws back as you speed up, with scenery that streaks past while the rider stays sharp
 - Seven named grabs, flips, spins, rails with balance and a superpipe
 - A combo meter that shows how long you have to link the next trick
 - Boost earned by landing tricks, and spent on a button
@@ -63,11 +66,14 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 - Gate flags, slalom poles and jump markers that go flat when anyone rides over them
 - Race, slalom, time trial with a ghost, score run, practice, freeride and an eight-event World Tour
 - Close racing: a tow behind other riders, and gaps that never get hopeless
+- Checkpoint: beat a countdown that every gate tops up
+- Knockout: sixteen start, and the last through each knockout gate is out
 - Medals measured by the game riding each mountain itself
 
 **Mountains**
 
-- Thirteen maps, most of them 2.8 to 5.6 km long: six real Swiss mountains from laser scans, six designed parks, and the original Halden East Face
+- Twenty-one maps, most of them 2.6 to 5.6 km long: six real Swiss mountains from laser scans, six winding runs and two hairpin runs on real ground from Japan to New Zealand, six designed parks, and the original Halden East Face
+- Steep, tilted, rolling runs that open into bowls and close into chutes
 - Clear skies, cloud, snowfall and storms, in daylight, golden hour, dusk or moonlight
 - A chairlift with riders, hares, foxes, chamois and ibex, birds, skiers, spectators, groomers, snow guns, paragliders, a balloon and a helicopter
 - Five goals to a mountain, with hidden snowmen
@@ -108,6 +114,11 @@ Every mountain and mode is open from the start.
 | **Score run** | The original: gates, tricks and time, all for points |
 | **Practice** | Other riders on the hill and no result. Mark a spot, and go back to it as often as you like |
 | **Freeride** | The mountain to yourself, on or off the piste |
+| **Checkpoint** | The clock counts down from 13 seconds and every gate you make buys more. Gates taken through the middle and landed tricks add a little. Seconds left at the line win the medal |
+| **Knockout** | Sixteen riders. At each knockout gate the last one still to come through is out, until two race for the line. Win for gold, last three for silver, last six for bronze |
+
+| ![Racing the countdown, with 2.6 seconds just added at a gate.](docs/checkpoint.jpg) | ![Sixteen riders leaving the start in a knockout.](docs/knockout.jpg) |
+| --- | --- |
 
 | ![Arms up and confetti after a gold medal.](docs/celebrate.jpg) | ![A rider following a rival's track through deep powder, past orange netting.](docs/race-powder.jpg) |
 | --- | --- |
@@ -143,12 +154,12 @@ Every mountain and mode is open from the start.
 | | Level | Length | Drop | What it is |
 | --- | --- | --- | --- | --- |
 | **Halden East Face** | Medium | 2.85 km | 1,195 m | The original. Invented by ethanplusai, the lower half added since |
-| **Grindelwald** | Easy | 5.60 km | 1,383 m | Forest and meadow, with the big Oberland faces above |
-| **La Dôle** | Easy | 5.60 km | 1,363 m | Rounded Jura forest, looking out over the lake basin. The top is invented |
-| **Bruson** | Medium | 2.90 km | 1,106 m | Open alp into larch and fir |
-| **Saas Glacier** | Medium | 5.60 km | 1,710 m | A long run down open, high ground. No trees |
-| **Saas Black** | Hard | 5.20 km | 1,935 m | Steep, high and fast |
-| **Zermatt** | Expert | 3.40 km | 1,325 m | The slopes under the Matterhorn, up to 81% steep |
+| **Grindelwald** | Easy | 5.60 km | 1,976 m | Forest and meadow, with the big Oberland faces above |
+| **La Dôle** | Easy | 5.60 km | 1,955 m | Rounded Jura forest, looking out over the lake basin. The top is invented |
+| **Bruson** | Medium | 2.90 km | 1,192 m | Open alp into larch and fir |
+| **Saas Glacier** | Medium | 5.60 km | 2,302 m | A long run down open, high ground. No trees |
+| **Saas Black** | Hard | 5.20 km | 2,174 m | Steep, high and fast |
+| **Zermatt** | Expert | 3.40 km | 1,361 m | The slopes under the Matterhorn, up to 81% steep |
 
 | ![Riding through forest under a tall dark peak.](docs/grindelwald.jpg) | ![A clearing through deep forest.](docs/ladole.jpg) |
 | --- | --- |
@@ -156,7 +167,39 @@ Every mountain and mode is open from the start.
 
 All but Halden are real places, built from laser scans. The runs on them are not real pistes. To make the runs long enough, the pitch of parts of Zermatt, Saas Glacier, Grindelwald and La Dôle has been made up: the mountain there is raised or lowered so that the run keeps descending. Ridges, gullies and forest still come from the survey. Above the old start on La Dôle the height and pitch are invented. The lower half of Halden is invented, like the upper.
 
-The runs are about twice their old length, so old best times, scores and ghosts do not carry over, and goals and snowmen start again. Medals already won are kept.
+All but the pipe and the big air are tipped further downhill than they really are, tilted from side to side and varied in width. They are also longer than they once were, so old best times, scores and ghosts do not carry over, and goals and snowmen start again. Medals already won are kept.
+
+## The winding runs
+
+Long linked bends, on mountains based on real places from a 30 m elevation model. The shape of the land is real; the detail, the trees and the run are invented.
+
+| | Level | Length | What it is |
+| --- | --- | --- | --- |
+| **Powder Birches** | Easy | 2.6 km | Niseko, Japan. Deep snow and open wood, Mount Yotei ahead |
+| **Raven Spines** | Expert | 2.9 km | Chugach, Alaska. Treeless ribs and tight bends |
+| **Cedar Chute** | Hard | 3.3 km | Coast Mountains, Canada. A walled run through tall forest in golden light |
+| **Larch Bends** | Medium | 3.1 km | Chamonix Valley, France. Big linked turns from an open bowl into larches |
+| **Longnight Sweep** | Medium | 2.9 km | Ofoten, Norway. Sweeping bends at dusk above a frozen fjord |
+| **Schist Ribs** | Hard | 3.0 km | Remarkables, New Zealand. Gullies between bare ribs, facing the lake |
+
+| ![Mount Yotei ahead, over a fast open bend.](docs/powderbirch.jpg) | ![Two riders side by side in an Alaskan bowl.](docs/ravenspines.jpg) |
+| --- | --- |
+| ![Dusk over the fjord.](docs/longnight.jpg) | ![Golden light through tall forest.](docs/cedarchute.jpg) |
+| ![Dropping into a bend below a shaded wall.](docs/larchbends.jpg) | ![Setting off between the ribs.](docs/schistribs.jpg) |
+
+## The hairpin runs
+
+Right across the mountain and back again, on a bench cut into the hill, with a high bank round the outside of every hairpin. Cedar Ladder's first bends were drawn by hand by colemanuk82. There is no slalom here.
+
+| | Level | Length | What it is |
+| --- | --- | --- | --- |
+| **Cedar Ladder** | Medium | 4.8 km | Whistler, Canada. Fifteen hairpins, from open snow down into forest |
+| **Chamois Stair** | Hard | 5.4 km | Mont Blanc, France. Fourteen hairpins, high and treeless |
+
+| ![Diving into a hairpin with the pack.](docs/cedarladder.jpg) | ![Flat out along a leg towards the next bank.](docs/chamoisstair.jpg) |
+| --- | --- |
+
+![Both runs from above: long legs joined by hairpins.](docs/hairpins.jpg)
 
 ## The parks
 

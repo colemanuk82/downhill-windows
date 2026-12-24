@@ -564,8 +564,8 @@ struct Renderer {
         for (auto& s : slot) {
             s.patch = buf(nullptr, 640 * sizeof(PatchI));
             s.inst = buf(nullptr, instCap * sizeof(TInst));
-            s.prim = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim)); // the player, then the rivals; 128 of them end on a 256-byte boundary
-            s.was = buf(nullptr, (1 + MAXRIV) * 128 * sizeof(Prim));
+            s.prim = buf(nullptr, (1 + MAXGUEST) * 128 * sizeof(Prim)); // the player, then the rivals; 128 of them end on a 256-byte boundary
+            s.was = buf(nullptr, (1 + MAXGUEST) * 128 * sizeof(Prim));
             s.puff = buf(nullptr, MAXPUFF * sizeof(PuffI));
             s.life = buf(nullptr, MAXLIFE * sizeof(LInst));
             s.em = buf(nullptr, 400 * sizeof(EmState));
@@ -872,7 +872,7 @@ struct Renderer {
             return true;
         // Reuse the largest map seen so far across detail changes. In-flight buffers stay alive
         // until their frame has finished even if a window resize replaces them here.
-        size_t bytes = (riderTiles(512, 512) + 64 + 3 * riderTiles(w, h) + MAXRIV * 64) * sizeof(RiderTile);
+        size_t bytes = (riderTiles(512, 512) + 64 + 4 * riderTiles(w, h) + MAXGUEST * 64) * sizeof(RiderTile);
         for (auto& s : slot) {
             if (!s.tiles || s.tiles.length < bytes)
                 s.tiles = buf(nullptr, bytes);
@@ -1038,11 +1038,12 @@ struct Renderer {
     struct PuffI {
         float x, y, z, r, a, spin, x0, x1;
     };
+    static const int MAXGUEST = 16; // riders besides the player that can be drawn; MAXRIV of them throw sun shadows
     static const int MAXPUFF = 760; // the rivals' snow first, then whatever Life.h is stirring
     std::vector<Guest> guests;
     Suit suit{}; // the player's jacket, set by the game and kept; all zero is the orange it was made in
     std::vector<Puff> puffs;
-    std::vector<Prim> guestPrims[MAXRIV];
+    std::vector<Prim> guestPrims[MAXGUEST];
     struct Drawn { // a guest on his way to the screen
         F4 q, bb0, bb1, own;
         Suit suit;
@@ -1139,8 +1140,8 @@ struct Renderer {
             for (size_t i = s.em.size() > 60 ? s.em.size() - 60 : 0; i < s.em.size(); i++)
                 landing = mx(landing, sat(s.em[i].v.w) * sat(s.em[i].p.w));
             // streaks follow the camera's own speed, so a still or paused view has none; less with calm, none with no motion blur
-            const float rush = ss(21.f, 33.f, len(cv)) + (s.boost > 0 && len(cv) > 8 ? .45f : 0.f);
-            F.fx = {landing, sat(rush) * sat(shutter) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), 0};
+            const float rush = .85f * ss(13.f, 30.f, len(cv)) + (s.boost > 0 && len(cv) > 8 ? .45f : 0.f);
+            F.fx = {landing, sat(rush) * sat(shutter) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), ss(9.f, 24.f, len(cv)) * (calm ? .3f : 1.f)};
             float gx, gz;
             W->grad(b.p.x, b.p.z, 2.5f, gx, gz);
             F.slope = {gx, gz, 0, 0};
@@ -1176,17 +1177,27 @@ struct Renderer {
         {
             size_t at = (tileScratch.size() + 63) & ~(size_t)63;
             const size_t room = S.tiles.length / sizeof(RiderTile);
+            if (guests.size() > MAXRIV) // a crowd: nearest first, so that they get the shadows and the room
+                std::stable_sort(guests.begin(), guests.end(), [&](const Guest& x, const Guest& y) { return len(x.body.p - b.p) < len(y.body.p - b.p); });
+            const float sight = guests.size() > MAXRIV ? 260.f : 700.f; // and the far ones of a crowd are a few pixels each
             for (const Guest& g : guests) {
-                if (g.who < 0 || g.who >= MAXRIV)
+                if (g.who < 0 || g.who >= MAXGUEST)
                     continue;
                 auto& was = guestPrims[g.who];
                 const float away = len(g.body.p - cp);
-                if (away > 700) {
+                if (away > sight) {
                     was.clear();
                     continue;
                 }
                 if (!g.ghost && len(g.body.p - b.p) < 60 && cast < MAXRIV)
                     F.riv[cast++] = f4(g.body.p + UP * .1f, .55f + .75f * g.body.stance);
+                bool veil = g.ghost; // one who gets between the lens and the player is seen through
+                {
+                    const V3 way = b.p + UP * .7f - cp, q = g.body.p + UP * .7f - cp;
+                    const float L = len(way), f = L > .1f ? dot(q, way) / L : 0;
+                    veil |= L < 12 && f < L - .7f && f > -.5f && len(q - way * (f / mx(L, .1f))) < .85f;
+                    veil |= away < 1.9f;
+                }
                 Rig h;
                 buildRider(g.body, (float)std::fmod(wall, 4096) + 7.3f * g.who, h);
                 const size_t n = std::min<size_t>(h.P.size(), 32 * RIDER_WORDS);
@@ -1216,7 +1227,7 @@ struct Renderer {
                 d.bb0 = f4(a, 0);
                 d.bb1 = f4(z, 0);
                 d.suit = g.suit;
-                d.own = {(float)(x0 * RIDER_TILE), (float)(y0 * RIDER_TILE), (float)((x1 - x0 + 1) * RIDER_TILE), g.ghost ? 2.f : 1.f};
+                d.own = {(float)(x0 * RIDER_TILE), (float)(y0 * RIDER_TILE), (float)((x1 - x0 + 1) * RIDER_TILE), veil ? 2.f : 1.f};
                 drawn.push_back(d);
             }
         }
@@ -1721,7 +1732,7 @@ struct Renderer {
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nPuff);
         }
         r.setRenderPipelineState(PL.flake);
-        r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES);
+        r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, 2 * (SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES));
         if (F.wx.y > 0) {
             r.setRenderPipelineState(PL.fall);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, (int)(lrp(7000.f, 12000.f, F.wx.z) * (ql.lite ? .6f : 1.f)));
@@ -1794,6 +1805,10 @@ struct Renderer {
                     c[i] = lrp(c[i], l * (i == 2 ? 1.10f : i ? 1.f : .95f), k);
             }
         }
+        { // about a sixtieth of a second of smear, whatever the frame rate; none on a cut or a standing picture
+            const float dt = mx(1 / 240.f, dtc), k = len(cv) > .5f && dtc > 0 ? mn(4.f, shutter / 60 / dt) * (calm ? .35f : 1.f) : 0;
+            U.s = {k / F.W, k / F.Hh, .045f, temporal && k > 0 ? 1.f : 0.f};
+        }
         U.m = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
         U.n = {hr.lo[0], hr.lo[1], hr.lo[2], hr.amount};
         e.setBytes(&U, sizeof U, 0);
@@ -1812,7 +1827,10 @@ struct Renderer {
         r.setVertexTexture(T.dep, 0);
         r.setFragmentBytes(&U, sizeof U, 0);
         {
-            r.setFragmentTextures({hdr, T.b0, T.c0, T.pow, T.dep, T.b1});
+            if (temporal)
+                r.setFragmentTextures({hdr, T.b0, T.c0, T.pow, T.dep, T.b1, T.mv});
+            else
+                r.setFragmentTextures({hdr, T.b0, T.c0, T.pow, T.dep, T.b1});
         }
         r.drawPrimitives(MTLPrimitiveTypeTriangle, 0, 3);
         if (!direct) {
