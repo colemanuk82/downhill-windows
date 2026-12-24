@@ -4,16 +4,20 @@ name Skyhook
 place Above Saas-Fee, Switzerland
 level Hard
 mode air
-finish 540
+finish 1180
+edition 2
 sun 15 55.0
 sunfar 23 65.0
 light golden
-river -1315
-treeline -939
-fog -315
+river -1352
+treeline -933
+fog -352
 gate 55.0 0.00
-gate 526.0 0.00
-kick 190.0 0.0 8.0 31 5.0
+gate 1166.0 0.00
+kick 190.0 0.0 5.5 26 5
+kick 545.0 0.0 7 28 5
+kick 930.0 0.0 8 31 5
 credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
 credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
 credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30
+credit Much of the mountain under this run is reshaped to fit the course: it is not as surveyed.

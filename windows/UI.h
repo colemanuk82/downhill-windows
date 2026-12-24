@@ -18,22 +18,40 @@ static const Col INK = {.040f, .068f, .110f}, WHITE = {1, 1, 1}, ICE = {.70f, .8
                  MINT = {.62f, .95f, .80f};
 static const Col MEDAL_COL[4] = {{0, 0, 0}, {1.0f, .80f, .28f}, {.80f, .84f, .90f}, {.86f, .55f, .34f}};
 
+struct Row {
+    std::string place, name, value, extra;
+    Col dot{};
+    bool me = false;
+};
+struct BookRow { // one mountain on the records screen
+    std::string name;
+    MountainRecord rec;
+    bool can[4] = {true, true, true, true}, snowmen = true, here = false;
+};
+struct RecordsView { // filled by the game
+    std::vector<BookRow> rows;
+    Totals tot;
+    Tally tally;
+    int jacket = 0;
+};
+
 struct Menu { // filled by the game
     int play = 0; // 0..NPLAY-1 a mode, NPLAY the tour
     bool can[NPLAY + 1] = {true, true, true, true, true, true, true};
     std::string snow, snowNote; // "Fresh powder", "Deep, soft and slow to turn"
     std::string rivals;         // "Quick rivals"; empty when the mode has none
     std::string hour, hourNote; // "Golden hour"
+    std::string weather, weatherNote;
     std::string goals;          // "Goals 2 of 5", where the mode has them
     std::string best;           // "1:14.3" or "38,250", empty when none
     std::string goal;           // "Gold 1:12.0", the next medal to go for, or empty
     int medal = 0;              // 1 gold 2 silver 3 bronze
-    std::string event;          // tour: "Event 3 of 8:  Score run, Amberwood, Natural snow"; or "Tour finished"
-};
-struct Row {
-    std::string place, name, value, extra;
-    Col dot{};
-    bool me = false;
+    std::string bestNote;       // race: "against Fierce rivals, 1:08.96"
+    std::string event;          // tour: "Event 3 of 8:  Score run, Amberwood, Natural snow"; or "Tour finished. ..."
+    bool tourOver = false;
+    std::vector<Row> tour;      // the eight events: number, name, place in it
+    std::string tourBest;       // "Best finish 2nd", empty until a tour is done
+    int jacket = 0;
 };
 struct Board { // the results screen
     std::string kicker, head, big, note, next; // small line, headline, the big number, note beside it, button text
@@ -43,6 +61,8 @@ struct Board { // the results screen
     std::vector<std::pair<std::string, std::string>> facts; // up to 6 label/value pairs
     std::vector<Row> tour;  // second table, may be empty
     std::string tourTitle;
+    std::vector<std::pair<std::string, Col>> lines; // what the next medal needs, what this run got done
+    bool medalNew = false;
     bool more = false; // also offer "Main menu"
 };
 
@@ -58,6 +78,15 @@ struct UI {
     Menu menu;
     std::string song, singer;
     Board board;
+    RecordsView book;
+    std::string target;  // on the HUD: the next medal's score or time
+    bool targetPassed = false;
+    std::string snowmen; // on the pause screen
+    // ---- tips. Each is shown once: `learned` is kept by the game between launches
+    enum Tip { TIP_CARVE, TIP_JUMP, TIP_FLIP, TIP_AIR, TIP_GRIND, TIP_PIPE, TIP_BIGAIR, TIP_PARK, TIP_FORK, TIP_GRAB, TIP_LINK, TIP_BOOST };
+    uint learned = 0;
+    int tipNow = -1;
+    float tipFrom = 0, tipTo = 0; // on the run's clock
     float gapShown = 0, gapAt = -9; // a time gap is held long enough to be read
     int gapWho = -2;
     std::map<uint32_t, Gl> gl[2 * NSTYLE]; // the second set is the HUD's, when it is not at its designed size
@@ -221,7 +250,102 @@ struct UI {
         return w / k;
     }
     float wid(int s, const std::string& t, float track = 0) { return text(s, 0, 0, t, WHITE, 0, 0, track, false); }
+    // a controller's own buttons, in the colours they have on the pad. Returns the width, or 0 for a key that is not one
+    float padCap(float x, float y, const std::string& t, float a) {
+        static const Col DARK = {.030f, .034f, .042f}, SHELL = {.72f, .75f, .79f};
+        struct Face { const char* name; Col c; };
+        static const Face XBOX[] = {{"A", {.13f, .50f, .09f}}, {"B", {.72f, .045f, .035f}}, {"X", {.030f, .21f, .75f}}, {"Y", {.86f, .56f, .015f}}};
+        static const Face SONY[] = {{"Cross", {.36f, .53f, .90f}}, {"Circle", {.90f, .16f, .17f}}, {"Square", {.80f, .34f, .66f}}, {"Triangle", {.16f, .68f, .52f}}};
+        const float cy = y - 5.5f;
+        for (auto& f : XBOX)
+            if (t == f.name) {
+                quad(x, cy - 14, 28, 28, f.c, a, 0, 14);
+                quad(x, cy - 14, 28, 28, WHITE, a * .34f, 5, 14, 1.3f);
+                text(KEY, x + 14, y, t, t == "Y" ? DARK : WHITE, a, 1);
+                return 28;
+            }
+        for (auto& f : SONY)
+            if (t == f.name) {
+                const float w = wid(KEY, t) + 24;
+                quad(x, cy - 14, w, 28, DARK, a * .92f, 0, 14);
+                quad(x, cy - 14, w, 28, f.c, a, 5, 14, 2);
+                text(KEY, x + w * .5f, y, t, f.c, a, 1);
+                return w;
+            }
+        const float w = mx(28, wid(KEY, t) + 16);
+        const bool trigger = t == "LT" || t == "RT" || t == "L2" || t == "R2", bumper = t == "LB" || t == "RB" || t == "L1" || t == "R1";
+        if (trigger || bumper) {
+            quad(x, cy - 13, w, 26, SHELL, a, 0, trigger ? 11.f : 6.f);
+            text(KEY, x + w * .5f, y, t, DARK, a, 1);
+            return w;
+        }
+        if (t == "Left stick" || t == "Right stick") { // the stick from above, with its letter
+            quad(x, cy - 15, 30, 30, SHELL, a * .55f, 0, 15);
+            quad(x + 4, cy - 11, 22, 22, DARK, a, 0, 11);
+            text(KEY, x + 15, y, t == "Left stick" ? "L" : "R", WHITE, a, 1);
+            return 30;
+        }
+        const bool up = t.find("↑") != std::string::npos, down = t.find("↓") != std::string::npos, left = t.find("←") != std::string::npos, right = t.find("→") != std::string::npos;
+        if (up || down || left || right || t == "D-pad") { // the D-pad, with the ways to push it lit
+            const float cx = x + 14;
+            quad(cx - 5, cy - 14, 10, 28, SHELL, a * .50f, 0, 2.5f);
+            quad(cx - 14, cy - 5, 28, 10, SHELL, a * .50f, 0, 2.5f);
+            auto arm = [&](bool on, float dx, float dy) {
+                if (on)
+                    quad(cx + dx * 9.5f - 4.5f, cy + dy * 9.5f - 4.5f, 9, 9, WHITE, a, 0, 2.5f);
+            };
+            const bool all = t == "D-pad";
+            arm(up || all, 0, -1), arm(down || all, 0, 1), arm(left || all, -1, 0), arm(right || all, 1, 0);
+            return 28;
+        }
+        if (t == "Menu" || t == "View" || t == "Options" || t == "Share") {
+            const float cx = x + 14;
+            quad(x, cy - 14, 28, 28, SHELL, a * .9f, 0, 14);
+            if (t == "Menu" || t == "Options")
+                for (int i = -1; i <= 1; i++)
+                    quad(cx - 6, cy + i * 4.5f - 1, 12, 2, DARK, a, 0, 1);
+            else {
+                quad(cx - 6, cy - 5.5f, 8, 7, DARK, a, 5, 1.5f, 1.6f);
+                quad(cx - 2, cy - 1.5f, 8, 7, DARK, a, 0, 1.5f);
+            }
+            return 28;
+        }
+        return 0;
+    }
+    float capWidth(const std::string& t) { // what cap() will take, before its gap
+        if (pad && (t == "D-pad" || t.find("↑") != std::string::npos || t.find("↓") != std::string::npos || t.find("←") != std::string::npos || t.find("→") != std::string::npos))
+            return 28;
+        if (pad && (t == "Left stick" || t == "Right stick"))
+            return 30;
+        if (pad && (t == "Menu" || t == "View" || t == "Options" || t == "Share"))
+            return 28;
+        if (pad && (t == "Cross" || t == "Circle" || t == "Square" || t == "Triangle"))
+            return wid(KEY, t) + 24;
+        return mx(28, wid(KEY, t) + 16);
+    }
+    // text with keys in it, each between \x01 and \x02
+    float rich(int s, float x, float y, const std::string& t, Col c, float a, bool draw = true) {
+        const float x0 = x;
+        for (size_t i = 0; i < t.size();) {
+            const bool key = t[i] == 1;
+            size_t e = t.find(key ? '\x02' : '\x01', i);
+            if (e == std::string::npos)
+                e = t.size();
+            const std::string part = t.substr(i + key, e - i - key);
+            if (key) {
+                if (draw)
+                    cap(x + 2, y, part, a);
+                x += capWidth(part) + 6;
+            } else
+                x += draw ? text(s, x, y, part, c, a) : wid(s, part);
+            i = e + key;
+        }
+        return x - x0;
+    }
     float cap(float x, float y, const std::string& t, float a, Col c = WHITE) {
+        if (pad)
+            if (const float pw = padCap(x, y, t, a))
+                return x + pw + 6;
         float w = mx(28, wid(KEY, t) + 16);
         quad(x, y - 19, w, 27, c, a * .62f, 5, 6, 1.4f);
         text(KEY, x + w * .5f, y, t, c, a, 1);
@@ -230,12 +354,13 @@ struct UI {
     bool over(F4 r) const { return mx0 >= r.x && my0 >= r.y && mx0 < r.x + r.z && my0 < r.y + r.w; }
     float button(float x, float y, const std::string& t, const std::string& key, Act act,
                  float a) { // the one filled control on a screen
-        float tw = wid(MED, t), kw = wid(KEY, key), w = tw + kw + 66;
+        float tw = wid(MED, t), kw = pad ? capWidth(key) : wid(KEY, key), w = tw + kw + 66;
         F4 r = {x, y, w, 56};
         bool h = pad ? act == focus : over(r);
         quad(x, y, w, 56, h ? ICE : WHITE, pad && act == A_RESUME && !h ? a * .55f : a, 0, 8);
         text(MED, x + 24, y + 35, t, INK, a);
-        text(KEY, x + 24 + tw + 18, y + 34, key, INK, a * .62f);
+        if (!pad || !padCap(x + 24 + tw + 18, y + 34, key, a))
+            text(KEY, x + 24 + tw + 18, y + 34, key, INK, a * .62f);
         if (a > .5f)
             hot.push_back({r, act});
         return x + w;
@@ -277,7 +402,7 @@ struct UI {
 
     // ------------------------------------------------ pieces
     float capButton(float x, float y, const std::string& t, Act act, float a) { // a key cap that can be clicked
-        const float w = mx(28, wid(KEY, t) + 16);
+        const float w = capWidth(t);
         const F4 r = {x - 3, y - 24, w + 6, 36};
         if (!pad && over(r))
             quad(x, y - 19, w, 27, ICE, a * .35f, 0, 6);
@@ -296,6 +421,117 @@ struct UI {
             if (!gl[s].count(next(p)))
                 return false;
         return true;
+    }
+
+    void swatch(float x, float y, float w, float h, const float* c, float a) { // jacket over trousers
+        quad(x, y, w, h * .62f, Col{c[0], c[1], c[2]}, a, 0, 3);
+        quad(x, y + h * .62f, w, h * .38f, Col{c[3], c[4], c[5]}, a, 0, 3);
+    }
+
+    // ------------------------------------------------ records
+    void records(float a) {
+        const RecordsView& v = book;
+        const float x = 72;
+        quad(0, 0, W, 900, INK, .86f * a, 0);
+        text(BIG, x, 92, "Records", WHITE, a);
+        // the mountains
+        static const char* const HEAD[4] = {"Score run", "Race", "Time trial", "Slalom"};
+        const float c0 = x + 400, step = 110, gx = x + 862, sx = x + 970;
+        text(KEY, x, 146, "MOUNTAIN", ICE, a, 0, 1.6f);
+        for (int i = 0; i < 4; i++)
+            text(KEY, c0 + step * i, 146, HEAD[i], ICE, a, 1);
+        text(KEY, gx, 146, "Goals", ICE, a, 1);
+        text(KEY, sx, 146, "Snowmen", ICE, a, 1);
+        float y = 178;
+        const float rh = v.rows.size() > 13 ? 442.f / v.rows.size() : 34.f;
+        for (auto& r : v.rows) {
+            if (r.here)
+                quad(x - 12, y - 22, 1024, rh - 3, ICE, a * .18f, 0, 7);
+            text(SMALL, x, y, r.name, WHITE, a);
+            for (int i = 0; i < 4; i++) {
+                const float cx = c0 + step * i, cy = y - 6;
+                if (!r.can[i])
+                    continue;
+                if (r.rec.medal[i])
+                    medalDisc(cx, cy, 9, r.rec.medal[i], a);
+                else if (r.rec.ridden[i])
+                    quad(cx - 8, cy - 8, 16, 16, WHITE, a * .65f, 5, 8, 1.6f);
+                else
+                    quad(cx - 6, cy - 1, 12, 2, WHITE, a * .35f, 0);
+            }
+            const int g = countBits5(r.rec.goals), m = countBits5(r.rec.men);
+            text(SMALL, gx, y, std::to_string(g) + " / 5", g == 5 ? ICE : WHITE, a * (g ? 1.f : .5f), 1);
+            if (r.snowmen)
+                text(SMALL, sx, y, std::to_string(m) + " / 5", m == 5 ? ICE : WHITE, a * (m ? 1.f : .5f), 1);
+            y += rh;
+        }
+        // since the book was opened
+        const Totals& t = v.tot;
+        text(KEY, x, 648, "ALL TOLD", ICE, a, 0, 1.6f);
+        auto fact = [&](float fx, float fy, const char* k_, const std::string& val) {
+            text(SMALL, fx, fy, k_, WHITE, a * .7f);
+            text(MED, fx + 120, fy, val, WHITE, a);
+        };
+        char b[64];
+        fact(x, 680, "Runs", std::to_string(t.runs));
+        snprintf(b, sizeof b, "%.1f %s", t.metres / (opt->mph ? 1609.344 : 1000.0), opt->mph ? "miles" : "km");
+        fact(x, 712, "Distance", b);
+        snprintf(b, sizeof b, "%.1f s", t.air);
+        fact(x + 290, 680, "Biggest air", t.air > 0 ? b : "None yet");
+        fact(x + 290, 712, "Falls", std::to_string(t.falls));
+        fact(x + 560, 680, "Best trick", t.trick ? fitted(MED, t.trickName, 330) + "" : "None yet");
+        if (t.trick)
+            text(SMALL, x + 680, 702, Sim::commas(t.trick) + " points", ICE, a);
+        snprintf(b, sizeof b, "%d   (%d gold, %d silver, %d bronze)", v.tally.medals(), v.tally.golds, v.tally.silvers, v.tally.bronzes);
+        fact(x + 560, 732, "Medals won", b);
+        // jackets
+        text(KEY, x, 764, "JACKET", ICE, a, 0, 1.6f);
+        text(SMALL, x + 84, 764, JACKETS[std::clamp(v.jacket, 0, NJACKET - 1)].name, WHITE, a);
+        for (int i = 0; i < NJACKET; i++) {
+            const float jx = x + 86.f * i;
+            const bool open = v.tally.open(i), sel = i == v.jacket;
+            const F4 r = {jx - 4, 774, 56, 52};
+            if (sel)
+                quad(r.x, r.y, r.z, r.w, ICE, a, 5, 8, 2.2f);
+            else if (open && !pad && over(r))
+                quad(r.x, r.y, r.z, r.w, WHITE, a * .16f, 0, 8);
+            swatch(jx + 4, 780, 40, 40, JACKETS[i].hud, a * (open ? 1.f : .28f));
+            if (!open)
+                text(KEY, jx + 24, 842, jacketNeeds(i), WHITE, a * .8f, 1);
+            if (open && a > .5f)
+                hot.push_back({r, (Act)(A_SWATCH + i)});
+        }
+        // the keys
+        float q = x;
+        const float ky = 878;
+        if (pad) {
+            q = cap(q, ky, "← →", a);
+            q += text(SMALL, q + 2, ky, "Jacket", WHITE, a) + 26;
+        } else {
+            q = cap(q, ky, "←", a);
+            q = cap(q, ky, "→", a);
+            q += text(SMALL, q + 2, ky, "Jacket", WHITE, a) + 26;
+        }
+        const float from = q;
+        q = cap(q, ky, pad ? pad->back : "Esc", a);
+        q += text(SMALL, q + 2, ky, "Back", WHITE, a);
+        if (a > .5f)
+            hot.push_back({{from - 6, ky - 24, q - from + 16, 36}, A_BOOK});
+        const float lx = x + 560; // what the marks mean
+        medalDisc(lx, ky - 6, 8, 1, a);
+        float w = lx + 14 + text(SMALL, lx + 14, ky, "Gold", WHITE, a * .8f) + 22;
+        medalDisc(w, ky - 6, 8, 2, a);
+        w += 14 + text(SMALL, w + 14, ky, "Silver", WHITE, a * .8f) + 22;
+        medalDisc(w, ky - 6, 8, 3, a);
+        w += 14 + text(SMALL, w + 14, ky, "Bronze", WHITE, a * .8f) + 22;
+        quad(w - 7, ky - 13, 14, 14, WHITE, a * .65f, 5, 7, 1.6f);
+        text(SMALL, w + 14, ky, "Ridden", WHITE, a * .8f);
+    }
+    static int countBits5(uint m) {
+        int n = 0;
+        for (int i = 0; i < 5; i++)
+            n += (m >> i) & 1u;
+        return n;
     }
 
     // ------------------------------------------------ screens
@@ -330,6 +566,22 @@ struct UI {
                 hot.push_back({r, (Act)(A_PLAY0 + i)});
             y += h;
         }
+        if (tour && !menu.tour.empty()) { // the whole tour, ridden and to come
+            const float tw = 440, tx = W - 72 - tw;
+            float ty = 214;
+            quad(tx - 18, ty - 40, tw + 36, 40 + 34 * (float)menu.tour.size() + (menu.tourBest.empty() ? 4 : 40), INK, .80f * in, 0, 10);
+            text(KEY, tx, ty - 14, "THE EIGHT EVENTS", ICE, in, 0, 1.6f);
+            for (auto& r : menu.tour) {
+                ty += 34;
+                if (r.me)
+                    quad(tx - 8, ty - 22, tw + 16, 31, ICE, in * .22f, 0, 7);
+                text(SMALL, tx, ty, r.place, ICE, in);
+                text(SMALL, tx + 24, ty, fitted(SMALL, r.name, tw - 96), WHITE, in * (r.value.empty() && !r.me ? .6f : 1.f));
+                text(SMALL, tx + tw, ty, r.value, r.me ? ICE : WHITE, in, 2);
+            }
+            if (!menu.tourBest.empty())
+                text(SMALL, tx, ty + 34, menu.tourBest, ICE, in);
+        }
         // the course, the day and the field
         y = 566;
         if (tour) {
@@ -345,23 +597,24 @@ struct UI {
                 text(SMALL, q + 6, y + 11, n, WHITE, in * .85f);
             }
             text(SMALL, x, y + 42, where, WHITE, in * .9f);
-            float ry = y + 72;
+            float ry = y + 70;
             auto pick = [&](const std::string& v, const std::string& note, const char* key, Act act) {
-                const float vw = wid(MED, v), nw = note.empty() ? 0 : wid(SMALL, note) + 14, kw = mx(28, wid(KEY, key) + 16);
+                const float vw = wid(MED, v), nw = note.empty() ? 0 : wid(SMALL, note) + 14, kw = capWidth(key);
                 const F4 r = {x - 14, ry - 24, 14 + kw + 14 + vw + nw + 14, 36};
                 if (!pad && over(r))
                     quad(r.x, r.y, r.z, r.w, WHITE, in * .14f, 0, 8);
                 cap(x, ry, key, in * .9f);
-                const float q = x + mx(kw, ps ? 76.f : 28.f) + 14;
+                const float q = x + mx(kw, ps ? 90.f : pad ? 34.f : 28.f) + 14;
                 text(MED, q, ry + 1, v, WHITE, in);
                 if (!note.empty())
                     text(SMALL, q + vw + 14, ry + 1, note, WHITE, in * .8f);
                 if (a > .5f)
                     hot.push_back({{r.x, r.y, q + vw + nw + 14 - r.x, r.w}, act});
-                ry += 35;
+                ry += 32;
             };
             pick(menu.snow, menu.snowNote, !pad ? "C" : ps ? "Triangle" : "Y", A_SNOW);
             pick(menu.hour, menu.hourNote, !pad ? "B" : ps ? "L1" : "LB", A_HOUR);
+            pick(menu.weather, menu.weatherNote, !pad ? "G" : ps ? "R2" : "RT", A_WEATHER);
             if (!menu.rivals.empty())
                 pick(menu.rivals, "", !pad ? "V" : ps ? "Square" : "X", A_RIVALS);
             else if (!menu.goals.empty())
@@ -376,6 +629,10 @@ struct UI {
                 text(KEY, rx, by + 16, "NEXT MEDAL", WHITE, in * .7f, 2, 1.6f);
                 by -= 92;
             }
+            if (!menu.bestNote.empty()) {
+                by -= 28;
+                text(SMALL, rx, by + 82, menu.bestNote, ICE, in, 2);
+            }
             if (!menu.best.empty()) {
                 const float bw = text(BIG, rx, by + 58, menu.best, WHITE, in, 2);
                 text(KEY, rx, by + 8, "PERSONAL BEST", WHITE, in * .7f, 2, 1.6f);
@@ -387,8 +644,28 @@ struct UI {
         }
         halo = 0;
         const float bx = button(x, 748, tour ? "Ride event" : "Start run", pad ? pad->jump : "Return", A_START, in);
-        if (tour && menu.event == "Tour finished")
-            text(SMALL, bx + 20, 774, "Start again from the first event", WHITE, in * .85f);
+        if (tour && menu.tourOver)
+            text(SMALL, x, 650, "Start again from the first event", WHITE, in * .85f);
+        { // the records, and what to wear
+            float q = bx + 26;
+            auto item = [&](const char* key, const std::string& label, Act act, const float* hud) {
+                const float kw = capWidth(key), sw = hud ? 30.f : 0.f, w = kw + 8 + sw + wid(SMALL, label);
+                const F4 r = {q - 8, 758, w + 16, 36};
+                const bool h = !pad && over(r);
+                if (h)
+                    quad(r.x, r.y, r.z, r.w, WHITE, in * .14f, 0, 8);
+                cap(q, 782, key, in * .9f);
+                if (hud)
+                    swatch(q + kw + 10, 766, 18, 20, hud, in);
+                text(SMALL, q + kw + 8 + sw, 782, label, h ? WHITE : ICE, in);
+                if (a > .5f)
+                    hot.push_back({r, act});
+                q += w + 30;
+            };
+            const Jacket& j = JACKETS[std::clamp(menu.jacket, 0, NJACKET - 1)];
+            item(pad ? pad->frontflip : "Tab", "Records", A_BOOK, nullptr);
+            item(pad ? pad->back : "J", std::string(j.name) + " jacket", A_JACKET, j.hud);
+        }
         // one line of controls
         y = 858;
         float q = x;
@@ -409,12 +686,16 @@ struct UI {
         lab("Jump");
         q = cap(q, y, pad ? pad->backflip : opt->key(B_BACKFLIP), c);
         q = cap(q, y, pad ? pad->frontflip : opt->key(B_FRONTFLIP), c);
-        lab("Flip");
+        lab("Flip, shove");
+        q = cap(q, y, pad ? pad->back : opt->key(B_BOOST), c);
+        lab("Boost");
+        q = cap(q, y, pad ? (pad == &playstation ? "Square" : "X") : opt->key(B_STANCE), c);
+        lab("Swap stance");
         q = cap(q, y, pad ? pad->menu : "Esc", c);
         lab("Pause");
         { // and the way into the settings
             const char* key = pad ? pad->view : "O";
-            const float w = mx(28, wid(KEY, key) + 16);
+            const float w = capWidth(key);
             const F4 r = {q - 6, y - 24, w + wid(SMALL, "Options") + 26, 36};
             const bool h = !pad && over(r);
             if (h)
@@ -438,14 +719,76 @@ struct UI {
         text(SMALL, 66, y + 24, label, WHITE, 1);
     }
     static const char* ordinal(int n) { return n == 1 ? "st" : n == 2 ? "nd" : n == 3 ? "rd" : "th"; }
-    void boostBar(const Sim& s, float x1, float y, float a) { // right aligned, under the speed
-        if (s.boost <= 0)
+    // which foot leads, and what the other one pays: a board seen from above with the leading foot lit
+    void stanceBadge(const Sim& s, float x1, float y, float a) {
+        const bool sw = s.switched();
+        const char* name = s.goofy != sw ? "GOOFY" : "REGULAR";
+        char pay[16] = "";
+        if (sw)
+            snprintf(pay, sizeof pay, "×%.1f", Sim::SWITCH_PAYS);
+        const float nw = wid(MED, name), pw = sw ? wid(MED, pay) + 12 : 0, w = 62 + 14 + nw + pw;
+        const Col c = sw ? WARM : WHITE;
+        quad(x1 - w - 16, y - 24, w + 32, 35, INK, a * .74f, 0, 17.5f);
+        const float x = x1 - w, cy = y - 6.5f, turn = std::cos(s.stanceTurn); // the feet change places as the board comes round
+        quad(x, cy - 7, 62, 14, c, a * .28f, 0, 7);
+        quad(x, cy - 7, 62, 14, c, a * .9f, 5, 7, 1.6f);
+        const float lead = 13 * turn * (s.goofy != sw ? -1.f : 1.f);
+        quad(x + 31 + lead - 5, cy - 5, 10, 10, sw ? WARM : ICE, a, 0, 5);
+        quad(x + 31 - lead - 3.5f, cy - 3.5f, 7, 7, WHITE, a * .5f, 0, 3.5f);
+        text(MED, x + 76, y, name, c, a);
+        if (sw)
+            text(MED, x1, y, pay, WARM, a, 2);
+    }
+    // the combo: how many tricks are linked, what they have made, and how long there is to add the next
+    int comboWas = 0;
+    long comboPts = 0, comboFrom = 0;
+    float comboPop = 9, comboGone = 9, comboAt = 0;
+    void comboMeter(const Sim& s, float x, float y, float a) {
+        const float dt = mx(0.f, mn(.1f, s.time - comboAt));
+        comboAt = s.time;
+        comboPop += dt, comboGone += dt;
+        if (s.trickScore < comboFrom) // a new run
+            comboFrom = 0, comboWas = 0, comboPts = 0, comboGone = 9;
+        const bool open = s.chain > 0 && (s.chainT > 0 || s.air || s.grind >= 0 || s.pressDir);
+        if (open && s.chain != comboWas) {
+            comboPts = (s.chain > comboWas && comboWas ? comboPts : 0) + (s.trickScore - comboFrom);
+            comboWas = s.chain;
+            comboPop = 0;
+        }
+        comboFrom = s.trickScore;
+        if (!open && comboWas)
+            comboGone = comboWas > 1 ? 0.f : 9.f, comboLast = comboWas, comboWas = 0;
+        const float fade = open ? 1.f : 1 - ss(.7f, 1.2f, comboGone);
+        const int n = open ? s.chain : comboLast;
+        if (n < 1 || fade <= .01f || (open && n == 1 && s.chainT <= 0 && !s.air))
             return;
-        const float w = 150, f = sat(s.boost / 2.6f), lw = wid(KEY, "BOOST", 1.4f);
+        const float q = a * fade * (n == 1 ? .75f : 1.f), left = sat(s.chainT / 2.6f), kick = 1 - ss(0, .22f, comboPop);
+        const Col c = !open ? WHITE : left < .3f && !s.air ? WARM : ICE;
+        char m[24];
+        snprintf(m, sizeof m, "×%d", n);
+        const std::string pts = Sim::commas(comboPts);
+        const float mw = wid(HUD, m), tw = wid(MED, "Combo"), sw = wid(MED, pts), w = tw + mw + sw + 76;
+        const float x0 = x - w * .5f;
+        quad(x0 - kick * 8, y - 33 - kick * 4, w + kick * 16, 60 + kick * 8, INK, q * .84f, 0, 10);
+        text(MED, x0 + 20, y, "Combo", WHITE, q);
+        text(HUD, x0 + 20 + tw + 14, y + 3, m, n > 1 ? WARM : c, q);
+        text(MED, x0 + w - 20, y, pts, WHITE, q * .95f, 2);
+        quad(x0 + 18, y + 14, w - 36, 6, WHITE, q * .22f, 0, 3);
+        if (open)
+            quad(x0 + 18, y + 14, (w - 36) * (s.air || s.grind >= 0 ? 1.f : left), 4, c, q, 0, 2);
+    }
+    int comboLast = 0;
+    void boostBar(const Sim& s, float x1, float y, float a) { // right aligned, under the speed
+        const bool meter = s.deep && s.contest();
+        if (s.boost <= 0 && !meter)
+            return;
+        const float w = 150, f = sat(s.boost / (s.deep ? 1.f : 2.6f)), lw = wid(KEY, "BOOST", 1.4f);
         quad(x1 - w - lw - 22, y - 10, w + lw + 34, 27, INK, a * .66f, 0, 13.5f); // its own ground: the sky behind is often white
         quad(x1 - w, y, w, 7, WHITE, a * .26f, 0, 3.5f);
-        quad(x1 - w * f, y, w * f, 7, ICE, a, 0, 3.5f);
+        quad(x1 - w * f, y, w * f, 7, s.boosting ? WARM : ICE, a, 0, 3.5f);
         text(KEY, x1 - w - 10, y + 8, "BOOST", WHITE, a, 2, 1.4f);
+        if (pad && s.deep && s.boost > .15f)
+            padCap(x1 - w - lw - 52, y + 9, pad->back, a);
     }
     std::string speed(float ms) const { return std::to_string((int)std::lround(ms * (opt->mph ? 2.236936f : 3.6f))); }
     void gapPill(float x, float y, int s, const std::string& t, Col c, float a, const char* tail = nullptr) { // a time gap on its own dark ground
@@ -456,7 +799,7 @@ struct UI {
             text(SMALL, x + w + 12, y - 2, tail, WHITE, a * .9f);
     }
     // the HUD at the player's size: the same drawing, in units that much larger
-    void hud(const Sim& s, const Field& fd, const Ghost* gh, float a, bool hints, const Cam& cam, bool marked) {
+    void hud(const Sim& s, const Field& fd, const Ghost* gh, float a, const Cam& cam, bool marked) {
         const float hs = built, wk = k, wW = W, wx = mx0, wy = my0;
         const size_t first = hot.size();
         k *= hs;
@@ -465,12 +808,23 @@ struct UI {
         mx0 /= hs;
         my0 /= hs;
         so = hs == 1 ? 0 : NSTYLE;
-        hudMarks(s, fd, gh, a, hints, cam, marked);
+        hudMarks(s, fd, gh, a, cam, marked);
         k = wk, W = wW, H = 900, mx0 = wx, my0 = wy, so = 0;
         for (size_t i = first; i < hot.size(); i++)
             hot[i].first = {hot[i].first.x * hs, hot[i].first.y * hs, hot[i].first.z * hs, hot[i].first.w * hs};
     }
-    void hudMarks(const Sim& s, const Field& fd, const Ghost* gh, float a, bool hints, const Cam& cam, bool marked) {
+    static const char* fallLine(const std::string& why) { // one thing to do differently
+        if (why == "Under-rotated")
+            return "Start a flip right at the lip, and only when there is air to finish it";
+        if (why == "Caught an edge")
+            return "Let go of the turn before you land, so the board squares up";
+        if (why == "Lost balance")
+            return "Tap against the lean early, and hop off before the marker reaches the end";
+        if (why == "Into the netting")
+            return "Start the turn sooner, or brake before the bend";
+        return nullptr;
+    }
+    void hudMarks(const Sim& s, const Field& fd, const Ghost* gh, float a, const Cam& cam, bool marked) {
         const bool minimal = opt->hudParts == 1;
         quad(0, 0, W, 190, INK, .70f * a, 2);
         const float m = 52;
@@ -486,6 +840,10 @@ struct UI {
         if (s.play == PLAY_SCORE || race)
             text(MED, W - m, 110, clockS(s.clock), WHITE, a * .95f, 2);
         boostBar(s, W - m, s.play == PLAY_SCORE || race ? 130.f : 100.f, a);
+        if (s.deep && (!minimal || s.switched()))
+            stanceBadge(s, W - m, (s.play == PLAY_SCORE || race ? 130.f : 100.f) + 48, a);
+        if (s.deep && !minimal)
+            comboMeter(s, W * .5f, 214, a);
         if (race) {
             snprintf(b, sizeof b, "%d", fd.place);
             float x = m + text(BIG, m, 78, b, WHITE, a);
@@ -541,18 +899,17 @@ struct UI {
                 gapPill(x + 8, 111, MED, b, WARM, a);
             }
         } else if (loose) { // no result to keep: only the spot to ride again
-            const std::string mk = !pad ? opt->key(B_MARK) : pad->back;
-            const std::string rt = !pad ? opt->key(B_RETURN) : pad == &playstation ? "Triangle" : "Y";
+            const std::string mk = !pad ? opt->key(B_MARK) : pad == &playstation ? "Triangle" : "Y";
+            const std::string rt = !pad ? opt->key(B_RETURN) : pad->view;
             auto spot = [&](float x, const std::string& key, const char* label, Act act, float q) {
-                const float w = mx(28, wid(KEY, key) + 16);
+                const float w = capWidth(key);
                 const float end = x + w + 8 + text(SMALL, x + w + 8, 70, label, WHITE, q);
                 cap(x, 70, key, q);
-                if (act == A_MARK || marked)
-                    hot.push_back({{x - 6, 46, end - x + 12, 36}, act});
+                                    hot.push_back({{x - 6, 46, end - x + 12, 36}, act});
                 return end;
             };
             const float x = spot(m, mk, "Mark this spot", A_MARK, a) + 28;
-            spot(x, rt, "Back to the mark", A_RETURN, a * (marked ? 1.f : .4f));
+            spot(x, rt, marked ? "Back to the mark" : "Back on the line", A_RETURN, a);
         } else {
             text(BIG, m, 78, Sim::commas(s.score), WHITE, a);
             float x = m;
@@ -565,6 +922,24 @@ struct UI {
             else
                 snprintf(b, sizeof b, s.tricks == 1 ? "%d trick" : "%d tricks", s.tricks);
             text(MED, x, 110, b, WHITE, a);
+        }
+        if (!minimal && !target.empty() && (s.play == PLAY_SCORE || trial || slalom))
+{
+            const float ty = s.play == PLAY_SCORE ? 136.f : trial ? 168.f : 140.f;
+            quad(m - 10, ty - 19, wid(SMALL, target) + 20, 27, INK, a * .60f, 0, 6); // the sky behind is often white
+            text(SMALL, m, ty, target, ICE, a * (targetPassed ? .55f : 1.f));
+        }
+        // what there is to do here, for a few seconds as you drop in
+        if (!minimal && !goals.empty() && s.phase == RIDE && s.clock < 7) {
+            const float q = a * ss(0, .4f, s.clock) * (1 - ss(5.8f, 7, s.clock));
+            float gy = 196;
+            quad(m - 16, gy - 26, 340, 44 + 28 * (float)goals.size(), INK, q * .66f, 0, 10);
+            text(KEY, m, gy, "ON THIS MOUNTAIN", ICE, q, 0, 1.6f);
+            for (auto& g : goals) {
+                gy += 28;
+                quad(m, gy - 11, 12, 12, g.second ? ICE : WHITE, q * (g.second ? 1.f : .6f), g.second ? 0 : 5, 6, 1.4f);
+                text(SMALL, m + 24, gy, g.first, WHITE, q * (g.second ? .6f : 1.f));
+            }
         }
         const float pw = mn(420, W * .3f), px = (W - pw) * .5f, py = 58, f = sat(s.p.z / Z_FINISH);
         if (!minimal) {
@@ -684,62 +1059,101 @@ struct UI {
             }
         }
         const char* h = nullptr;
-        const std::string steer = pad ? "Left stick" : opt->key(B_LEFT) + " " + opt->key(B_RIGHT), jump = pad ? pad->jump : opt->key(B_JUMP),
-                          tuck = pad ? trig(false) : opt->key(B_TUCK), brake = pad ? trig(true) : opt->key(B_BRAKE),
-                          back = pad ? pad->backflip : opt->key(B_BACKFLIP), front = pad ? pad->frontflip : opt->key(B_FRONTFLIP);
+        auto K = [](const std::string& t) { return "\x01" + t + "\x02"; };
+        const std::string steer = pad ? K("Left stick") : K(opt->key(B_LEFT)) + K(opt->key(B_RIGHT)), jump = K(pad ? pad->jump : opt->key(B_JUMP)),
+                          tuck = K(pad ? trig(false) : opt->key(B_TUCK)), brake = K(pad ? trig(true) : opt->key(B_BRAKE)),
+                          back = K(pad ? pad->backflip : opt->key(B_BACKFLIP)), front = K(pad ? pad->frontflip : opt->key(B_FRONTFLIP)),
+                          spend = K(pad ? pad->back : opt->key(B_BOOST));
         const bool tips = opt->tips && !minimal;
-        if (freeRide) {
-        } else if (tips && riding && s.grind >= 0 && s.grinds <= 2) {
-            snprintf(b, sizeof b, "%s to balance    Hold %s, then let go to hop off", steer.c_str(), jump.c_str());
-            h = b;
-        } else if (tips && riding && s.clock < 6 && CO.mode == MODE_PIPE) {
-            snprintf(b, sizeof b, "Turn up the wall and let the lip throw you. Spin, flip and grab in the air");
-            h = b;
-        } else if (tips && riding && s.clock < 6 && CO.mode == MODE_AIR) {
-            snprintf(b, sizeof b, "Tuck with %s. Hold %s, and let go at the lip. One jump, make it count", tuck.c_str(), jump.c_str());
-            h = b;
-        } else if (tips && riding && s.clock < 6 && CO.mode == MODE_PARK && !s.W->rails.empty()) {
-            snprintf(b, sizeof b, "Jump on to rails. Land with %s held, or turned sideways, to slide", brake.c_str());
-            h = b;
-        } else
-        if (s.offLine && riding && !slalom)
+        // which tip has its moment. One is up at a time, long enough to be read, and counts as learned once it has been seen
+        if (s.clock < tipFrom || s.phase == READY)
+            tipNow = -1, tipFrom = 0;
+        if (tipNow >= 0 && s.clock >= tipTo)
+            tipNow = -1;
+        if (tips && s.phase == RIDE && !freeRide) {
+            const float k0 = KICKS.empty() ? 1e6f : KICKS[0].z, d0 = DROPS.empty() ? 1e6f : DROPS[0].z;
+            auto offer = [&](Tip id, bool now, float secs) {
+                if (now && !((learned >> id) & 1u) && (tipNow < 0 || s.clock - tipFrom > 3)) {
+                    tipNow = id;
+                    tipFrom = s.clock;
+                    tipTo = s.clock + secs;
+                }
+            };
+            offer(TIP_GRIND, riding && s.grind >= 0, 60);
+            offer(TIP_PIPE, riding && s.clock < 1 && CO.mode == MODE_PIPE, 6);
+            offer(TIP_BIGAIR, riding && s.clock < 1 && CO.mode == MODE_AIR, 6);
+            offer(TIP_PARK, riding && s.clock < 1 && CO.mode == MODE_PARK && !s.W->rails.empty(), 6);
+            offer(TIP_CARVE, s.clock < 1 && CO.mode == MODE_RACE, 5.5f);
+            offer(TIP_FORK, !slalom && FORK_GATE >= 0 && s.p.z > GATES[(size_t)FORK_GATE].z - 88 && s.p.z < GATES[(size_t)FORK_GATE].z - 10 && s.nextGate <= FORK_GATE, 3.5f);
+            offer(TIP_JUMP, s.p.z > k0 - 60 && s.p.z < k0, 3.5f);
+            offer(TIP_FLIP, s.p.z >= k0 && s.p.z < k0 + 96 && s.air && s.big && !s.flipN, 3.5f);
+            offer(TIP_AIR, s.p.z > d0 - 62 && s.p.z < d0 + 42, 4);
+            offer(TIP_GRAB, s.deep && riding && s.air && s.big && s.airT > .15f && s.grabT <= 0 && ((learned >> TIP_AIR) & 1u), 4.5f);
+            offer(TIP_LINK, s.deep && riding && !s.air && s.landings > 0 && s.tricks > 0, 5);
+            offer(TIP_BOOST, race && s.boost > 0 && s.clock > 5.6f, 4.5f);
+        }
+        if (tipNow == TIP_GRIND && s.grind < 0)
+            tipNow = -1;
+        const char* fall = opt->tips && s.phase == RIDE && s.tumbleT > 0 ? fallLine(s.call.a) : nullptr;
+        if (fall)
+            h = fall;
+        else if (s.offLine && riding && !slalom && !freeRide)
             h = lat < 0 ? "Off the line. Steer left, back to the gates."
                         : "Off the line. Steer right, back to the gates.";
-        else if (tips && riding && !slalom && FORK_GATE >= 0 && s.p.z > GATES[(size_t)FORK_GATE].z - 88 && s.p.z < GATES[(size_t)FORK_GATE].z - 10 &&
-                 s.nextGate <= FORK_GATE) {
-            snprintf(b, sizeof b, "Gate %d     Gold left for air     ·     Blue right for speed", FORK_GATE + 1);
-            h = b;
-        }
-        else if (tips && hints && s.phase == RIDE) {
+        else if (tips && tipNow >= 0 && s.phase == RIDE) {
             b[0] = 0;
-            const float k0 = KICKS.empty() ? 1e6f : KICKS[0].z, d0 = DROPS.empty() ? 1e6f : DROPS[0].z;
-            if (s.clock < 5.5f)
+            switch (tipNow) {
+            case TIP_CARVE:
                 snprintf(b, sizeof b, slalom ? "%s pass between each pair of poles    %s tuck for speed    %s brake"
                                              : "%s carve through the blue gates    %s tuck for speed    %s brake",
                          steer.c_str(), tuck.c_str(), brake.c_str());
-            else if (s.p.z > k0 - 60 && s.p.z < k0)
-                snprintf(b, sizeof b, "Hold %s to crouch, let go at the blue line to jump", jump.c_str());
-            else if (s.p.z >= k0 && s.p.z < k0 + 96 && s.air && s.big && !s.flipN)
-                snprintf(b, sizeof b, "Tap %s to backflip, %s to frontflip", back.c_str(), front.c_str());
-            else if (s.p.z > d0 - 62 && s.p.z < d0 + 42)
+                break;
+            case TIP_JUMP: snprintf(b, sizeof b, "Hold %s to crouch, let go at the blue line to jump", jump.c_str()); break;
+            case TIP_FLIP: snprintf(b, sizeof b, "Tap %s to backflip, %s to frontflip", back.c_str(), front.c_str()); break;
+            case TIP_AIR:
                 snprintf(b, sizeof b, "In the air: %s or %s to flip, %s to spin, hold %s to grab",
-                         back.c_str(), front.c_str(), pad ? "left stick" : steer.c_str(), jump.c_str());
+                         back.c_str(), front.c_str(), steer.c_str(), jump.c_str());
+                break;
+            case TIP_GRIND:
+                snprintf(b, sizeof b, "%s to balance, away from the red ends    Hold %s, then let go to hop off", steer.c_str(), jump.c_str());
+                break;
+            case TIP_PIPE: snprintf(b, sizeof b, "Turn up the wall and let the lip throw you. Spin, flip and grab in the air"); break;
+            case TIP_BIGAIR:
+                snprintf(b, sizeof b, "Tuck with %s. Hold %s, and let go at the lip. Each jump is bigger than the last", tuck.c_str(), jump.c_str());
+                break;
+            case TIP_PARK: snprintf(b, sizeof b, "Jump on to rails. Land with %s held, or turned sideways, to slide", brake.c_str()); break;
+            case TIP_FORK: snprintf(b, sizeof b, "Gate %d     Gold left for air     ·     Blue right for speed", FORK_GATE + 1); break;
+            case TIP_GRAB:
+                snprintf(b, sizeof b, "Hold %s in the air to grab. Push %s or %s, or turn, as you reach for a different one", jump.c_str(), tuck.c_str(), brake.c_str());
+                break;
+            case TIP_LINK:
+                snprintf(b, sizeof b, "Link tricks: hop straight into the next. On the snow, %s and %s together is a press", tuck.c_str(), brake.c_str());
+                break;
+            case TIP_BOOST: snprintf(b, sizeof b, "Landed tricks push you on and fill the boost bar. Hold %s to spend it", spend.c_str()); break;
+            }
             if (*b)
                 h = b;
+            if (h && a > .5f && s.clock - tipFrom > 1.2f)
+                learned |= 1u << tipNow;
+        }
+        if ((!h || tipNow == TIP_LINK) && opt->tips && riding && !s.air && s.besideT < .35f && s.bargeT > Sim::BARGE_WAIT) {
+            snprintf(b, sizeof b, "%s Shove", (s.beside < 0 ? back : front).c_str());
+            h = b;
         }
         if (h) {
             const int st = opt->bigTips ? MED : SMALL;
             const float tall = opt->bigTips ? 52.f : 44.f;
-            float w = wid(st, h) + 44, q = (W - w) * .5f;
+            float w = rich(st, 0, 0, h, WHITE, a, false) + 44, q = (W - w) * .5f;
             quad(q, H - 20 - tall, w, tall, INK, a * .84f, 0, 8);
-            text(st, q + 22, H - 20 - tall * .5f + (opt->bigTips ? 7.f : 6.f), h, WHITE, a);
+            rich(st, q + 22, H - 20 - tall * .5f + (opt->bigTips ? 7.f : 6.f), h, WHITE, a);
         }
     }
     // Kept out of the recorded picture. The MP4 pass uses an empty UI batch.
     void clipActions(float a) {
         if (a < .01f)
             return;
-        const bool ps = pad == &playstation;
+        if (pad) // replays stay off the controller, where a stray thumb used to start one
+            return;
         float x = 72;
         float y = 748;
         auto action = [&](const char* label, const char* key, Act act) {
@@ -756,9 +1170,9 @@ struct UI {
                 hot.push_back({box, act});
             x += width + 10;
         };
-        action("Replay", !pad ? "V" : ps ? "Square" : "X", A_WATCH);
-        action("Save 16:9", !pad ? "E" : ps ? "Triangle" : "Y", A_SAVE);
-        action("Save 9:16", !pad ? "P" : ps ? "L1 + Triangle" : "LB + Y", A_PORTRAIT);
+        action("Replay", "V", A_WATCH);
+        action("Save 16:9", "E", A_SAVE);
+        action("Save 9:16", "P", A_PORTRAIT);
     }
     void playing(const std::string& name, float time, float duration) {
         float a = ss(0, .3f, time) * (1 - ss(1.6f, 2.3f, time));
@@ -804,7 +1218,7 @@ struct UI {
         };
         if (pad) {
             lab({"Left stick"}, "Move");
-            lab({"D-pad"}, "Look");
+            lab({"Right stick"}, "Look");
             lab({pad->brake, pad->tuck}, "Down, up");
             lab({pad->backflip, pad->frontflip}, "Zoom");
             lab({pad->jump}, "Save picture");
@@ -856,6 +1270,8 @@ struct UI {
                 quad(x, gy - 12, 14, 14, g.second ? ICE : WHITE, a * (g.second ? 1.f : .5f), g.second ? 0 : 5, 7, 1.4f);
                 text(SMALL, x + 26, gy, g.first, WHITE, a * (g.second ? .6f : .95f));
             }
+            if (!snowmen.empty())
+                text(SMALL, x, gy + 32, snowmen, ICE, a);
         }
         const float c = mx(520, W * .46f);
         float r = 136;
@@ -864,19 +1280,24 @@ struct UI {
             for (auto& s : ks)
                 q = cap(q, r, s, a * .9f);
             text(SMALL, c + 152, r, t, WHITE, a * .95f);
-            r += 46;
+            r += pad ? 38 : 41;
         };
         text(MED, c, r, "On the snow", ICE, a);
         r += 44;
         const std::string jump = pad ? pad->jump : opt->key(B_JUMP);
         if (pad)
-            ctl({"Left stick"}, "Carve. The D-pad works too.");
+            ctl({"Left stick"}, "Carve. Forward and back shift your weight.");
         else
             ctl({opt->key(B_LEFT), opt->key(B_RIGHT)}, opt->bind[B_LEFT][1] && opt->bind[B_RIGHT][1] ? "Carve. " + opt->key(B_LEFT, 1) + " and " + opt->key(B_RIGHT, 1) + " work too." : "Carve");
         ctl({pad ? std::string(trig(false)) : opt->key(B_TUCK)}, "Tuck for speed, at the cost of turning");
         ctl({pad ? std::string(trig(true)) : opt->key(B_BRAKE)}, "Brake, and turn tighter");
         ctl({jump}, "Hold to crouch, let go to jump");
-        ctl({pad ? std::string(trig(false)) : opt->key(B_TUCK), pad ? std::string(trig(true)) : opt->key(B_BRAKE)}, "Both at once: press on the tail. Steer to butter round.");
+        ctl({pad ? std::string(trig(false)) : opt->key(B_TUCK), pad ? std::string(trig(true)) : opt->key(B_BRAKE)}, pad ? "Both, or the stick held back: press on the tail." : "Both at once: press on the tail. Steer to butter round.");
+        ctl({pad ? std::string(pad->back) : opt->key(B_BOOST)}, "Hold to spend boost. Landed tricks earn it");
+        ctl({pad ? std::string(pad == &playstation ? "Square" : "X") : opt->key(B_STANCE)}, "Swap stance. Harder to ride, and tricks pay half as much again");
+        ctl({pad ? std::string(pad->view) : opt->key(B_RETURN)}, "Back on the line, if you are lost or stuck");
+        if (pad)
+            ctl({"Right stick"}, "Look around");
         r += 22;
         text(MED, c, r, "In the air", ICE, a);
         r += 44;
@@ -1015,7 +1436,7 @@ struct UI {
         if (!OptScreen::enabled(*opt, it))
             help = it.v == &Options::dlss ? "DLSS is not available: " + opt->dlssWhy : "Frame generation needs a GeForce RTX 40 card or later and GPU scheduling";
         if (os.capture >= 0)
-            help = std::string("Press the key for ") + BIND_NAMES[os.capture] + ". Esc cancels";
+            help = std::string("Press the key on the keyboard for ") + BIND_NAMES[os.capture] + ". Esc cancels";
         halo = .3f;
         if (!os.note.empty())
             text(SMALL, x, 778, os.note, WARM, a);
@@ -1046,7 +1467,7 @@ struct UI {
     void padMap(float x, float y, float w, float a) {
         const PadLabels& l = pad ? *pad : xbox;
         const float cx = x + w * .5f;
-        quad(x - 24, y - 22, w + 48, 556, INK, .66f * a, 0, 14);
+        quad(x - 24, y - 22, w + 48, 630, INK, .66f * a, 0, 14);
         text(KEY, x, y + 8, "CONTROLLER", ICE, a, 0, 1.6f);
         const float by = y + 66, u = w / 360;
         auto box = [&](float bx, float byy, float bw, float bh, float r, float al) { quad(cx + bx * u - bw * u * .5f, byy, bw * u, bh, WHITE, al * a, 0, r); };
@@ -1058,18 +1479,23 @@ struct UI {
         dot(-100, 46, 22 * u, WHITE, .30f), dot(-100, 46, 12 * u, ICE, .95f); // left stick
         dot(52, 90, 20 * u, WHITE, .30f), dot(52, 90, 10 * u, WHITE, .55f);
         box(-52, by + 80, 34, 12, 2, .65f), box(-52, by + 69, 12, 34, 2, .65f); // d-pad
-        dot(100, 24, 10 * u, WHITE, .8f), dot(100, 68, 10 * u, ICE, .95f), dot(78, 46, 10 * u, WHITE, .8f), dot(122, 46, 10 * u, WHITE, .8f);
+        dot(100, 24, 10 * u, {.86f, .56f, .015f}, .95f), dot(100, 68, 10 * u, {.13f, .50f, .09f}, 1), dot(78, 46, 10 * u, {.030f, .21f, .75f}, 1), dot(122, 46, 10 * u, {.72f, .045f, .035f}, 1);
         dot(-22, 34, 6 * u, WHITE, .7f), dot(22, 34, 6 * u, WHITE, .7f); // view and menu
-        const std::pair<std::string, const char*> map[] = {{"Left stick", "Carve and spin"}, {"D-pad", "Carve, tuck, brake"},
+        const std::pair<std::string, const char*> map[] = {{"Left stick", "Carve, spin, shift weight"}, {"D-pad", "Carve, tuck, brake"},
                                                            {trig(l, false), "Tuck"}, {trig(l, true), "Brake"},
-                                                           {l.jump, "Jump and grab"}, {std::string(l.backflip) + "  " + l.frontflip, "Flip back, front"},
-                                                           {l.back, "Mark this spot"}, {pad == &playstation ? "Triangle" : "Y", "Back to the mark"},
-                                                           {pad == &playstation ? "Square" : "X", "Replay"}, {l.menu, "Pause"}};
+                                                           {l.jump, "Jump and grab"}, {l.backflip, "Backflip, shove left"}, {l.frontflip, "Frontflip, shove right"},
+                                                           {l.back, "Boost"}, {pad == &playstation ? "Square" : "X", "Swap stance"}, {"Right stick", "Look around"}, {l.view, "Back on the line"},
+                                                           {pad == &playstation ? "Triangle" : "Y", "Mark a spot, in practice"}, {l.menu, "Pause"}};
         float ry = y + 232;
         for (auto& m : map) {
-            cap(x, ry, m.first, a * .95f);
+            if (!pad) { // drawn as an Xbox pad until one is picked up
+                pad = &xbox;
+                cap(x, ry, m.first, a * .95f);
+                pad = nullptr;
+            } else
+                cap(x, ry, m.first, a * .95f);
             text(SMALL, x + 116, ry, m.second, WHITE, a);
-            ry += 31;
+            ry += 30;
         }
     }
     const char* trig(const PadLabels& l, bool brake) const { return brake != (opt->swapTriggers != 0) ? l.brake : l.tuck; }
@@ -1132,9 +1558,17 @@ struct UI {
         if (r.medal > 0 && r.medal < 4) {
             const float q = a * ss(.7f, 1.1f, t);
             medalDisc(x + 14, below - 7, 14, r.medal, q);
-            text(MED, x + 40, below, std::string(medalName(r.medal)) + " medal", MEDAL_COL[r.medal], q);
+            std::string name = medalName(r.medal);
+            if (r.medalNew)
+                name[0] = (char)(name[0] - 'A' + 'a');
+            text(MED, x + 40, below, r.medalNew ? "New: " + name : name + " medal", MEDAL_COL[r.medal], q);
+            below += 30;
         }
-        const float top = 430, lw = 390;
+        for (size_t i = 0; i < r.lines.size() && i < 3; i++) { // where to go from here
+            text(SMALL, x, below, fitted(SMALL, r.lines[i].first, (tour ? tx - 20 : W - 40) - x), r.lines[i].second, a * ss(.9f, 1.3f, t));
+            below += 27;
+        }
+        const float top = mx(430, below + 8), lw = 390;
         float fx = x;
         if (!r.rows.empty()) {
             text(KEY, x, top, r.rowsTitle, ICE, in, 0, 1.6f);
@@ -1142,10 +1576,22 @@ struct UI {
             fx = x + lw + mn(90, mx(50, W * .05f));
         }
         float y = top + 36;
+        const float vx = fx + 110, room = mn(180, (tour ? tx - 24 : W - 40) - vx); // a long trick name takes a second line
         for (size_t i = 0; i < r.facts.size() && i < 6; i++) {
             const float q = a * ss(.45f + .08f * i, .8f + .08f * i, t);
             text(SMALL, fx, y, r.facts[i].first, WHITE, q * .8f);
-            text(MED, fx + 130, y, r.facts[i].second, WHITE, q);
+            std::string v = r.facts[i].second;
+            for (int line = 0; line < 3 && !v.empty(); line++) {
+                size_t cut = v.size();
+                while (cut > 0 && wid(MED, v.substr(0, cut)) > room)
+                    cut = v.rfind(' ', cut - 1) == std::string::npos ? 0 : v.rfind(' ', cut - 1);
+                if (!cut)
+                    cut = v.size();
+                if (line)
+                    y += 25;
+                text(MED, vx, y, v.substr(0, cut), WHITE, q);
+                v = cut < v.size() ? v.substr(cut + 1) : "";
+            }
             y += 34;
         }
         if (tour) {
@@ -1153,16 +1599,19 @@ struct UI {
             table(r.tour, tx, 150, tw, a, t, .55f);
         }
         const float q = a * ss(.8f, 1.2f, t);
-        const float end = button(x, 664, r.next, pad ? pad->jump : "Return", A_START, q);
+        const float low = mx(664, mx(y - 14, r.rows.empty() ? 0.f : top + 36 + 34 * (float)std::min<size_t>(6, r.rows.size()) - 6));
+        const float by_ = mn(low, 684); // the replay buttons sit under these
+        const float end = button(x, by_, r.next, pad ? pad->jump : "Return", A_START, q);
         if (r.more) { // quieter than the way on
             const char* key = pad ? pad->back : "Home";
-            const float mw = wid(MED, "Main menu"), w = mw + wid(KEY, key) + 66, bx = end + 16;
-            const F4 box = {bx, 664, w, 56};
+            const float mw = wid(MED, "Main menu"), w = mw + (pad ? capWidth(key) : wid(KEY, key)) + 66, bx = end + 16;
+            const F4 box = {bx, by_, w, 56};
             const bool h = pad ? focus == A_MENU : over(box);
-            quad(bx, 664, w, 56, INK, q * .6f, 0, 8);
-            quad(bx, 664, w, 56, h ? ICE : WHITE, q * (h ? 1.f : .7f), 5, 8, 1.6f);
-            text(MED, bx + 24, 699, "Main menu", WHITE, q);
-            text(KEY, bx + 24 + mw + 18, 698, key, WHITE, q * .7f);
+            quad(bx, by_, w, 56, INK, q * .6f, 0, 8);
+            quad(bx, by_, w, 56, h ? ICE : WHITE, q * (h ? 1.f : .7f), 5, 8, 1.6f);
+            text(MED, bx + 24, by_ + 35, "Main menu", WHITE, q);
+            if (!pad || !padCap(bx + 24 + mw + 18, by_ + 34, key, q))
+                text(KEY, bx + 24 + mw + 18, by_ + 34, key, WHITE, q * .7f);
             if (q > .5f)
                 hot.push_back({box, A_MENU});
         }

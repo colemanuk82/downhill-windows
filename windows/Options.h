@@ -9,12 +9,12 @@
 #include <vector>
 
 // riding actions that can be given other keys. Keys are scan codes (with 0x100 for the extended ones), so they stay put on any layout
-enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, NBIND };
-inline constexpr const char* BIND_NAMES[NBIND] = {"Carve left", "Carve right", "Tuck", "Brake", "Jump and grab", "Backflip", "Frontflip",
-                                                  "Mark this spot", "Back to the mark", "Restart", "Show or hide HUD", "Photo mode", "Skip music track"};
-inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track"};
+enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, B_BOOST, B_STANCE, NBIND };
+inline constexpr const char* BIND_NAMES[NBIND] = {"Carve left", "Carve right", "Tuck", "Brake", "Jump and grab", "Backflip, shove left", "Frontflip, shove right",
+                                                  "Mark this spot", "Back on the line", "Restart", "Show or hide HUD", "Photo mode", "Skip music track", "Boost", "Swap stance"};
+inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track", "boost", "stance"};
 inline constexpr int BIND_DEF[NBIND][2] = {{0x14B, 0x1E}, {0x14D, 0x20}, {0x148, 0x11}, {0x150, 0x1F}, {0x39, 0}, {0x2C, 0}, {0x2D, 0},
-                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}};
+                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}, {0x2A, 0}, {0x2E, 0}};
 inline constexpr int FRAME_LIMITS[] = {0, 60, 90, 120, 144, 165, 240};
 
 inline int arrowCode(int scan) { // the number pad's arrows, with Num Lock off, count as the arrows
@@ -48,9 +48,9 @@ struct Options {
     // ---- display. fullScreen, dlss and frameGen mirror the window; it writes their keys itself
     int fullScreen = 0, dlss = 2, frameGen = 0, maxDetail = 0, vsync = 1, frameLimit = 0, fov = 75, exposure = 0, blur = 50, vignette = 50, showFps = 0;
     // ---- sound, 0..100. sound mirrors the M key
-    int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0;
+    int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0, announcer = 2, announcerVol = 100;
     // ---- riding. rivals mirrors the title's V
-    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1;
+    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1;
     // ---- pad
     int deadZone = 15, stickSens = 100, vibration = 100, swapTriggers = 0;
     // ---- accessibility
@@ -117,7 +117,7 @@ struct Options {
 enum OptTab { T_DISPLAY, T_SOUND, T_RIDE, T_CONTROLS, T_ACCESS, NTAB };
 inline constexpr const char* TAB_NAMES[NTAB] = {"Display", "Sound", "Ride", "Controls", "Accessibility"};
 enum OptKind { K_TOGGLE, K_CHOICE, K_SLIDER, K_BIND, K_ACTION, K_INFO };
-enum OptDo { DO_NONE, DO_RESET, DO_NEXT_TRACK, DO_MUSIC_FOLDER, DO_REPLAYS };
+enum OptDo { DO_NONE, DO_RESET, DO_NEXT_TRACK, DO_MUSIC_FOLDER, DO_REPLAYS, DO_TIPS };
 enum OptFmt { F_PLAIN, F_PERCENT, F_STOPS, F_DEGREES };
 enum OptFlag { OF_EXTERNAL = 1, OF_KEEP = 2 }; // saved by the window itself; left alone by "Reset this page"
 
@@ -133,11 +133,14 @@ struct OptItem {
 
 inline const std::vector<OptItem>& optItems() {
     static const char* const WINDOWED[] = {"Window", "Full screen"};
+    static const char* const CHATTY[] = {"Off", "Sometimes", "Often"};
     static const char* const DLSSN[] = {"Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra performance"};
     static const char* const DETAIL[] = {"Adaptive", "Maximum"};
     static const char* const LIMIT[] = {"Off", "60", "90", "120", "144", "165", "240"};
     static const char* const UNITS[] = {"km/h", "mph"};
     static const char* const CURVE[] = {"Standard", "Gentle", "Quick"};
+    static const char* const FOOT[] = {"Regular", "Goofy"};
+    static const char* const LINE[] = {"Off", "A little", "Strong"};
     static const char* const HELP[] = {"Off", "A little", "More"};
     static const char* const LEVEL[] = {"Cruising", "Quick", "Fierce"};
     static const char* const DIST[] = {"Close", "Normal", "Far"};
@@ -177,6 +180,8 @@ inline const std::vector<OptItem>& optItems() {
         slider(T_SOUND, "volCrowd", "Crowd and ambience", &O::crowd, 0, 100, 5, F_PERCENT, "Cheering, and the mountain around you");
         slider(T_SOUND, "volMusic", "Music volume", &O::music, 0, 100, 5, F_PERCENT, "The soundtrack");
         toggle(T_SOUND, "musicOn", "Music", &O::musicOn, "Play the soundtrack");
+        choice(T_SOUND, "announcer", "Announcer", &O::announcer, CHATTY, 3, "The voice that calls the menus and your riding");
+        slider(T_SOUND, "volAnnouncer", "Announcer volume", &O::announcerVol, 0, 100, 5, F_PERCENT, "How loud the announcer calls");
         action(T_SOUND, K_INFO, "nowPlaying", "Now playing", DO_NEXT_TRACK, "Choose to skip to the next track");
         action(T_SOUND, K_ACTION, "musicFolder", "Open music folder", DO_MUSIC_FOLDER, "Add your own songs to the soundtrack");
         toggle(T_SOUND, "muteAway", "Mute in the background", &O::muteAway, "Fall silent while another window is in front");
@@ -185,11 +190,14 @@ inline const std::vector<OptItem>& optItems() {
         slider(T_RIDE, "steerSens", "Steering sensitivity", &O::steerSens, 50, 150, 5, F_PERCENT, "How much turn each push asks for");
         choice(T_RIDE, "steerCurve", "Steering response", &O::curve, CURVE, 3, "Gentle is finer near the centre of a stick, quick is sharper");
         choice(T_RIDE, "landingHelp", "Landing help", &O::landingHelp, HELP, 3, "Forgives a board that comes down further off line");
+        choice(T_RIDE, "stance", "Natural stance", &O::goofy, FOOT, 2, "Which foot leads. Swap while riding for a harder ride and higher scores");
+        choice(T_RIDE, "lineHelp", "Steering help", &O::lineHelp, LINE, 3, "How much the run draws the board back to its line");
         toggle(T_RIDE, "balanceHelp", "Rail balance help", &O::balanceHelp, "A calmer balance on rails and boxes");
         choice(T_RIDE, "rivals", "Rival strength", &O::rivals, LEVEL, 3, "From the next race or slalom", OF_EXTERNAL);
         toggle(T_RIDE, "autoReplay", "Replay after the finish", &O::autoReplay, "Show the best trick of a score run");
         action(T_RIDE, K_ACTION, "replays", "Open saved replays", DO_REPLAYS, "Films saved from the results screen");
         toggle(T_RIDE, "tips", "Riding tips", &O::tips, "Short hints along the bottom of the screen");
+        action(T_RIDE, K_ACTION, "tipsAgain", "Show tips again", DO_TIPS, "Each tip is shown once. This brings them all back");
         choice(T_RIDE, "camDistance", "Camera distance", &O::camDistance, DIST, 3, "How far behind the rider the camera follows");
         choice(T_RIDE, "camHeight", "Camera height", &O::camHeight, HIGH, 3, "How far above the rider the camera sits");
         slider(T_RIDE, "shake", "Camera shake", &O::shake, 0, 100, 5, F_PERCENT, "Judder from rough snow, landings and knocks");

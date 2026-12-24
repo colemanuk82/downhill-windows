@@ -3,69 +3,95 @@ id saasblue
 name Saas Glacier
 place Valais, Switzerland
 level Medium
-finish 2800
-fork 6
-sun 14 60.0
-sunfar 22 70.0
-river -1629
-treeline -1185
-fog -629
+finish 5600
+fork 3
+edition 2
+sun 14 31.0
+sunfar 22 41.0
+river -2191
+treeline -1541
+fog -1191
 gate 60.0 0.00
-gate 108.0 -4.00
-gate 155.0 2.00
-gate 238.0 -1.50
-gate 309.0 3.00
-gate 380.0 -3.50
-gate 450.0 5.00
-gate 536.0 -1.50
-gate 593.0 2.00
-gate 676.0 -1.50
-gate 751.0 2.00
-gate 834.0 -1.50
-gate 905.0 2.00
-gate 988.0 -1.50
-gate 1054.0 3.00
-gate 1120.0 -3.50
-gate 1185.0 4.00
-gate 1250.0 -2.50
-gate 1315.0 2.00
-gate 1399.0 -1.50
-gate 1441.0 2.00
+gate 119.0 -2.00
+gate 222.0 1.50
+gate 324.0 5.00
+gate 415.0 1.50
+gate 505.0 -3.50
+gate 595.0 2.00
+gate 696.0 -1.50
+gate 796.0 4.50
+gate 896.0 -3.00
+gate 996.0 3.50
+gate 1096.0 -4.00
+gate 1196.0 2.50
+gate 1296.0 -2.00
+gate 1410.0 1.50
 gate 1524.0 -1.50
-gate 1575.0 2.50
-gate 1626.0 -2.00
-gate 1710.0 1.50
-gate 1751.0 -2.00
-gate 1834.0 1.50
-gate 1888.0 -2.50
-gate 1941.0 2.00
-gate 2024.0 -1.50
-gate 2087.0 2.00
-gate 2170.0 -1.50
-gate 2211.0 2.00
-gate 2294.0 -1.50
-gate 2353.0 3.00
-gate 2412.0 -3.50
-gate 2471.0 4.00
-gate 2530.0 -2.50
-gate 2589.0 4.50
-gate 2647.0 -2.00
-gate 2730.0 1.50
-gate 2786.0 0.00
-kick 170.0 0.0 1.35 12 3.4
-kick 468.0 5.0 1.5 12 3.0
-kick 468.0 -5.6 2.3 14 2.6
-kick 766.0 0.0 1.8 13 3.4
-kick 920.0 0.0 1.9 13 3.2
-kick 1456.0 0.0 2.2 14 3.0
-kick 1766.0 0.0 2.3 14 3.0
-kick 1956.0 0.0 2.2 14 3.0
-kick 2226.0 0.0 2.3 14 3.0
-kick 2662.0 0.0 1.8 13 3.4
-drop 608.0 1.4 20 NEVE ROLL
-drop 1330.7 1.7 20 ICE STEP
-drop 1641.3 1.9 20 MORAINE
-drop 2102.0 2.4 20 FEE EDGE
+gate 1638.0 1.50
+gate 1752.0 -1.50
+gate 1859.0 2.00
+gate 1966.0 -1.50
+gate 2037.0 2.00
+gate 2132.0 -1.50
+gate 2227.0 2.00
+gate 2338.0 -1.50
+gate 2449.0 2.00
+gate 2560.0 -1.50
+gate 2670.0 1.50
+gate 2780.0 -2.50
+gate 2890.0 2.00
+gate 3000.0 -1.50
+gate 3088.0 3.50
+gate 3176.0 -4.00
+gate 3264.0 2.00
+gate 3377.0 -1.50
+gate 3490.0 1.50
+gate 3591.0 -2.00
+gate 3692.0 1.50
+gate 3773.0 -2.50
+gate 3853.0 2.00
+gate 3963.0 -1.50
+gate 4072.0 1.50
+gate 4155.0 -4.00
+gate 4237.0 2.00
+gate 4341.0 -1.50
+gate 4444.0 1.50
+gate 4539.0 -2.00
+gate 4646.0 1.50
+gate 4753.0 -1.50
+gate 4860.0 4.50
+gate 4967.0 -2.00
+gate 5074.0 1.50
+gate 5177.0 -4.00
+gate 5280.0 2.50
+gate 5382.0 -4.50
+gate 5484.0 3.00
+gate 5586.0 0.00
+kick 134.0 0.0 1.35 12 3.4
+kick 342.0 5.0 1.5 12 3.0
+kick 342.0 -5.6 2.3 14 2.6
+kick 1436.0 0.0 1.8 13 3.4
+kick 1560.0 0.0 1.9 13 3.2
+kick 1684.0 0.0 2.2 14 3.0
+kick 1898.0 0.0 2.3 14 3.0
+kick 2242.0 0.0 2.2 14 3.0
+kick 2596.0 0.0 2.3 14 3.0
+kick 2932.0 0.0 1.8 13 3.4
+kick 3422.0 0.0 1.9 13 3.2
+kick 3624.0 0.0 2.2 14 3.0
+kick 4004.0 0.0 2.3 14 3.0
+kick 4252.0 0.0 1.8 13 3.4
+kick 4554.0 0.0 1.9 13 3.2
+kick 4678.0 0.0 2.2 14 3.0
+kick 5006.0 0.0 2.3 14 3.0
+drop 610.0 1.4 20 NEVE ROLL
+drop 1311.0 1.7 20 ICE STEP
+drop 2052.0 1.9 20 MORAINE
+drop 2471.0 1.6 20 FEE EDGE
+drop 3280.0 1.8 20 FAR SHELF
+drop 3869.0 2.0 20 SLEEPY HOLLOW
+drop 4376.0 2.4 20 HOME STRAIGHT
 credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
 credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
 credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30
+credit Parts of this run are steeper than the real mountain: that pitch was made up.

@@ -3,6 +3,7 @@ id = "zermatt"
 name = "Zermatt"
 place = "Valais, Switzerland"
 level = "Expert"
+edition = 2   # re-laid longer: old bests do not stand
 
 [source]
 dtm = "swissalti3d_*.tif"
@@ -11,13 +12,16 @@ coarse = "Copernicus_DSM_COG_10_*.tif"
 epsg = 2056
 
 [line]
-start = [2616592.0, 1092626.0]
-finish = [2617894.3, 1093718.7]
-half_width = [[-20, 10], [425, 8.5], [850, 10.5], [1275, 9.0], [1700, 14]]
+start = [2616712.0, 1092506.0]
+finish = [2619238.7, 1094781.0]
+half_width = [[-20, 10], [130, 11.7], [240, 9.2], [370, 12.3], [500, 9.8], [650, 11.6], [800, 9.8], [930, 12.1], [1080, 10.1], [1230, 12.1], [1350, 9.7], [1500, 12.4], [1660, 9.9], [1790, 11.6], [1930, 8.6], [2050, 12.5], [2210, 9.9], [2370, 12.8], [2530, 8.7], [2660, 12.3], [2790, 9.9], [2950, 11.7], [3060, 10.2], [3170, 11.8], [3400, 14]]
+
+[extend]                      # where the real ground is too flat or climbs, the whole mountain is tilted to fall
+grade = [-0.66, -0.30]
 
 [rules]                       # what this level allows; see README.md
 grade = [-0.8, -0.24]
-landing = -0.38
+landing = -0.32      # the lower half lies back, and still wants its jumps
 kick = 1.0
 turn = 1.2
 air = 72
@@ -30,13 +34,14 @@ sun = [13, 115]
 sunfar = [21, 125]
 
 [features]
-drop_names = ["HORN ROLL", "BLACK STEP", "THE PLUNGE"]
-drop_heights = [1.8, 2.4, 3.0]
-kickers = 5
+drop_names = ["HORN ROLL", "BLACK STEP", "THE PLUNGE", "MORAINE DROP", "LAST LEDGE"]
+drop_heights = [1.8, 2.4, 2.6, 2.2, 3.0]
+kickers = 10
 
 [credits]
 lines = [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
   "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "The lower half of this run is steeper than the real mountain: its pitch was made up.",
 ]

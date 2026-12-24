@@ -353,48 +353,5 @@ static void buildScenery(Mesh& m, const World& W) {
             quad(a + g - n * .07f + UP * .86f, b - g - n * .07f + UP * .86f, a + g + n * .07f + UP * .86f, b - g + n * .07f + UP * .86f, UP, M_PAINT, paint(PT_RED));
         }
     }
-
-    // ---- the crowd. u carries each person's phase, v the height above their feet (what sways), flex how excited they are
-    Rng R{9001u + (uint)W.crowdN};
-    for (auto& who : W.crowd) {
-        const uint32_t first = (uint32_t)m.v.size();
-        const V3 base = snowAt(who.x, who.z) - UP * .04f, f = headOf(who.yaw), r = rightOf(who.yaw);
-        const float size = R.r(.90f, 1.10f) * (R() < .10f ? .72f : 1.f), stance = R.r(.09f, .16f), lean = R.r(-.04f, .07f);
-        static const int COAT[14] = {PT_RED, PT_RED, PT_BLUE, PT_BLUE, PT_YELLOW, PT_GREEN, PT_ORANGE, PT_PINK, PT_TEAL, PT_PURPLE, PT_WHITE, PT_NAVY, PT_LIME, PT_MAROON};
-        static const int LEGS[5] = {PT_BLACK, PT_SLATE, PT_NAVY, PT_BLACK, PT_TAN};
-        const int coat = COAT[(int)(R() * 13.99f)], legs = LEGS[(int)(R() * 4.99f)], hat = R() < .4f ? coat : COAT[(int)(R() * 13.99f)];
-        const float pose = R();
-        auto P = [&](float x, float y, float z) { return base + (r * x + f * z + UP * y) * size; };
-        for (int s = -1; s <= 1; s += 2)
-            rod(P(s * stance, 0, R.r(-.05f, .05f)), P(s * .09f, .82f, 0), .075f * size, .095f * size, 5, M_CROWD, paint(legs), .72f);
-        tube(m, {P(0, .76f, 0), P(0, 1.02f, lean * .4f), P(0, 1.34f, lean), P(0, 1.46f, lean)}, {.17f * size, .22f * size, .235f * size, .06f * size}, 7, M_CROWD, paint(coat), 0, 1, .95f);
-        const float hy = 1.60f;
-        tube(m, {P(0, hy - .14f, lean), P(0, hy - .08f, lean), P(0, hy + .02f, lean), P(0, hy + .09f, lean)}, {.05f * size, .11f * size, .12f * size, .09f * size}, 6, M_CROWD, paint(PT_SKIN), 0, 1);
-        tube(m, {P(0, hy + .05f, lean), P(0, hy + .12f, lean), P(0, hy + .19f, lean)}, {.128f * size, .10f * size, .012f * size}, 6, M_CROWD, paint(hat), 0, 1);
-        if (R() < .35f)
-            rod(P(0, hy + .18f, lean), P(0, hy + .25f, lean), .042f * size, .012f * size, 5, M_CROWD, paint(PT_WHITE));
-        for (int s = -1; s <= 1; s += 2) {
-            const bool up = pose < .22f || (pose < .34f && s > 0), hold = (pose >= .34f && pose < .50f && s > 0), bell = (pose >= .50f && pose < .58f && s < 0);
-            const V3 sh = P(s * .23f, 1.34f, lean);
-            const V3 el = up ? P(s * .40f, 1.50f, .05f) : hold || bell ? P(s * .33f, 1.12f, .14f) : P(s * .31f, 1.06f, .02f);
-            const V3 hand = up ? P(s * .46f, 1.86f, .10f) : hold ? P(s * .30f, 1.46f, .30f) : bell ? P(s * .22f, 1.16f, .34f) : P(s * .29f, .80f, .06f);
-            tube(m, {sh, el, hand}, {.085f * size, .065f * size, .045f * size}, 5, M_CROWD, paint(coat), 0, 1);
-            rod(hand, hand + norm(hand - el) * (.09f * size), .045f * size, .025f * size, 5, M_CROWD, paint(PT_BLACK));
-            if (hold) { // a little flag on a stick
-                const V3 tip = hand + UP * .55f;
-                rod(hand - UP * .1f, tip, .012f, .012f, 4, M_CROWD, paint(PT_SLATE));
-                const int a = R() < .6f ? PT_RED : PT_BLUE, b = PT_WHITE;
-                quad(tip, tip + r * .36f, tip - UP * .12f, tip + r * .36f - UP * .12f, f, M_CROWD, paint(a));
-                quad(tip - UP * .12f, tip + r * .36f - UP * .12f, tip - UP * .24f, tip + r * .36f - UP * .24f, f, M_CROWD, paint(b));
-            }
-            if (bell)
-                rod(hand - UP * .02f, hand - UP * .20f, .035f, .085f, 6, M_CROWD, paint(PT_METAL));
-        }
-        const float phase = R(), keen = pose < .22f ? R.r(.6f, 1.f) : R.r(.05f, .65f);
-        for (size_t i = first; i < m.v.size(); i++) {
-            m.v[i].u = (uint16_t)(phase * 65535);
-            m.v[i].v = (uint16_t)(sat((m.v[i].p[1] - base.y) / 2.5f) * 65535);
-            m.v[i].m[3] = (uint8_t)(keen * 255);
-        }
-    }
+    // the crowd itself is alive: Life.h draws it, from W.crowd
 }

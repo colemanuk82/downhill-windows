@@ -3,9 +3,13 @@ id = "scrapyard"
 name = "Scrapyard Park"
 place = "La Dôle, Jura, Switzerland"
 level = "Easy"
+edition = 2   # re-laid longer: old bests do not stand
 mode = "park"
 base = "ladole"   # surroundings, forest and sky come from this surveyed place
 min_grind = 14
+
+[extend]   # keep: the stretch that stays where the survey put it; elsewhere the mountain is moved to meet the grades
+keep = [0, 1420]
 
 [source]
 dtm = "swissalti3d_*.tif"
@@ -16,12 +20,12 @@ epsg = 2056
 [line]                        # z is down the run, x to the rider's right of the chord
 start = [2499650.4, 1143242.8]
 bearing = 115
-length = 1420
-centre = [[0, 0], [200, 0], [420, 14], [650, -12], [860, 0], [1420, 0]]
-half_width = [[-20, 12], [45, 14], [1095, 14], [1135, 12], [1300, 12], [1335, 14]]
-grades = [[-10, -0.08], [10, -0.08], [40, -0.28], [600, -0.28], [750, -0.31], [900, -0.28], [1390, -0.28], [1420, -0.14]]
-gate_step = 150
-guide = [[0, 0], [70, 4], [240, -4], [330, 4], [430, -4], [560, 4], [680, -4], [760, 4], [880, -4], [980, 4], [1100, 0], [1420, 0]]
+length = 2840
+centre = [[0, 0], [200, 0], [420, 14], [650, -12], [860, 0], [2840, 0]]
+half_width = [[-20, 12], [45, 14], [1095, 14], [1135, 12], [1300, 12], [1335, 14], [1420, 14], [2460, 14], [2500, 12], [2690, 12], [2730, 14], [2840, 14]]
+grades = [[-10, -0.08], [10, -0.08], [40, -0.28], [600, -0.28], [750, -0.31], [900, -0.28], [1390, -0.28], [1420, -0.28], [2000, -0.28], [2150, -0.31], [2300, -0.28], [2810, -0.28], [2840, -0.14]]
+gate_step = 115
+guide = [[0, 0], [70, 4], [240, -4], [330, 4], [430, -4], [560, 4], [680, -4], [760, 4], [880, -4], [980, 4], [1100, 0], [1420, 0], [1490, 4], [1620, -4], [1730, 4], [1850, -4], [1980, 4], [2100, -4], [2180, 4], [2300, -4], [2400, 4], [2500, 0], [2840, 0]]
 
 [snow]
 treeline = 1500
@@ -36,9 +40,10 @@ lines = [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
   "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "Much of the mountain under this run is reshaped to fit the course: it is not as surveyed.",
 ]
 
-[pipe]
+[[pipe]]
 z0 = 1145
 z1 = 1290
 flat = 4.0
@@ -312,3 +317,228 @@ points = [[762, -8, 0.35], [780, -6.5, 0.7], [806, -6.5, 0.7], [826, -8.5, 0.7],
 type = "pipe"
 w = 0.9
 points = [[678, 8, 0.35], [698, 9, 1.0], [720, 9, 1.0], [742, 7.5, 0.4]]
+
+# ---- the longer run's own
+[[kick]]
+z = 1500
+dx = -8
+h = 1.4
+L = 12
+hw = 2.6
+
+[[rail]]
+type = "pipe"
+z0 = 1552
+dx0 = -8
+h0 = 0.9
+z1 = 1590
+dx1 = -8
+h1 = 0.9
+w = 0.9
+
+[[kick]]
+z = 1668
+dx = -8
+h = 2.2
+L = 14
+hw = 2.6
+
+[[chain]]
+type = "pipe"
+w = 0.9
+points = [[1726, -9, 0.9], [1744, -7, 0.8], [1762, -7, 0.8], [1780, -9, 0.5]]
+
+[[kick]]
+z = 1852
+dx = -8
+h = 2.5
+L = 15
+hw = 2.6
+
+[[rail]]
+type = "pipe"
+z0 = 1918
+dx0 = -8
+h0 = 1
+z1 = 1962
+dx1 = -8
+h1 = 1
+w = 0.9
+
+[[kick]]
+z = 2050
+dx = -8
+h = 2.6
+L = 15
+hw = 2.6
+
+[[rail]]
+type = "pipe"
+z0 = 2112
+dx0 = -8
+h0 = 0.9
+z1 = 2152
+dx1 = -8
+h1 = 0.9
+w = 0.9
+
+[[kick]]
+z = 2244
+dx = -8
+h = 2.4
+L = 15
+hw = 2.6
+
+[[chain]]
+type = "pipe"
+w = 0.9
+points = [[2304, -8, 0.35], [2324, -9, 1], [2346, -9, 1], [2368, -7.5, 0.4]]
+
+[[kick]]
+z = 2430
+dx = -8
+h = 2.2
+L = 14
+hw = 2.6
+
+[[rail]]
+type = "box"
+z0 = 1470
+dx0 = 8
+h0 = 0.3
+z1 = 1494
+dx1 = 8
+h1 = 0.3
+w = 0.6
+
+[[chain]]
+type = "rail"
+w = 0.12
+points = [[1532, 8, 0.35], [1548, 8, 0.75], [1572, 8, 0.75], [1590, 8, 0.35]]
+
+[[rail]]
+type = "rail"
+z0 = 1642
+dx0 = 8
+h0 = 0.35
+z1 = 1692
+dx1 = 8
+h1 = 0.35
+w = 0.12
+
+[[chain]]
+type = "rail"
+w = 0.12
+points = [[1740, 8, 0.35], [1760, 6.5, 0.7], [1786, 6.5, 0.7], [1806, 8.5, 0.7], [1832, 8.5, 0.35]]
+
+
+[[rail]]
+type = "log"
+z0 = 1976
+dx0 = 8
+h0 = 0.35
+z1 = 2006
+dx1 = 8
+h1 = 0.35
+w = 0.5
+
+[[chain]]
+type = "rail"
+w = 0.12
+points = [[2060, 8, 0.35], [2080, 8, 1.1], [2102, 8, 1.4], [2124, 8, 1.1], [2144, 8, 0.35]]
+
+
+[[rail]]
+type = "log"
+z0 = 2300
+dx0 = 8
+h0 = 0.35
+z1 = 2334
+dx1 = 8
+h1 = 0.35
+w = 0.5
+
+[[rail]]
+type = "rail"
+z0 = 2382
+dx0 = 8
+h0 = 0.35
+z1 = 2426
+dx1 = 8
+h1 = 0.35
+w = 0.12
+
+[[rail]]
+type = "box"
+z0 = 1486
+dx0 = 0
+h0 = 0.3
+z1 = 1522
+dx1 = 0
+h1 = 0.3
+w = 0.6
+
+
+[[kick]]
+z = 1682
+dx = 0
+h = 1.3
+L = 12
+hw = 2.4
+
+[[rail]]
+type = "box"
+z0 = 1772
+dx0 = 0
+h0 = 0.3
+z1 = 1810
+dx1 = 0
+h1 = 0.3
+w = 0.6
+
+
+[[rail]]
+type = "log"
+z0 = 2008
+dx0 = 0
+h0 = 0.35
+z1 = 2040
+dx1 = 0
+h1 = 0.35
+w = 0.5
+
+[[kick]]
+z = 2076
+dx = 0
+h = 1.4
+L = 12
+hw = 2.4
+
+
+[[rail]]
+type = "box"
+z0 = 2240
+dx0 = 0
+h0 = 0.3
+z1 = 2280
+dx1 = 0
+h1 = 0.3
+w = 0.6
+
+
+[[rail]]
+type = "box"
+z0 = 2698
+dx0 = 6
+h0 = 0.3
+z1 = 2728
+dx1 = 6
+h1 = 0.3
+w = 0.6
+
+[[kick]]
+z = 2744
+dx = 0
+h = 1.7
+L = 13
+hw = 3.5

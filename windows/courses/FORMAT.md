@@ -1,6 +1,6 @@
 # The course file, NAME.dhc
 
-This is the brief Bruson was built to, so the numbers are for a Medium run of 1.45 km. Longer runs have a longer near grid (to finish + 850 m), more gates and more kickers. Where this differs from `tools/bake_course.py`, the script is right.
+This is the brief Bruson was built to, so the numbers are for a Medium run of 1.45 km. Longer runs, up to 7 km, have a longer near grid (to finish + 850 m), more gates, more kickers and up to 80,000 trees. Where this differs from `tools/bake_course.py`, the script is right.
 
 Local frame (metres). Origin = start point on the ground. z = straight down the chord from start to finish, x = to the rider's RIGHT
 (bearing of z is theta, bearing of x is theta + 90 deg), y = up, relative to the start's height. No mirroring: this is the real place.

@@ -1,6 +1,6 @@
 # Roadmap: from a downhill run to a full snowboarding game
 
-What is in already: seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
+What is in already: seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, weather, records, boost, switch riding, an announcer, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
 
 What is still missing next to the games people remember, in the order it pays off. Sizes: S a contained change, M a new system or screen, L several systems or a lot of content.
 
@@ -8,9 +8,7 @@ What is still missing next to the games people remember, in the order it pays of
 
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
-| Switch riding | Landing backwards counts, and riding away switch is worth more | 1080, Amped | S | rider pose |
 | Handplants | A hand on the lip of the pipe, held for points | SSX 3 | M | pipe lip, balance |
-| Trick meter | Clean tricks fill it; spend it on speed, or on one big signature move | SSX Tricky | M | grabs, chain |
 
 ## 2. A reason to come back
 
@@ -25,9 +23,7 @@ What is still missing next to the games people remember, in the order it pays of
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
 | Models and textures loader | Real props in place of generated ones: see below | | M | glTF reader, texture compression, levels of detail |
-| Weather | Snow, cloud and wind that come in during a run and change the snow under you | Stoked | M | snow conditions, fog |
 | A radio host | Someone who calls the event over the music | SSX 3 | M | recorded lines |
-| Grudges | A rival you knock down comes looking for you | SSX Tricky | M | rivals |
 | Choose your drop | A map of the mountain; pick where the helicopter leaves you | Steep, Stoked | M | freeride |
 
 ## 4. Big pieces
@@ -59,9 +55,9 @@ First step of the loader: snow_02, two rocks, a stump, a log and a crate, to see
 
 ## Suggested order
 
-1. Switch riding, handplants and the trick meter, on top of the grabs and presses.
+1. Lessons, and handplants in the pipe.
 2. The model loader with the first six Poly Haven assets.
-3. Riders and boards, lessons.
-4. Photographer, weather, grudges.
+3. Riders and boards.
+4. Photographer.
 5. Choose your drop, a radio host.
 6. Split screen, then avalanche.

@@ -191,7 +191,7 @@ inline void Goals::plan(const World& W) {
         case GOAL_AIR: {
             const float secs[4] = {2.5f, 3.f, 3.5f, 4.f};
             g.need = secs[std::min(3, lv + (bigAir ? 1 : 0))];
-            g.text = fmtText("Stay up for %g seconds", g.need);
+            g.text = fmtText("Get %g seconds of air", g.need);
             break;
         }
         case GOAL_CLEAN:
@@ -240,7 +240,7 @@ inline void Goals::tune(World& W) {
         g.begin(s);
         for (Goal& q : g.list)
             q.need = 1e9f; // measured, not won
-        for (int i = 0; s.phase == RIDE && i < 120 * 260; i++) {
+        for (int i = 0; s.phase == RIDE && i < 120 * 700; i++) {
             Input in = autopilot(s, way != 1);
             if (way)
                 in.up = in.jump && s.air ? 0.f : 1.f;
@@ -276,7 +276,7 @@ inline void Goals::tune(World& W) {
             q.text = fmtText("Reach %d km/h", (int)kmh);
         } else if (q.kind == GOAL_AIR) {
             q.need = mn(q.need, mx(.8f, .1f * std::floor(up * 9.4f)));
-            q.text = fmtText("Stay up for %g seconds", std::round(q.need * 10) / 10);
+            q.text = fmtText("Get %g seconds of air", std::round(q.need * 10) / 10);
         } else if (q.kind == GOAL_GAP && gap > 4) {
             q.need = std::floor(gap * .94f);
             q.text = q.at >= 100 ? fmtText("Clear %d m off the kicker", (int)q.need) : fmtText("Clear %d m off %s", (int)q.need, dropName(q.at).c_str());

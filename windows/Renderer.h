@@ -114,7 +114,7 @@ struct Renderer {
     FrameU base;
     V3 sun, sunF;
     struct Pipes {
-        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, puff, fin;
+        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, fall, wind, puff, fin;
         MTLComputePipelineState pow, light, shaft;
     } pipe[3]; // full, lite, temporal
     MTLRenderPipelineState pUp, pUI, pTreeSh, pTerSh, pImpB, pShade;
@@ -122,7 +122,7 @@ struct Renderer {
     MTLComputePipelineState kWide, kFarV, kFarB, kClear, kStamp, kMip, kSplat, kRes, kOcc, kGrains, kRidSh, kDown,
         kBlur, kCompose;
     MTLDepthStencilState dWrite, dRead, dShadow;
-    MTLTexture tC, tCN, tPack, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tSky,
+    MTLTexture tC, tCN, tPack, tWear, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tSky,
         tShade, tImA, tImB, vDens, vLight, vOcc;
     F4 impDim[6]; // portrait half width, foot, top
     MTLBuffer bPatchI, bFarV, bMV, bMI, bGrid, bGrain;
@@ -175,6 +175,7 @@ struct Renderer {
     float lit = 1, jx = 0, jy = 0;
     bool gen = false; // this frame feeds frame generation
     V3 lastCam{};
+    V3 drifted{}; // how far the wind has carried the falling snow
     double lastT = 0;
     int lastTris = 0;
     std::vector<TInst> bucket[NBUCKET], forest;
@@ -236,7 +237,7 @@ struct Renderer {
         o.clampDepth = o.bias = dep == MTLPixelFormatDepth16Unorm; // the sun maps
         if (lite == 2 && dep == F_DEP) { // the temporal scene pass carries the rider's motion beside the colour
             o.color.push_back(MTLPixelFormatRGBA32Float);
-            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") ? 1 : 2; // and that of flags, crowd and Life.h
+            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") && strcmp(v, "fallV") ? 1 : 2; // and that of flags, crowd, Life.h, falling snow
             o.samples = 1;
             o.coverage = false;
         }
@@ -310,6 +311,8 @@ struct Renderer {
             jobs.push_back([=, this] { p->grain = rend("grainV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->puff = rend("puffV", "puffF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->flake = rend("flakeV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
+            jobs.push_back([=, this] { p->fall = rend("fallV", "fallF", F_HDR, F_DEP, ms, 1, false, v); });
+            jobs.push_back([=, this] { p->wind = rend("windV", "windF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->fin = rend("finalV", "finalF", F_OUT, no, 1, 0, false, v); });
             jobs.push_back([=, this] { p->pow = kern("powder", v); });
             jobs.push_back([=, this] { p->light = kern("lightVol", v); });
@@ -386,6 +389,8 @@ struct Renderer {
                 gpu.allocated.load() / 1e9);
         return true;
     }
+    // the lead calls this when WEATHER or WEATHER_TURN changes. Nothing is baked from it; only the upscaler's history is stale
+    void weatherChanged() { cutW = 0; }
     // what the snow is like, everywhere on the run. Again when the player asks for other snow; the GPU must be idle
     void snowfall() {
         const Geo& g = W->G;
@@ -393,7 +398,7 @@ struct Renderer {
         par(g.cnz, [&, this](int j) {
             for (int i = 0; i < g.cnx; i++) {
                 const float x = g.cx0 + i * g.ccell, z = g.cz0 + j * g.ccell, dx = x - W->xc(z);
-                const F4 snow = snowToday(haldenSnow(x, z, dx));
+                const F4 snow = W->snowAt(x, z);
                 __fp16* o = &pack[((size_t)j * g.cnx + i) * 4];
                 o[0] = snow.x;
                 o[1] = snow.y;
@@ -423,12 +428,30 @@ struct Renderer {
                 cn[k * 4] = gx;
                 cn[k * 4 + 1] = gz;
                 cn[k * 4 + 2] = mx(.35f, W->AO[k]);
-                cn[k * 4 + 3] = W->DYE[k] - rock;
+                // below a fifth of dye, and no rock: the lee of a bump
+                cn[k * 4 + 3] = W->DYE[k] > 0 || rock > 0 ? W->DYE[k] - rock : .2f * W->LEE[k];
             }
         });
         tCN = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
         put(tCN, cn.data(), (size_t)G.cnx * 8);
         tPack = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
+        tWear = tex2(MTLPixelFormatRGBA8Unorm, G.cnx, G.cnz, true, R);
+        {
+            std::vector<uint8_t> wear((size_t)G.cnx * G.cnz * 4);
+            par(G.cnz, [&, this](int j) {
+                for (int i = 0; i < W->G.cnx; i++) {
+                    const float x = W->G.cx0 + i * W->G.ccell, z = W->G.cz0 + j * W->G.ccell;
+                    float ribbon, dark, polish, side;
+                    W->rough.paint(x, z, x - W->xc(z), ribbon, dark, polish, side);
+                    uint8_t* o = &wear[((size_t)j * W->G.cnx + i) * 4];
+                    o[0] = (uint8_t)(ribbon * 255 + .5f);
+                    o[1] = (uint8_t)(dark * 255 + .5f);
+                    o[2] = (uint8_t)(polish * 255 + .5f);
+                    o[3] = (uint8_t)(sat(side / 8 + .5f) * 255 + .5f);
+                }
+            });
+            put(tWear, wear.data(), (size_t)G.cnx * 4);
+        }
         snowfall();
         tTL = tex2(MTLPixelFormatRGBA16Float, TN, TN, true, R);
         put(tTL, tile.data(), (size_t)TN * 8);
@@ -551,7 +574,7 @@ struct Renderer {
             if (!s.inst || !s.ui || !s.was)
                 fail("frame buffer allocation failed");
         }
-        for (const MTLTexture& t :              {tC, tCN, tPack, tTL, tFb, tBG, tNT, tW, tFC, tTrail, tTrailLv[0], tTrailLv[TRAIL_MIPS],
+        for (const MTLTexture& t :              {tC, tCN, tPack, tWear, tTL, tFb, tBG, tNT, tW, tFC, tTrail, tTrailLv[0], tTrailLv[TRAIL_MIPS],
               tRS[0], tRS[1], tSky, tShade, tImA, tImB, vDens, vLight, vOcc})
             if (!t)
                 fail("texture allocation failed");
@@ -589,14 +612,15 @@ struct Renderer {
         V3 r0 = norm(cross(UP, sun)), w0 = cross(sun, r0), s = v3(0, W->H(0, 1440) - W->H(0, 0), 1440),
            A = norm(r0 * dot(s, r0) + w0 * dot(s, w0)), B = cross(sun, A);
         float lo = 1e9f, hi = -1e9f;
-        for (float z = -60; z <= 1560; z += 20)
+        for (float z = -60; z <= W->zRun() - 15; z += 20) // the whole run, however long
             for (float dx = -75; dx <= 75; dx += 75) {
                 float x = W->xc(z) + dx, a = dot(v3(x, W->H(x, z), z), A);
                 lo = mn(lo, a);
                 hi = mx(hi, a);
             }
         const float ext = 160;
-        int n = std::min(MAXTILE, (int)std::ceil((hi - lo) / 152));
+        // each tile is another 4096 depth map, so a long run takes them wider rather than more of them
+        int n = std::min(CO.longRun() ? 16 : MAXTILE, (int)std::ceil((hi - lo) / 152));
         float stride = mx(152.f, (hi - lo) / n);
         base.sun = f4(sun, 0);
         base.sunF = f4(sunF, 0);
@@ -716,6 +740,7 @@ struct Renderer {
             MTLCommandBuffer cb = queue.commandBuffer();
             cb.generateMipmaps(tCN);
             cb.generateMipmaps(tPack);
+            cb.generateMipmaps(tWear);
             cb.generateMipmaps(tTL);
             cb.generateMipmaps(tFb);
             MTLComputeCommandEncoder e = cb.computeCommandEncoder();
@@ -1015,6 +1040,7 @@ struct Renderer {
     };
     static const int MAXPUFF = 760; // the rivals' snow first, then whatever Life.h is stirring
     std::vector<Guest> guests;
+    Suit suit{}; // the player's jacket, set by the game and kept; all zero is the orange it was made in
     std::vector<Puff> puffs;
     std::vector<Prim> guestPrims[MAXRIV];
     struct Drawn { // a guest on his way to the screen
@@ -1055,6 +1081,7 @@ struct Renderer {
         MTLTexture RSM = tRS[ql.rs];
         const Geo G = W->G;
         FrameU F = base;
+        F.suit[0] = suit.jacket, F.suit[1] = suit.pants, F.suit[2] = suit.helmet;
         float asp = (float)T.H / T.W;
         V3 cp = cam.p;
         float dtc = (float)mx(1e-3f, (float)(wall - lastT));
@@ -1095,7 +1122,29 @@ struct Renderer {
             F.jit = {2 * jx / T.W, -2 * jy / T.H, 5.588238f * (frameNo & 63), CO.fog};
         }
         sunlit(b.p, s.trailReset);
-        F.rider = f4(b.p, lit);
+        const SkyNow sk = skyAt(b.p.z);
+        F.rider = f4(b.p, lrp(lit, .6f, .8f * sk.cloud));
+        {
+            const float gust = gustAt(wall), step = std::min(dtc, .1f);
+            const V3 gale = v3(.9f + sk.storm * (4 + 7 * gust), -(1.0f + .2f * sk.storm), .3f + 2.2f * sk.storm * gust);
+            auto carry = [&](float& a, float v, float span) { a = std::fmod(a + v * step, span); }; // spans the snow's boxes divide
+            carry(drifted.x, gale.x, 4032);
+            carry(drifted.y, gale.y, 96);
+            carry(drifted.z, gale.z, 192);
+            const float haze = sk.fall / (lrp(200.f, 115.f, sk.storm) * (1 + .12f * sk.storm * (1 - gust)));
+            F.wx = {sk.cloud, sk.fall, sk.storm, haze};
+            F.wind = f4(drifted, gust);
+            F.gale = f4(gale, step);
+            float landing = 0; // how much of the last half second's spray is from a landing or a fall
+            for (size_t i = s.em.size() > 60 ? s.em.size() - 60 : 0; i < s.em.size(); i++)
+                landing = mx(landing, sat(s.em[i].v.w) * sat(s.em[i].p.w));
+            // streaks follow the camera's own speed, so a still or paused view has none; less with calm, none with no motion blur
+            const float rush = ss(21.f, 33.f, len(cv)) + (s.boost > 0 && len(cv) > 8 ? .45f : 0.f);
+            F.fx = {landing, sat(rush) * sat(shutter) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), 0};
+            float gx, gz;
+            W->grad(b.p.x, b.p.z, 2.5f, gx, gz);
+            F.slope = {gx, gz, 0, 0};
+        }
         Rig rig;
         buildRider(b, (float)std::fmod(wall, 4096), rig);
         F.nPrim = (int)std::min<size_t>(rig.P.size(), 32 * RIDER_WORDS);
@@ -1251,6 +1300,27 @@ struct Renderer {
         pg.grid = F.grid;
         F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, contrast ? 1.f : 0.f};
         F.lamp = life.lamp;
+        { // the flags on the ground nearest the lens
+            const auto& down = W->down;
+            std::vector<std::pair<float, int>> near;
+            for (size_t i = 0; i < down.size(); i++) {
+                const V3 q = W->posts[(size_t)down[i].post].p - cp;
+                const float d = dot(q, q);
+                if (d < 160 * 160)
+                    near.push_back({d, (int)i});
+            }
+            const size_t n = std::min<size_t>(near.size(), MAXDOWN);
+            std::partial_sort(near.begin(), near.begin() + (long)n, near.end());
+            for (size_t i = 0; i < MAXDOWN; i++) {
+                F.downA[i] = {0, 0, 0, 0}, F.downB[i] = {0, -1, 0, 0};
+                if (i >= n)
+                    continue;
+                const auto& q = down[(size_t)near[i].second];
+                const auto& post = W->posts[(size_t)q.post];
+                F.downA[i] = f4(post.p, q.yaw);
+                F.downB[i] = {q.fall, mx(0.f, (float)s.time - q.at), post.half + .25f, 0};
+            }
+        }
         F.own = {0, 0, (float)T.W, 0};
         F.misc = {(float)(s.play == PLAY_SLALOM ? s.nextPole : s.nextGate), calm ? 0.f : s.gateGlow, sat(b.speed / 26), pow ? 1.f : 0.f};
 
@@ -1336,8 +1406,14 @@ struct Renderer {
         }
         for (auto& t : W->rocks) {
             float d = std::hypot(t.x - cp.x, t.z - cp.z);
-            if (d < 420 && seen(v3(t.x, t.y, t.z), 1.6f * t.s + .4f))
-                bucket[(d < 34 * ql.lod ? R0 : R1) + t.var].push_back(tInst(t, 1));
+            if (d < 420 && seen(v3(t.x, t.y, t.z), 1.6f * t.s + .4f)) {
+                TInst in = tInst(t, 1);
+                if (d < 90) {
+                    const float e = .9f * t.s, low = mn(mn(W->H(t.x - e, t.z), W->H(t.x + e, t.z)), mn(W->H(t.x, t.z - e), W->H(t.x, t.z + e)));
+                    in.p.y -= mn(t.s, mx(0, W->H(t.x, t.z) - low - .45f * t.s));
+                }
+                bucket[(d < 34 * ql.lod ? R0 : R1) + t.var].push_back(in);
+            }
         }
         const TInst whole = {{0, 0, 0, 1}, {1, 0, 0, 0}, {.5f, 1, 0, -1}};
         bucket[PROPS].push_back(whole);
@@ -1589,7 +1665,7 @@ struct Renderer {
             r.setFragmentBytes(&G, sizeof G, 1);
             r.setVertexBuffer(S.patch, 0, 2);
             r.setVertexTextures({tC, tW, tTL, tTrail, tPack});
-            r.setFragmentTextures({tCN, tFC, tTL, tTrail, tSM, RSM, vLight, tFb, tNT, tShade, tPack});
+            r.setFragmentTextures({tCN, tFC, tTL, tTrail, tSM, RSM, vLight, tFb, tNT, tShade, tPack, tWear});
             if (np)
                 r.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, 6144, MTLIndexTypeUInt16, bPatchI, 0, np);
         }
@@ -1646,6 +1722,14 @@ struct Renderer {
         }
         r.setRenderPipelineState(PL.flake);
         r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES);
+        if (F.wx.y > 0) {
+            r.setRenderPipelineState(PL.fall);
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, (int)(lrp(7000.f, 12000.f, F.wx.z) * (ql.lite ? .6f : 1.f)));
+        }
+        if (F.fx.y > .01f) {
+            r.setRenderPipelineState(PL.wind);
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, 110);
+        }
         r.endEncoding();
 
         e = cb.computeCommandEncoder();
@@ -1699,9 +1783,17 @@ struct Renderer {
             sy = dot(sun, cam.u) / sz / (cam.tanH * asp);
             sv = 1 - ss(1.0f, 1.7f, mx(std::fabs(sx), std::fabs(sy)));
         }
-        U.a = {.41f * gain, (float)(frameNo & 1023), .14f * vignette, 1.13f};
-        U.b = {sx, sy, sv, fade};
-        const Hour& hr = HOURS[CO.light];
+        U.a = {.41f * gain * (1 + .05f * F.wx.x), (float)(frameNo & 1023), .14f * vignette, 1.13f};
+        U.b = {sx, sy, sv * (1 - F.wx.x), fade};
+        Hour hr = HOURS[CO.light];
+        { // under cloud the low sun has less of its colour to give
+            const float k = .62f * skyAt(b.p.z).cloud;
+            for (float* c : {hr.hi, hr.lo}) {
+                const float l = .3f * c[0] + .5f * c[1] + .2f * c[2];
+                for (int i = 0; i < 3; i++)
+                    c[i] = lrp(c[i], l * (i == 2 ? 1.10f : i ? 1.f : .95f), k);
+            }
+        }
         U.m = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
         U.n = {hr.lo[0], hr.lo[1], hr.lo[2], hr.amount};
         e.setBytes(&U, sizeof U, 0);

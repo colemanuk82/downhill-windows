@@ -7,10 +7,11 @@
 <p align="center">
   <strong>Backcountry snowboarding, now on Windows, with DLSS, Frame Generation and mountains built from real terrain scans.</strong><br>
   <strong>Vibecoded by Claude.</strong><br>
-  Pick your line down Halden East Face. Land a trick and watch it back from four angles.
+  Thirteen long runs, five rivals, an arcade announcer and a punk rock soundtrack.
 </p>
 
 <p align="center">
+  <a href="#features">Features</a> ·
   <a href="#play-on-windows">Play</a> ·
   <a href="#controls">Controls</a> ·
   <a href="#replays">Replays</a> ·
@@ -35,21 +36,60 @@
 
 **Downhill was made by [ethanplusai](https://github.com/ethanplusai). The original game is [ethanplusai/downhill](https://github.com/ethanplusai/downhill), and this is an unofficial fork of it.** The rider, the physics, the snow, the sound, the replays, the look and Halden East Face are all from the original, and so are the Mac instructions further down this page. If you like the game, star the original.
 
-What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk82](https://github.com/colemanuk82):
-
-- a Windows version, on Vulkan 1.3
-- NVIDIA DLSS and Frame Generation
-- more than one mountain, and a [method for building new tracks](TRACKS.md) from real laser scans
-- six real Swiss mountains, from an easy forest cruise to an expert face
-- rails, grinds with balance, a superpipe and six designed maps
-- racing against five rivals, slalom, time trials, practice, freeride and an eight-event tour
-- snow that keeps the shape of every turn and landing, and four kinds of it
-- named grabs, presses, linked tricks, goals and hidden snowmen on every mountain
-- an options menu, photo mode, a choice of light, and music from a folder of your own
-- life on the mountain: a chairlift, animals, birds, people, a groomer at dusk
-- safety netting, piste markers, national flags and a crowd at the finish
+What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk82](https://github.com/colemanuk82): the Windows version, twelve more maps, the racing and the modes, and everything listed under [Features](#features).
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
+
+## Features
+
+| ![A backflip high above a wooded valley.](docs/edge.jpg) | ![Racing rivals down an open slope, with the boost bar filling.](docs/race.jpg) |
+| --- | --- |
+| ![Riding switch with a three-trick combo on the meter.](docs/hud.jpg) | ![A flip in falling snow above the trees.](docs/snowfall.jpg) |
+
+**Riding**
+
+- Carve on edges that dig in, in four kinds of snow that ride, look and sound different
+- Shift your weight over the nose or the tail, press and butter, and swap feet to ride switch for higher scores
+- Seven named grabs, flips, spins, rails with balance and a superpipe
+- A combo meter that shows how long you have to link the next trick
+- Boost earned by landing tricks, and spent on a button
+- Worn racing lines, ruts and mogul fields to read and avoid
+- Snow that keeps the shape of every turn, landing and rider before you
+
+**Racing**
+
+- Five rivals with their own colours and strengths, who fall, barge and hold a grudge
+- Shove whoever is alongside: once for off balance, twice for down
+- Gate flags, slalom poles and jump markers that go flat when anyone rides over them
+- Race, slalom, time trial with a ghost, score run, practice, freeride and an eight-event World Tour
+- Close racing: a tow behind other riders, and gaps that never get hopeless
+- Medals measured by the game riding each mountain itself
+
+**Mountains**
+
+- Thirteen maps, most of them 2.8 to 5.6 km long: six real Swiss mountains from laser scans, six designed parks, and the original Halden East Face
+- Clear skies, cloud, snowfall and storms, in daylight, golden hour, dusk or moonlight
+- A chairlift with riders, hares, foxes, chamois and ibex, birds, skiers, spectators, groomers, snow guns, paragliders, a balloon and a helicopter
+- Five goals to a mountain, with hidden snowmen
+- A [method for building your own](TRACKS.md) from public scans
+
+**Sound**
+
+- An arcade cabinet announcer who shouts at everything you do
+- Thirty-five songs, mostly punk rock, all [credited below](#music)
+- A sound for every surface, hit, gate and trick, and vibration to match
+
+**The rest**
+
+- NVIDIA DLSS and Frame Generation
+- Xbox and PlayStation controllers, with their own button prompts, and a right stick that looks around
+- Records for every mountain, lifetime totals and twelve jackets, half of them earned
+- Replays saved as video, and a photo mode
+- Options for display, sound, riding help, controls and accessibility. Every key can be changed
+
+| ![Six riders on the start line as the lights count down.](docs/race-start.jpg) | ![Through a village at dusk in a storm.](docs/storm.jpg) |
+| --- | --- |
+| ![The records screen, with medals for every mountain, shown with sample results.](docs/records.jpg) | ![Looking round at the rider from the side.](docs/look.jpg) |
 
 | ![The rider sets off from a groomed bench with a snow-covered Swiss range ahead.](docs/bruson-start.jpg) | ![The rider is upside down over a piste cut through snow-laden firs.](docs/bruson-trees.jpg) |
 | --- | --- |
@@ -57,29 +97,44 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 ## Ways to ride
 
-Everything is open from the start. Nothing has to be unlocked.
+Every mountain and mode is open from the start.
 
 | | What it is |
 | --- | --- |
 | **World Tour** | Eight events on eight maps, in different snow. Points for every place, against the same five rivals |
-| **Race** | Six on the line, first down wins. Gates and clean landings give a burst of speed |
+| **Race** | Six on the line, first down wins. Landed tricks give a burst of speed, and a missed gate costs a second |
 | **Time trial** | You, the clock and the ghost of your best run |
 | **Slalom** | Down the last stretch of the mountain between pairs of poles. A miss costs three seconds |
 | **Score run** | The original: gates, tricks and time, all for points |
 | **Practice** | Other riders on the hill and no result. Mark a spot, and go back to it as often as you like |
 | **Freeride** | The mountain to yourself, on or off the piste |
 
-| ![Six riders in different colours on the start line under national flags.](docs/race-start.jpg) | ![A rider following a rival's track through deep powder, past orange netting.](docs/race-powder.jpg) |
+| ![Arms up and confetti after a gold medal.](docs/celebrate.jpg) | ![A rider following a rival's track through deep powder, past orange netting.](docs/race-powder.jpg) |
 | --- | --- |
 | ![Riding between slalom panels in golden light.](docs/slalom.jpg) | ![The run in to the finish, with flags, banners and a crowd.](docs/finish.jpg) |
 
-**The rivals** are Mika, Yuna, Bastien, Dax and Ingrid. Each has their own colours and their own strengths, and they carve, jump and leave tracks in the same snow as you. They come in three strengths: cruising, quick and fierce.
+**The rivals** are Mika, Yuna, Bastien, Dax and Ingrid. Each has their own colours and their own strengths, and they carve, jump and leave tracks in the same snow as you. They come in three strengths: cruising, quick and fierce. They fall, lean on you, and come after you if you put them down. Riders behind find a little speed and riders in front ease off, until near the finish, where it is all your own. Ride close behind one for a tow.
+
+![Arm out, shoving a rival off his line.](docs/shove.jpg)
+
+**Shoving.** With someone alongside, tap **LB** or **RB** (**Z** or **X**) to shove to that side. The first one sends him off his line and off balance. Catch him again before he recovers, or on a hard edge, and he goes down. He will come looking for you. Miss, and it costs a little speed.
+
+| ![Orange flags mark a field of bumps ahead.](docs/bumps.jpg) | ![The worn racing line curving down through the gates.](docs/worn-line.jpg) |
+| --- | --- |
+
+**Read the snow.** Earlier riders have worn a racing line into the run, a polished blue-white ribbon that is quicker but slicker. Ruts are cut into some of the bends and will drag your board along them. Orange flags warn of moguls and washboard: go round, slow down, or jump them.
+
+**Flags fall over.** Ride through a gate flag, a slalom pole or a jump marker and it goes flat and stays there until you restart. It slows you slightly.
 
 **The snow** can be natural, fresh powder, icy hardpack or spring slush. Each rides, looks and marks differently. Turns cut a furrow, braking ploughs one, and a landing leaves a crater.
+
+**The weather** can be clear, high cloud, snowfall or a storm, or change on the way down: clearing, or closing in. Press **G** on the title screen, or **RT**.
 
 **The light** can be the mountain's own, daylight, golden hour, dusk or moonlight. Press **B** on the title screen.
 
 **Goals.** Every mountain has five things to do on a score run, in practice or freeride: a speed, a jump, a trick, a long grind, a run without a fall. The pause screen lists them. On most, one of the five is to find five snowmen hidden beside the run. The numbers are measured for each mountain, like the medals.
+
+**Records** are kept for every mountain: medals in each mode, goals, snowmen, and totals for everything you have ridden. Press **Tab** on the title screen, or **RB**. Golds and snowmen earn jackets. Mountains are never locked.
 
 **Medals** are measured, not typed in: the game rides each run itself, in the snow you picked, and sets gold, silver and bronze from that. So a track you add gets fair ones too.
 
@@ -87,19 +142,21 @@ Everything is open from the start. Nothing has to be unlocked.
 
 | | Level | Length | Drop | What it is |
 | --- | --- | --- | --- | --- |
-| **Halden East Face** | Medium | 1.42 km | 586 m | The original. Invented by ethanplusai |
-| **Grindelwald** | Easy | 2.80 km | 676 m | Forest and meadow, with the big Oberland faces above |
-| **La Dôle** | Easy | 2.80 km | 788 m | Rounded Jura forest, looking out over the lake basin |
-| **Bruson** | Medium | 1.45 km | 584 m | Open alp into larch and fir |
-| **Saas Glacier** | Medium | 2.80 km | 806 m | A long run down open, high ground. No trees |
-| **Saas Black** | Hard | 2.60 km | 1,124 m | Steep, high and fast |
-| **Zermatt** | Expert | 1.70 km | 818 m | The slopes under the Matterhorn, up to 82% steep |
+| **Halden East Face** | Medium | 2.85 km | 1,195 m | The original. Invented by ethanplusai, the lower half added since |
+| **Grindelwald** | Easy | 5.60 km | 1,383 m | Forest and meadow, with the big Oberland faces above |
+| **La Dôle** | Easy | 5.60 km | 1,363 m | Rounded Jura forest, looking out over the lake basin. The top is invented |
+| **Bruson** | Medium | 2.90 km | 1,106 m | Open alp into larch and fir |
+| **Saas Glacier** | Medium | 5.60 km | 1,710 m | A long run down open, high ground. No trees |
+| **Saas Black** | Hard | 5.20 km | 1,935 m | Steep, high and fast |
+| **Zermatt** | Expert | 3.40 km | 1,325 m | The slopes under the Matterhorn, up to 81% steep |
 
-| ![Riding through forest under a tall dark peak.](docs/grindelwald.jpg) | ![A gate above a sea of cloud.](docs/ladole.jpg) |
+| ![Riding through forest under a tall dark peak.](docs/grindelwald.jpg) | ![A clearing through deep forest.](docs/ladole.jpg) |
 | --- | --- |
 | ![Landing on an open glacier slope.](docs/saasblue.jpg) | ![High in the air over a steep white face.](docs/saasblack.jpg) |
 
-All but Halden are real places, built from laser scans. The runs on them are not real pistes.
+All but Halden are real places, built from laser scans. The runs on them are not real pistes. To make the runs long enough, the pitch of parts of Zermatt, Saas Glacier, Grindelwald and La Dôle has been made up: the mountain there is raised or lowered so that the run keeps descending. Ridges, gullies and forest still come from the survey. Above the old start on La Dôle the height and pitch are invented. The lower half of Halden is invented, like the upper.
+
+The runs are about twice their old length, so old best times, scores and ghosts do not carry over, and goals and snowmen start again. Medals already won are kept.
 
 ## The parks
 
@@ -111,12 +168,13 @@ Six designed maps, set in the same scanned mountains, with rails, boxes, logs, b
 | **Amber Wood** | Downhill | Hard | Banked bends in snow trenches at golden hour, with fallen logs |
 | **Pipeworks Gulch** | Downhill | Expert | A canyon with big bendy pipes to ride |
 | **Scrapyard Park** | Slopestyle | Easy | Three lines of rails, boxes and kickers |
-| **Moon Pipe** | Superpipe | Medium | 560 m of halfpipe by moonlight |
-| **Skyhook** | Big air | Hard | One jump |
+| **Moon Pipe** | Superpipe | Medium | 1.2 km of halfpipe by moonlight |
+| **Skyhook** | Big air | Hard | Three jumps, each bigger than the last |
 
-| ![A box slide past chalets with lit windows.](docs/lantern.jpg) | ![Riding a long green pipe that bends down a canyon.](docs/gulch.jpg) |
+| ![A box slide through the village at dusk.](docs/lantern.jpg) | ![Riding a long green pipe that bends down a canyon.](docs/gulch.jpg) |
 | --- | --- |
-| ![A log ride in low golden sun.](docs/amberwood.jpg) | ![A striped box in a park among the trees.](docs/scrapyard.jpg) |
+| ![A backflip in low golden sun.](docs/amberwood.jpg) | ![A grab over the park, among the trees.](docs/scrapyard.jpg) |
+| ![Carving the wall of the pipe by moonlight.](docs/moonpipe.jpg) | ![Big air above a rocky face.](docs/skyhook.jpg) |
 
 ## Life on the mountain
 
@@ -124,7 +182,8 @@ A chairlift runs beside most of the runs. Hares, foxes, chamois and ibex graze o
 
 | ![A chairlift with riders, over snowy firs.](docs/lift.jpg) | ![Chamois grazing at the edge of the forest.](docs/chamois.jpg) |
 | --- | --- |
-| ![A snowman in a blue hat and a scarf.](docs/snowman.jpg) | ![The sound page of the options.](docs/options.jpg) |
+| ![A snowman in a blue hat and a scarf.](docs/snowman.jpg) | ![The bottom station of the lift.](docs/station.jpg) |
+
 
 ### Grinding
 
@@ -144,7 +203,23 @@ Hold jump again in the air to grab. **The direction held as the grab starts pick
 | Brake and a side | Stalefish |
 | Tuck and a side | Mute |
 
+The **combo meter** shows how many tricks are linked, what they have made, and how long there is to add the next.
+
 On the snow, hold **tuck and brake together** to press on the tail, and steer to butter it round. Do not hold it too long. A press also keeps a chain going: land clean, press, hop into the next trick, and every link is worth more.
+
+A grab held into the ground is a stumble, or a fall. Let go in time.
+
+### Boost
+
+Land a trick and it pushes you on at once, and fills the boost bar. **Hold B**, or Shift, to spend the bar. Bigger tricks are worth more, a sketchy landing nothing, and a fall empties it. There is no need to hold the crouch: it only loads the next jump, and is full in a third of a second.
+
+### Weight
+
+Push the left stick **forward** and your weight goes over the nose: faster on firm snow, but it digs in powder and does not forgive bumps. Pull it **back** and the board floats in powder and lands softer, but turns slower. Held right back or forward it becomes a press.
+
+### Switch
+
+Press **X**, or **C**, to swap feet. Riding with the wrong foot first is harder: slower to turn, less grip, less forgiving landings. Everything you earn is worth half as much again. Landing backwards does it too. Options has a setting for whether your natural stance is regular or goofy, which costs nothing.
 
 ### In the pipe
 
@@ -152,17 +227,64 @@ Steer up a wall and the lip throws you up and back on to the same wall. Spin, fl
 
 ## Play on Windows
 
-You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, **up and down** change the mode and **left and right** the mountain. **C** changes the snow and **V** the rivals.
+You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, **up and down** change the mode and **left and right** the mountain. **C** changes the snow, **G** the weather, **B** the light and **V** the rivals.
 
 ## Options
 
-Press **O** on the title or pause screen, or **View** on a controller. Five pages: display, sound, ride, controls and accessibility. Every key can be changed. There are separate volumes for effects, crowd and music, help with landings and rails for anyone who wants it, camera distance and shake, HUD size, high-contrast gates and fewer flashes.
+Press **O** on the title or pause screen, or **View** on a controller. Five pages: display, sound, ride, controls and accessibility. Every key can be changed. There are separate volumes for effects, crowd, music and the announcer, help with steering, landings and rails for anyone who wants it, camera distance and shake, HUD size, high-contrast gates and fewer flashes.
+
+| ![The sound page of the options.](docs/options.jpg) | ![The pause screen, with controller buttons and goals.](docs/pause.jpg) |
+| --- | --- |
+
+## The announcer
+
+An arcade cabinet of the late 1990s has got into the mountain. He names the modes, counts you in and has views on your landings. The voice was made with [Kokoro](https://github.com/hexgrad/kokoro), an open speech model, and is nobody in particular. Turn him down or off on the sound page. Every line is a file in the `voice` folder, so you can put your own in its place.
 
 ## Music
 
 Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Files in `music\menu` play on the title screen. **N** skips a song. The music thins out in big air and comes back as you land. Saved replays have no music in them.
 
-No songs are in this repository, because Pixabay's license lets anyone use its music in a game but not pass the files on by themselves. The game was put together with these, all free from [Pixabay](https://pixabay.com/music/): [the list](windows/MUSIC.md).
+**The soundtrack** is 35 songs from [Pixabay](https://pixabay.com/music/), mostly punk rock. Thank you to everyone who made them:
+
+| Song | Artist |
+| --- | --- |
+| [Fighter](https://pixabay.com/music/indie-pop-fighter-punk-rock-10263/) | Pixabay user 22941069 |
+| [Punk Rock Track](https://pixabay.com/music/alternative-punk-rock-track-149124/) | attic13 |
+| [Zapatista Garage Punk](https://pixabay.com/music/rock-zapatista-garage-punk-instrumental-instrumental-201262/) | JoshuaHudesMusic |
+| [Am Stram Gram Punk](https://pixabay.com/music/punk-am-stram-gram-punk-instrumental-201260/) | JoshuaHudesMusic |
+| [Going Nowhere Fast](https://pixabay.com/music/hard-rock-going-nowhere-fast-new-version-instrumental-225376/) | JoshuaHudesMusic |
+| [Punk Rock](https://pixabay.com/music/rock-punk-rock-287442/) | Audiogreen |
+| [Punk Rock - Heatwave](https://pixabay.com/music/punk-punk-rock-heatwave-545931/) | vibemode |
+| [Daily Struggle](https://pixabay.com/music/punk-daily-struggle-punk-rock-song-getting-through-one-day-at-a-time-616589/) | OpenMindAudio |
+| [Burnout Rage](https://pixabay.com/music/punk-burnout-rage-punk-rock-song-turning-anger-into-strength-616590/) | OpenMindAudio |
+| [Escape](https://pixabay.com/music/punk-escape-punk-rock-song-escaping-a-boring-routine-616601/) | OpenMindAudio |
+| [Garage Punk Rock](https://pixabay.com/music/old-school-hip-hop-garage-punk-rock-627770/) | 331music |
+| [Garage Punk](https://pixabay.com/music/religious-theme-garage-punk-600433/) | 331music |
+| [Grunge Punk](https://pixabay.com/music/punk-grunge-punk-603103/) | 331music |
+| [Punk Rock Action](https://pixabay.com/music/punk-punk-rock-action-559348/) | NewEraMusic |
+| [Fast and Aggressive](https://pixabay.com/music/punk-instrumental-thrash-metalpunk-fast-and-agressive-453035/) | DavidJBarrios |
+| [Polish Punk Rock](https://pixabay.com/music/punk-polish-punk-rock-instrumental-252480/) | NickPanek |
+| [Irish Punk Rebel](https://pixabay.com/music/punk-irish-punk-rebel-211985/) | NickPanek |
+| [Skater Punk Rock](https://pixabay.com/music/punk-skater-punk-rock-instrumental-232237/) | NickPanek |
+| [Punk Rock](https://pixabay.com/music/punk-punk-rock-644620/) | JonasBlakewood |
+| [Drown in Your Lies](https://pixabay.com/music/pop-drown-in-your-lies-poppunk-270177/) | NoxAwake |
+| [Everything I Hate](https://pixabay.com/music/rock-everything-i-hate-338764/) | alanajordan |
+| [Rebel Echoes](https://pixabay.com/music/rock-rebel-echoes-punk-rock-202398/) | HoggyArt |
+| [Skankin' All Night](https://pixabay.com/music/ska-skankinx27-all-night-241337/) | erika14666 |
+| [Inutiles](https://pixabay.com/music/punk-02-inutiles-211160/) | 20AEB |
+| [La Vida Sigue Igual](https://pixabay.com/music/punk-04-la-vida-sigue-igual-211163/) | 20AEB |
+| [Gravity Clash](https://pixabay.com/music/rock-gravity-clash-the-extreme-sport-rock-470596/) | AlexGrohl |
+| [Supa Sonic](https://pixabay.com/music/electro-supa-sonic-638546/) | AlisiaBeats |
+| [Extreme Sport Rock](https://pixabay.com/music/hard-rock-extreme-sport-rock-603564/) | BearStockMusic |
+| [Winner Takes It All](https://pixabay.com/music/hard-rock-winner-takes-it-all-224834/) | MuzaProduction |
+| [Indie Punk Instrumental](https://pixabay.com/music/build-up-scenes-indie-punk-instrumental-188523/) | Bertsz |
+| [Post Punk](https://pixabay.com/music/punk-post-punk-592892/) | BearStockMusic |
+| [Never Far From You](https://pixabay.com/music/ska-never-far-from-you-ska-brotheration-reggae-instrumental-135981/) | Brotheration Records |
+| [Winter Days](https://pixabay.com/music/beats-winter-days-13259/) | KitKatMusic |
+| [NYC Winter](https://pixabay.com/music/beats-nyc-winter-relaxing-lo-fi-music-265222/) | tramp963 |
+| [Snowy Pine Courtyard](https://pixabay.com/music/lofi-snowy-pine-courtyard-651693/) | Turning_Pages |
+
+The files are not in this repository, because Pixabay's license lets anyone use its music in a game but not pass the songs on by themselves. [windows/MUSIC.md](windows/MUSIC.md) says how to put them in.
 
 ## Photo mode
 
@@ -196,13 +318,13 @@ The game runs offline. Your best score, time and preferences stay on your Mac. Y
 
 ## Ride Halden East Face
 
-The course drops **586 metres over 1.42 km**. A clean run through all 21 gates takes a little over a minute. At **gate 8**, go left through gold for the bigger jump or right through blue for speed. Both routes count. Splitting the two pairs of flags breaks your streak.
+The course drops **1,195 metres over 2.85 km**, with a gully, a bare rib and tight timber in the lower half. A clean run through all 40 gates takes a little over two minutes. At **gate 8**, go left through gold for the bigger jump or right through blue for speed. Both routes count. Splitting the two pairs of flags breaks your streak.
 
 | ![The rider digs an edge into powder between the trees.](docs/carve.jpg) | ![The rider is upside down over Windlip with the valley below.](docs/flip.jpg) |
 | --- | --- |
 | **Hold an edge.** Turn early on blue ice. In powder, flatten the board to carry speed or lean in to throw snow. | **Try Windlip.** Approach straight, pop off the lip and tap **Z** as the board leaves the snow. If you add a spin, release it early to land square. |
 
-Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It applies to tricks too. Beat 92 seconds for a time bonus. Finish without a fall or recovery for another 2,000 points.
+Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It applies to tricks too. Beat three minutes for a time bonus. Finish without a fall or recovery for another 2,000 points.
 
 ## Controls
 
@@ -213,14 +335,19 @@ Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It appl
 | Brake | S or ↓ | LT | L2 |
 | Crouch, then release to jump | Space | A | Cross |
 | Hold again in the air to grab | Space | A | Cross |
-| Backflip / frontflip | Z / X | LB / RB | L1 / R1 |
+| Backflip / frontflip, in the air | Z / X | LB / RB | L1 / R1 |
+| Shove left / right, on the snow | Z / X | LB / RB | L1 / R1 |
 | Pause or resume | Esc | Menu | Options |
 | Ride again from results | Return | A | Cross |
-| Mark a spot, in practice and freeride | Q | B | Circle |
-| Back to the mark | T | Y | Triangle |
-| Press on the snow | Tuck and brake | RT + LT | R2 + L2 |
+| Weight forward or back | | Left stick | Left stick |
+| Boost | Shift | B | Circle |
+| Swap stance | C | X | Square |
+| Back on the line, or to your mark | T | View | Share |
+| Look around | | Right stick | Right stick |
+| Mark a spot, in practice and freeride | Q | Y | Triangle |
+| Press on the snow | Tuck and brake | RT + LT, or left stick held back | R2 + L2, or left stick held back |
 | Photo mode | F | From the pause menu | From the pause menu |
-| Options, from title or pause | O | View | Create |
+| Options, from title or pause | O | View | Share |
 | Skip a song | N | | |
 | Main menu, from pause or results | Home | B, from results | Circle, from results |
 
@@ -243,10 +370,10 @@ Cross the finish and the camera cuts to your best clean landing. The jump in the
 
 | Action | Keyboard | Xbox | PlayStation |
 | --- | --- | --- | --- |
-| Watch the current highlight | V | X | Square |
+| Watch the current highlight | V | | |
 | Skip playback | Esc | B | Circle |
-| Save widescreen · 16:9 | E | Y | Triangle |
-| Save vertical · 9:16 | P | LB + Y | L1 + Triangle |
+| Save widescreen · 16:9 | E | | |
+| Save vertical · 9:16 | P | | |
 
 Watch mid-run to pause at your current position. Give a landing 1.8 seconds of clean riding to qualify. Turn automatic playback on or off under **Replay > Play Highlight After Finish**.
 

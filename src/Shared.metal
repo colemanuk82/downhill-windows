@@ -85,6 +85,7 @@ struct Prim { // rider signed-distance primitive
     F4 e;     // group, r2, seed, bounding radius
 };
 
+#define MAXDOWN 12
 struct FrameU {
     F4 camP;          // w time
     F4 camR;          // w tangent of half width
@@ -107,6 +108,12 @@ struct FrameU {
     F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
     F4 own;     // which figure this draw is: its tile map's corner in pixels and its width; 0 the player, 1 a rival, 2 a ghost
     F4 suit[3]; // jacket, trousers, helmet and board; w 1 to use them
+    F4 wx;     // weather: cloud, snowfall, storm (each 0..1); haze per metre, 0 none
+    F4 wind;   // how far the falling snow has been carried, m (wrapped); w gust 0..1
+    F4 gale;   // how fast it is going, m/s; w the last frame's length, s
+    F4 fx;     // landing spray to clear from the view; wind streaks at speed; dusk and night fill; 0
+    F4 slope;  // the ground under the rider: fall per metre in x and z; 0 0
+    F4 downA[MAXDOWN], downB[MAXDOWN]; // flags ridden over, the nearest few: the foot of each, and which way it went; how far it falls, how long ago (s, less than none if unused), and how wide it is
     F4 riv[MAXRIV]; // rivals near enough to throw a shadow: where they stand, and how tall
     int W, Hh, nPrim, frame;
 };

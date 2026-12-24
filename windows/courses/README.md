@@ -18,6 +18,8 @@ The DTM should reach about 1.1 km either side of the run; beyond its edge the co
 | `level` | `Easy`, `Medium`, `Hard` or `Expert`. Shown in the game, and sorts the list |
 | `rules.*` | what the level allows; see TRACKS.md. Leave out for Medium |
 | `seed` | optional random seed |
+| `edition` | raise by one when a course is re-laid: old bests and ghosts stop counting |
+| `extend.grade`, `.anchor`, `.smooth` | made-up pitch where the real ground is too flat: see TRACKS.md |
 | `source.dtm`, `.dsm`, `.coarse` | file globs, relative to `--terrain` |
 | `source.epsg` | CRS of the DTM and DSM |
 | `line.start`, `line.finish` | easting, northing. Leave both out to search |

@@ -44,7 +44,7 @@ def size_for(zf, rules):
     if zf > 1560:
         NEAR["nz"] = int((zf + 1350) // 2) + 1
         LN = int(zf + 1340) * 2
-        GATES_N = (int(zf / 72), min(56, int(zf / 56)))
+        GATES_N = (min(48, int(zf / 72)), min(56, int(zf / 56)))    # the game takes 60 at most
     ZL = LZ0 + LDZ * np.arange(LN)
 
 
@@ -78,6 +78,11 @@ class Frame:
 
 def sample(a, x, z, x0, z0, cell, order=1):
     return ndi.map_coordinates(a, [(z - z0) / cell, (x - x0) / cell], order=order, mode="nearest", prefilter=order > 1)
+
+
+def tree_cap(zf):
+    """Forest along twice the run needs twice the trees, or the far slopes of a long one stand bare."""
+    return 45000 if zf <= 2800 else min(80000, int(45000 * zf / 2800))
 
 
 # ------------------------------------------------------------------ input
@@ -477,6 +482,53 @@ def line_through_gates(z, gates, xcf):
     return np.where(z >= g[-1], gx[-1] + (xcf(z) - gx[-1]) * ss(g[-1], g[-1] + 30, z), out)
 
 
+# ------------------------------------------------------------------ longer than the mountain
+def reshape(cfg, fr, dtm, coarse_h):
+    """[extend]: where the real ground under a long line is too flat, or climbs, tilt the whole mountain until it falls
+    again. The same amount is added across each section, so ridges, gullies and forest stay; only the long grade is
+    made up. anchor = the z that keeps its real height, grade = [steepest, flattest] that is left alone. Returns
+    delta(x, z) in metres and the share of the run that was moved by more than 25 m."""
+    ex = cfg.get("extend")
+    if not ex:
+        return None, 0.0
+    lo, hi = ex.get("grade", [-.52, -.24])
+    step = 4.0
+    z = np.arange(-1200.0, near_end() + 1, step)
+    X, Z = np.meshgrid(np.arange(-60.0, 61, 10), z)
+    E, N = fr.world(X, Z)
+    h = dtm(E, N)
+    R = np.median(np.where(np.isfinite(h), h, coarse_h(E, N)), axis=1)
+    R = ndi.gaussian_filter1d(R, 30 / step, mode="nearest")
+    g = np.diff(R) / step
+    P = R.copy()
+    ia = int(np.argmin(np.abs(z - float(ex.get("anchor", 0.0)))))
+    for i in range(ia + 1, len(z)):
+        P[i] = P[i - 1] + np.clip(g[i - 1] + .002 * (R[i - 1] - P[i - 1]), lo, hi) * step
+    for i in range(ia - 1, -1, -1):
+        P[i] = P[i + 1] - np.clip(g[i] + .002 * (P[i + 1] - R[i + 1]), lo, hi) * step
+    D = P - R
+    zf = fr.zf
+    D = np.where(z > zf, np.interp(zf, z, D), D)        # below the finish it all moves together: no wall ahead
+    D = ndi.gaussian_filter1d(D, float(ex.get("smooth", 90.0)) / step, mode="nearest")
+    D -= np.interp(float(ex.get("anchor", 0.0)), z, D)
+    run = (z >= 0) & (z <= zf)
+    share = float((np.abs(D[run]) > 25).mean())
+    print(f"extend: moved {D[run].min():.0f} .. {D[run].max():.0f} m, {share * 100:.0f} % of the run by more than 25 m")
+
+    return shift_of(z, D, zf), share
+
+
+def shift_of(z, D, zf):
+    """The made-up pitch D(z) as a height to add at (x, z): all of it on the mountain we ride, none 2.6 km to the side."""
+    def delta(x, zz):
+        out = np.interp(zz, z, D).astype(np.float32)
+        out *= (1 - ss(450, 2600, np.abs(x))).astype(np.float32)
+        out *= ((1 - ss(zf + 900, zf + 4000, zz)) * ss(-4500, -1300, zz)).astype(np.float32)
+        return out
+
+    return delta
+
+
 # ------------------------------------------------------------------ main
 def bake(cfg, tdir, odir):
     rng = np.random.default_rng(int(cfg.get("seed", 2056)))
@@ -508,16 +560,22 @@ def bake(cfg, tdir, odir):
     ok = open_ground[rr, cc]
     off = float(np.median(s8[rr[ok], cc[ok]] - coarse(dtm.e0 + cc[ok] + .5, dtm.n1 - rr[ok] - .5)))
     far += off
+    delta_z, _ = reshape(cfg, fr, dtm, lambda E, N: coarse(E, N) + off)
     inside = ndi.distance_transform_edt(np.pad(have[::4, ::4], 1))[1:-1, 1:-1] * 4
     wl = ss(0, 220, ndi.map_coordinates(inside.astype(np.float32), [(dtm.n1 - FN - 2) / 4, (FE - dtm.e0 - 2) / 4],
                                         order=1, mode="constant", cval=0))
     lid = np.nan_to_num(dtm(FE, FN, a=s8))
     far = np.where(wl > 0, far + wl * (lid - far), far).astype(np.float32)
+    if delta_z:
+        far += delta_z(*np.meshgrid(fx, fz))
+    del FE, FN, inside, wl, lid
 
     # ---- 1 m work grid in the course frame
     wx0, wz0, wnx, wnz = NEAR["x0"], NEAR["z0"], 2 * NEAR["nx"] - 1, 2 * NEAR["nz"] - 1
     WX, WZ = np.meshgrid(wx0 + np.arange(wnx), wz0 + np.arange(wnz))
     ground = dtm(*fr.world(WX, WZ))
+    if delta_z:
+        ground += delta_z(WX, WZ)
     far_w = sample(far, WX, WZ, FAR["x0"], FAR["z0"], FAR["cell"]).astype(np.float32)
     cover = np.isfinite(ground)
     dist = ndi.distance_transform_edt(cover)
@@ -633,9 +691,10 @@ def bake(cfg, tdir, odir):
     sel = order[first]
     tx, tz, Th = tx[sel], tz[sel], Th[sel]
     n_found, cap_radius = len(tx), None
-    if n_found > 45000:
+    cap = tree_cap(zf)
+    if n_found > cap:
         d = np.hypot(tx - xcf(np.clip(tz, 0, zf)), tz - np.clip(tz, 0, zf))
-        sel = np.argsort(d, kind="stable")[:45000]
+        sel = np.argsort(d, kind="stable")[:cap]
         cap_radius = float(d[sel].max())
         tx, tz, Th = tx[sel], tz[sel], Th[sel]
     o = np.argsort(tz, kind="stable")
@@ -710,6 +769,7 @@ def bake(cfg, tdir, odir):
     lt = cfg["light"]
     lines = [f"# {cfg['name']}: written by bake_course.py, do not edit by hand",
              f"id {cid}", f"name {cfg['name']}", f"place {cfg['place']}", f"level {cfg.get('level', 'Medium')}", f"finish {zf:.0f}", f"fork {fork_i}",
+             f"edition {cfg.get('edition', 0)}",
              f"sun {lt['sun'][0]} {rel(lt['sun'][1])}", f"sunfar {lt['sunfar'][0]} {rel(lt['sunfar'][1])}",
              f"river {river}", f"treeline {treeline:.0f}", f"fog {river + 1000}"]
     lines += [f"gate {g['z']:.1f} {g['dx']:.2f}" for g in gates]
@@ -727,7 +787,7 @@ def bake(cfg, tdir, odir):
                  coarse_offset_m=off, roof_area_removed_m2=roof_m2, file_bytes=os.path.getsize(path),
                  canopy_unknown_km2=unknown_km2)
     checks += [("near quantisation error (m)", nerr, "< 0.02", nerr < .02),
-               ("trees", len(trees), "<= 45000", len(trees) <= 45000),
+               ("trees", len(trees), f"<= {tree_cap(zf)}", len(trees) <= tree_cap(zf)),
                ("bare above tree line", bare, "about 0.36", abs(bare - .36) < .06)]
     meta = dict(name=cfg["name"], theta=fr.theta, E0=fr.E0, N0=fr.N0, start_height=ref, z_finish=zf,
                 gates=gates, fork_gate=fork_i, kickers=kickers, drops=drops, stats=stats,
@@ -795,7 +855,7 @@ def validate(near, far, xc, hw, trees, rocks, gates, fork_i, kickers, drops, zf,
     bz = np.concatenate((ez * 0 - 500, ez * 0 + near_end(), ez, ez))
     seam = float(np.abs(H(bx, bz) - sample(far.astype(np.float64), bx, bz, FAR["x0"], FAR["z0"], FAR["cell"])).max())
     med, mx = float(np.median(cross)), float(cross.max())
-    c = [("z of finish (m)", float(zf), "1000..3000", 1000 <= zf <= 3000),
+    c = [("z of finish (m)", float(zf), "1000..7000", 1000 <= zf <= 7000),
          ("max |xc| (m)", float(np.abs(xc).max()), "<= 100", np.abs(xc).max() <= 100),
          ("max |dxc/dz|", float(np.abs(dx).max()), "<= 0.28", np.abs(dx).max() <= .28),
          ("min plan radius (m)", radius, ">= 70", radius >= 70),
@@ -809,18 +869,18 @@ def validate(near, far, xc, hw, trees, rocks, gates, fork_i, kickers, drops, zf,
          ("gates", len(gates), f"{GATES_N[0]}..{GATES_N[1]}", GATES_N[0] <= len(gates) <= GATES_N[1]),
          ("first gate z", float(gz[0]), "about 60", 50 <= gz[0] <= 75),
          ("last gate to finish (m)", float(zf - gz[-1]), "<= 25", 0 <= zf - gz[-1] <= 25),
-         ("gate spacing (m)", f"{sp.min():.0f}..{sp.max():.0f}", "35..105", sp.min() >= 35 and sp.max() <= 105),
+         ("gate spacing (m)", f"{sp.min():.0f}..{sp.max():.0f}", f"35..{105 if zf <= 2800 else 130}", sp.min() >= 35 and sp.max() <= (105 if zf <= 2800 else 130)),
          ("max gate |dx|", max(abs(g["dx"]) for g in gates), "<= 5", max(abs(g["dx"]) for g in gates) <= 5),
          ("gate inside a kicker's -14..+12 m", str(gate_near), "False", not gate_near),
          ("gates in the air or on a landing", flying, "0", flying == 0),
          ("turn at the first gate after a jump, |dx|", after, "<= 2.5", after <= 2.5),
-         ("kickers", len(kickers), "4..14", 4 <= len(kickers) <= 14),
+         ("kickers", len(kickers), "4..24", 4 <= len(kickers) <= 24),
          ("flattest landing grade, 45 m after lip", land, f"<= {RULE['landing'] + .01:.2f}", land <= RULE["landing"] + .01),
          ("tightest radius at a jump (m)", float(1 / max(straight, 1e-9)), ">= 110", straight <= 1 / 110),
          ("fork gate index", fork_i, "pair follows", 0 <= fork_i < len(gates)),
-         ("drops", len(drops), "3..5", 3 <= len(drops) <= 5),
+         ("drops", len(drops), "3..8", 3 <= len(drops) <= 8),
          ("nearest tree to gate line (m)", dline, ">= 4.5", dline >= 4.5),
-         ("tree islands in corridor", inside, "<= 40", inside <= 40),
+         ("tree islands in corridor", inside, f"<= {max(40, int(zf / 70))}", inside <= max(40, int(zf / 70))),
          ("trees in the middle of a landing", jt, "0", jt == 0),
          ("max near/far step at border (m)", seam, "< 3", seam < 3)]
     extra = dict(length=float(s[-1]), drop=float(y[0] - y[-1]), gmin=float(g10.min()), gmax=float(g10.max()))

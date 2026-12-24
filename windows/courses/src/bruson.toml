@@ -4,6 +4,7 @@ id = "bruson"
 name = "Bruson"
 place = "Valais, Switzerland"
 level = "Medium"
+edition = 2   # re-laid longer: old bests do not stand
 
 [source]                      # globs are relative to --terrain
 dtm = "swissalti3d_2024_*.tif"                    # bare ground, projected metres (the course frame uses its CRS)
@@ -13,14 +14,16 @@ epsg = 2056
 
 [line]                        # delete start/finish to have them searched for inside search_box
 start = [2580600.0, 1099340.0]
-finish = [2581625.3, 1100365.3]
+finish = [2582650.6, 1101390.6]   # 2.9 km: the same face, on down past the mayens
 # search_box = [2580200, 1099100, 2581000, 1099700]     # where the start may be
 # search_bearing = [15, 65]
-length = 1450
-drop = [520, 620]
+length = 2900
+drop = [1040, 1160]
 # half width of the corridor at distances down the run
 half_width = [[-20, 10], [40, 12], [150, 11], [260, 10], [350, 9.5], [470, 12.5], [560, 13], [690, 10],
-              [780, 12], [860, 9.5], [930, 10.5], [1040, 13], [1140, 10.5], [1250, 13], [1450, 14]]
+              [780, 12], [860, 9.5], [930, 10.5], [1040, 13], [1140, 10.5], [1250, 13], [1450, 12],
+              [1560, 10], [1690, 12.5], [1780, 9.5], [1900, 10], [2030, 13], [2150, 11], [2260, 9], [2380, 10.5],
+              [2500, 13], [2630, 10], [2760, 12.5], [2900, 14]]
 
 [snow]
 treeline = 2150               # absolute height, metres
@@ -30,9 +33,9 @@ sun = [14, 112]
 sunfar = [22, 123]
 
 [features]
-drop_names = ["TSAI ROLL", "BRUSON STEP", "MAYENS EDGE"]
-drop_heights = [1.4, 1.9, 2.6]
-kickers = 5                   # kicker sites; the second one is the twin pair at the fork
+drop_names = ["TSAI ROLL", "BRUSON STEP", "MAYENS EDGE", "LARCH LEAP", "LAST CHALET"]
+drop_heights = [1.4, 1.9, 2.4, 2.0, 2.6]
+kickers = 10                  # kicker sites; the second one is the twin pair at the fork
 
 [credits]
 lines = [

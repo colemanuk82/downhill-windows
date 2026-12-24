@@ -18,4 +18,6 @@ cp "$here/third_party/FONTS.txt" "$out/FONTS.txt"
 cp "$here/third_party/AUDIO.txt" "$out/AUDIO.txt"
 mkdir -p "$out/courses"
 for f in "$here"/courses/*.course "$here"/courses/*.dhc; do [[ -f "$f" ]] && cp "$f" "$out/courses/"; done
+mkdir -p "$out/voice" # the announcer's lines; a player's own files there are left alone
+for f in "$here"/voice/*.ogg "$here"/voice/lines.txt; do [[ -f "$f" ]] && cp "$f" "$out/voice/"; done
 echo "$out/Downhill.exe"

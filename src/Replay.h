@@ -9,6 +9,8 @@
 #include "Renderer.h"
 #endif
 
+#include "Soundscape.h"
+
 namespace replay {
 constexpr int hz = 120;
 static_assert(Sim::DT == 1.f / hz);
@@ -21,6 +23,9 @@ struct Sample {
     int next;
     float glow, impact;
     bool air, cut, unsafe;
+    Pulse pulse; // for the sound of the film
+    int rail;    // what is under the board, as SnowAudio::rail takes it
+    float turning, grab;
 };
 struct Clip {
     std::vector<Sample> frames;
@@ -52,6 +57,7 @@ struct Recorder {
     int respawns = 0;
     long lastPoints = 0;
     std::deque<int> gains;
+    Pulse raw;
     void reset() { *this = Recorder(); }
     void record(const Sim& s, size_t previousStamps) {
         if (respawns != s.respawns) {
@@ -72,6 +78,11 @@ struct Recorder {
         a.air = s.air;
         a.unsafe = s.tumbleT > 0 || s.fade > .1f;
         a.impact = s.pulse.landing;
+        a.pulse = Soundscape::fresh(s.pulse, raw); // the live flags stand for a whole frame: keep each once
+        raw = s.pulse;
+        a.rail = railSound(s);
+        a.turning = s.air ? std::fabs(s.spinRate) + std::fabs(s.flipRate) : 0;
+        a.grab = s.air ? s.cur.grab : 0;
         a.cut = s.stamps.size() > previousStamps;
         if (a.cut)
             a.stamp = s.stamps.back();
@@ -249,6 +260,9 @@ struct Player {
     int play = PLAY_SCORE; // which gates stand on the hill
     Body body{};
     Pulse pulse;
+    Soundscape scape;
+    int rail = 0;
+    float turning = 0, grab = 0;
     float elapsed = 0, frame = 0;
     double simTime = 0;
     int tick = -1;
@@ -263,6 +277,7 @@ struct Player {
         scene.cum.reserve(clip->frames.size());
         tick = -1;
         elapsed = 0;
+        scape = Soundscape();
         seek(0);
     }
     void seek(float seconds) {
@@ -286,8 +301,10 @@ struct Player {
             scene.cum.push_back(sample.count);
             if (sample.cut)
                 scene.stamps.push_back(sample.stamp);
-            if (tick > clip->start)
+            if (tick > clip->start) {
                 pulse.landing = mx(pulse.landing, sample.impact);
+                Soundscape::merge(pulse, sample.pulse);
+            }
         }
         const Sample& a = clip->frames[i - 1];
         const Sample& b = clip->frames[i];
@@ -297,6 +314,9 @@ struct Player {
         scene.gateGlow = b.glow;
         scene.air = b.air;
         scene.snow = b.snow;
+        rail = b.rail;
+        turning = b.turning;
+        grab = b.grab;
         body = blend(a.body, b.body, mix);
         // Sim wraps rotations on contact. Interpolate each interval on its shortest arc.
         body.spin = a.body.spin + mix * wrapA(b.body.spin - a.body.spin);

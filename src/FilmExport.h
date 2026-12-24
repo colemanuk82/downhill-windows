@@ -3,15 +3,20 @@
 #include "Replay.h"
 
 namespace replay {
-static void sound(SnowAudio& audio, const Player& play, bool mute) {
+static void sound(SnowAudio& audio, Player& play, bool mute) {
     const Body& b = play.body;
     const Sim& s = play.scene;
     // Let the wind fall away with the slow-motion shot. Keep the landing transient sharp.
     const float slow = ss(-.7f, -.12f, (play.frame - play.clip->land) / hz) *
                        (1 - ss(.27f, .96f, (play.frame - play.clip->land) / hz));
-    audio.snow(s.snow.x, s.snow.y);
+    audio.snow(s.snow.x, s.snow.y, SNOWDAY == SNOW_SLUSH);
+    audio.rail(play.rail);
+    const Cam cam = play.camera(16.f / 9);
+    play.scape.frame(audio, *s.W, cam.p, cam.r, b.p, b.speed, play.pulse, play.turning, play.grab, true);
+    if (play.pulse.finish)
+        audio.cheer(1.f);
     audio.update(b.speed * (1 - .38f * slow), s.air ? 0 : std::clamp(b.lean / .92f, -1.f, 1.f), b.brake, s.air,
-                 mx(0, b.height), play.pulse.landing, false, false, false, M_RIDE, mute);
+                 mx(0, b.height), play.pulse.landing, play.pulse.hit, play.pulse.gate, play.pulse.finish, M_RIDE, mute);
 }
 
 struct Job {

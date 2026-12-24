@@ -8,10 +8,18 @@ struct Input {
     float up = 0, brake = 0; // trigger pressure, digital inputs use 0 or 1
     bool jump = false;
     float flip = 0;
+    bool boost = false; // held: spend the meter
+    bool stance = false; // pressed: turn the board round and ride the other foot first
+    float lean = 0;     // weight: -1 on the tail .. +1 on the nose
 }; // flip: -1 back, +1 front; only a fresh press counts
+// What a hit was, so that each mistake has its own sound. Nothing in the ride reads any of this.
+enum { KNOCK_SLAM, KNOCK_TREE, KNOCK_ROCK, KNOCK_NET, KNOCK_CLIP, KNOCK_WASH, KNOCK_POLE };
 struct Pulse {
     float landing = 0;
     bool hit = false, gate = false, finish = false;
+    int knock = KNOCK_SLAM, trick = 0; // trick: its place in the chain, or -1 sketchy
+    float brush = 0;                   // something threaded: which side, -1 or +1
+    bool miss = false, back = false;   // a streak lost at a gate; put back on the line
 };
 struct Callout {
     std::string a, b;
@@ -28,6 +36,9 @@ struct Body {
     float flip, whip, ftuck, sink,
         flex; // somersault angle, how hard it is turning (signed), knees to chest, depth in the powder, legs working over bumps
     float hold, bone, press; // which grab, how far it is boned out, weight on the nose (+) or tail (-)
+    float fore;              // where he carries his weight: forward (+) or back (-)
+    float reach;             // an arm thrown out at somebody: left (-) or right (+)
+    float mirror;            // 1 for a goofy rider: the other foot forward
 };
 static Body blend(const Body& a, const Body& b, float t) {
     Body o;
@@ -75,10 +86,19 @@ struct Sim {
     bool rival = false;      // ridden by the machine: throws no powder of its own and reads no one's callouts
     bool lined = false;      // on the line, waiting for the start
     float urge = 0;          // rivals only, m/s^2: how hard this one pushes
-    float boost = 0;         // seconds of extra push left, from gates and landed tricks in a race
+    float draft = 0;         // 0..1, set from outside: in another rider's slipstream
+    float spentZ = 0, respawnWait = 0, landedAgo = 9; // the respawn button: see respawn()
+    static constexpr float RESPAWN_COST = 4;          // seconds: more than a good line regained can give back
+    // without deep, seconds of extra push left, earned in a race. With deep, a meter from 0 to 1 that the rider spends by holding boost
+    float boost = 0;
+    bool boosting = false;   // being pushed this tick, by the meter or a landing, for the picture and the sound
+    float shove = 0, shoveK = 0; // a clean landing's own push: seconds of it left, and how big (0..1, up to 15% over)
     float bumpT = 0;         // since the last knock from another rider
     float landHelp = 0;      // the player's assists, nothing by default: 0..1 wider landings,
     bool railHelp = false;   // and a calmer balance on rails
+    int guide = 1;           // with deep, how hard the run draws the board back to its line: 0 barely, 1 a little, 2 as the original did
+    float fined = 0;         // seconds already added to the clock for gates missed in a race or a time trial
+    static constexpr float GATE_FINE = 1.f;
     float penalty = 0;       // seconds added for missed slalom gates
     int missed = 0, nextPole = 0;
     Phase phase = READY;
@@ -101,6 +121,11 @@ struct Sim {
             contact.throwRate *= .72f;
         }
     }
+    // Weight along the board (lean, above, is the edge he is on). Only with deep, and at zero it changes nothing at all.
+    float fore = 0, leanHeld = 0, washT = 0;
+    float manual = 0, manualV = 0;      // balance of a press held with the stick: over 1 and it goes
+    bool leanPress = false, leanSpent = false; // this press is the stick's; and the stick must come back before it starts another
+    float softness() const { return mx(sat(snow.x), SNOWDAY == SNOW_SLUSH ? .7f : 0.f); }
     float steerS = 0, lean = 0, ant = 0, tuckS = 0, brakeS = 0, load = 0, drift = 0;
     bool air = false, big = false, prevJump = false, popped = false;
     float airT = 0, est = 0, spin = 0, spinRate = 0, grabS = 0, grabT = 0, groundT = 9, landA = 0, popT = 9, ttg = 9,
@@ -167,7 +192,15 @@ struct Sim {
         const bool more = deep;
         const bool machine = rival;
         const float push = urge;
+        const int pull = guide;
+        const float loose = careless;
+        const bool feet = goofy;
+        const uint32_t habits = style;
         *this = Sim();
+        careless = loose;
+        guide = pull;
+        goofy = feet;
+        style = habits;
         play = kind;
         deep = more;
         rival = machine;
@@ -200,6 +233,8 @@ struct Sim {
         spd = 3.0f;
         vy = 0;
         clock = 0;
+        if (!rival && W->life) // the timing board and the confetti are wiped for the new run
+            W->life->finishTime = -1, W->life->medal = 0;
     }
 
     // ------------------------------------------------ moves
@@ -231,8 +266,76 @@ struct Sim {
     float railPress = 0;       // seconds of this grind on the nose or tail
     int chain = 0, bestChain = 0;
     float chainT = 0;          // time left to add to it, on the snow
+    bool linkOpen = false;     // a real trick is waiting: one press may link on to it
+    bool bridged = false;      // and this chain has had its press: it gets no other
+    bool pressHolds = false;   // this press is the one carrying the chain, so the chain's clock waits for it
+    bool pressLinked = false;  // the chain stands on a press
+    long pressScore = 0;       // what pressing has added to the score: the presses, and the links they made
+    static constexpr float PRESS_MIN = .8f; // a press shorter than this is a wobble, not a trick
+    static constexpr int PRESS_BASE = 500;
+    float wobble = 0, strain = 0;           // knocked off balance: seconds left of it, and of fighting it with the stick hard over
+    float shake = 0, rutWait = 0, hopWait = 0, lumpy = 0, fineV = 0; // on bumps and ruts (Rough.h): what they have done to his balance
+    float careless = 0;                     // rivals only: the share of bump patches ridden straight into
+    bool sw = false, swTake = false;        // riding switch (board back to front), and whether this air left the snow that way
+    float swA = 0, swCarve = 0;             // the half turns the picture carries for it, and carving done towards coming back
+    // The stance button: switch by choice, and there he stays. Harder to ride and worth half as much again
+    bool stanceSet = false, prevStance = false;
+    float stanceTurn = 0, stanceWait = 0, swFor = 0; // radians of the slide-turn still to show; seconds spent switch
+    float catchT = 0;                                // switch: hard carving at speed, until the wrong edge catches
+    static constexpr float CATCH_AT = 1.3f;
+    int barge = 0;        // the way of the last shove: -1 left, 1 right
+    float bargeT = 9;     // since it
+    bool barging = false; // just pressed, for Field to find out who is there
+    int beside = 0;       // somebody near enough to shove, and on which side
+    float besideT = 9;    // since there was
+    static constexpr float BARGE_WAIT = .9f;
+    bool topples = false; // rides in a world where flags fall over: the player and his rivals, not the measuring rides
+    int flags = 0;        // how many he has flattened
+    bool goofy = false; // right foot forward as his own way: only how he looks
+    uint32_t style = 0; // rivals only: tells one's habits from another's
+    bool switched() const { return sw; }
+    static constexpr float SWITCH_PAYS = 1.5f;
+    // switch for long enough that it was ridden and not just flicked through
+    bool switchEarns() const { return deep && sw && swFor > 1; }
+    void takeStance(const Input& in) {
+        const bool tap = in.stance && !prevStance;
+        prevStance = in.stance;
+        float gx = 0, gz = 0;
+        if (tap && pipe)
+            W->grad(p.x, p.z, .45f, gx, gz);
+        if (!tap || !deep || phase != RIDE || lined || air || grind >= 0 || tumbleT > 0 || pressDir || stanceWait > 0 || gx * gx > .04f)
+            return;
+        sw = !sw;
+        stanceSet = sw;
+        swCarve = 0;
+        swA += PI; // the picture ends half a turn on, and gets there over the next third of a second
+        stanceTurn -= PI;
+        if (swA > 1.5f * PI) {
+            swA -= 2 * PI;
+            prev.spin -= 2 * PI;
+            cur.spin -= 2 * PI;
+        }
+        stanceWait = .9f;
+        spd *= .95f;
+    }
+    bool kind() const { return !deep || landHelp > 0; } // the old forgiveness: for the tests, and for anyone who asks for landing help
+    // The board is now back to front under him: the half turn moves into swA, so nothing jumps in the picture.
+    void turnRound() {
+        const float step = spin >= 0 ? PI : -PI;
+        spin -= step;
+        swA += step;
+        if (std::fabs(swA) > 1.5f * PI) {
+            const float whole = swA > 0 ? 2 * PI : -2 * PI;
+            swA -= whole;
+            prev.spin -= whole;
+            cur.spin -= whole;
+        }
+        sw = !sw;
+        stanceSet = false;
+        swCarve = 0;
+    }
     int lookOf(const Input& in) const {
-        const bool side = std::fabs(in.steer) > .45f, up = in.up > .5f, down = in.brake > .5f;
+        const bool side = std::fabs(in.steer) > .45f, up = in.up > .5f || in.lean > .6f, down = in.brake > .5f || in.lean < -.6f;
         return up && down ? METHOD : up ? (side ? MUTE : NOSE) : down ? (side ? STALEFISH : TAIL) : side ? INDY : MELON;
     }
     std::string trickNow(int halves, int turns) const { // for the interface, in flight
@@ -341,11 +444,14 @@ struct Sim {
             grindS = mx(0, t);
             grindOff = v3(p.x - (q.a.x + q.d.x * t), over, p.z - (q.a.z + q.d.z * t));
             const float quarter = std::round(spin / (PI / 2));
+            const bool backwards = deep && ((int)std::fabs(quarter) & 3) == 2;
             slide = ((int)std::fabs(quarter) & 1) || brakeS > .4f;
             grindYaw = slide ? (spin < 0 ? -PI / 2 : PI / 2) : 0;
             prev.spin += wrapA(spin) - spin;
             cur.spin += wrapA(spin) - spin;
             spin = wrapA(spin);
+            if (backwards)
+                turnRound();
             spinRate = 0;
             dropFlip();
             spd = mx(3.f, hs * al * std::sqrt(1 + slope * slope));
@@ -388,9 +494,8 @@ struct Sim {
         grind = -1;
         railWait = .35f;
         takeoff(hs, slope * hs + up);
-        prev.spin = cur.spin = spin = slide ? 0 : keep;
-        if (slide)
-            prev.spin = cur.spin = spin = grindYaw * .999f; // the board is still across: turn it on or back
+        spin = slide ? grindYaw * .999f : keep; // if the board is still across: turn it on or back
+        prev.spin = cur.spin = spin + swA + stanceTurn;
         popped = pop;
     }
     void grindStep(const Input& in, float dt) {
@@ -401,7 +506,8 @@ struct Sim {
         grindS += spd * c * dt;
         grindT += dt;
         grindPts += (slide ? 520.f : 380.f) * dt;
-        const int lean2 = deep && grindT > .15f ? (in.up > .5f && in.brake < .5f) - (in.brake > .5f && in.up < .5f) : 0; // weight over one end: worth more, harder to hold
+        const bool fwd = in.up > .5f || in.lean > .6f, aft = in.brake > .5f || in.lean < -.6f;
+        const int lean2 = deep && grindT > .15f ? (fwd && !aft) - (aft && !fwd) : 0; // weight over one end: worth more, harder to hold
         if (lean2)
             pressDir = lean2;
         pressS += (lean2 - pressS) * (1 - std::exp(-9 * dt));
@@ -478,6 +584,7 @@ struct Sim {
             yaw = dir;
             clipT = .6f;
             pulse.hit = true;
+            pulse.knock = KNOCK_CLIP;
             say("Clipped the rail", "", 2);
             return;
         }
@@ -505,6 +612,7 @@ struct Sim {
             dir = yaw = std::atan2(W->xc(p.z + 18) - p.x, 18.f);
             stampOn = false;
             pulse.hit = true;
+            pulse.knock = KNOCK_NET;
             if (speed > 21 && headOn > .85f && tumbleT <= 0 && phase == RIDE)
                 crash("Into the netting");
             else if (phase == RIDE && (call.t > .5f || call.a != "Into the netting")) {
@@ -548,8 +656,8 @@ struct Sim {
         flipRate = 0;
         flipN = 0;
         if (pressDir && grind < 0) { // popped out of a press: it counts, and links
-            if (pressT > .35f)
-                pay(pressDir > 0 ? "Nose press" : "Tail press", 60 + (int)pressPts, false);
+            if (pressT > PRESS_MIN)
+                payPress(pressDir > 0 ? "Nose press" : "Tail press", PRESS_BASE + (int)pressPts);
             pressDir = 0;
         }
         air = true;
@@ -567,8 +675,9 @@ struct Sim {
             }
         }
         spin = 0;
-        prev.spin -= cur.spin;
-        cur.spin = 0;
+        prev.spin -= cur.spin - swA - stanceTurn;
+        cur.spin = swA + stanceTurn;
+        swTake = sw;
         spinRate = 0;
         grabT = 0;
         boned = false;
@@ -590,8 +699,12 @@ struct Sim {
         dropFlip();
         tumbleT = 1.35f;
         streak = 0;
+        if (deep)
+            boost = shove = shoveK = 0, boosting = false;
         chain = pressDir = 0;
         chainT = 0;
+        linkOpen = false;
+        wobble = strain = 0;
         crashes++;
         pulse.hit = true;
         spd *= .38f;
@@ -602,15 +715,44 @@ struct Sim {
         cur.spin = 0;
         spin = 0;
         spinRate = 0;
+        sw = swTake = stanceSet; // a chosen stance is got up in
+        swA = stanceSet ? PI : 0;
+        stanceTurn = 0;
         big = false;
         grabS = 0;
         load = 0;
         say(why, "Streak lost", 2);
     }
-    void respawn() {
+    // The button: back on the line a little way up, for time, the meter and the chain. False, and nothing happens, when it
+    // will not be had: before the start and after the finish, in the air, straight after a landing, or just after the last one
+    bool respawn() {
+        if (!deep || phase != RIDE || lined || respawnWait > 0 || (air && tumbleT <= 0) || landedAgo < .3f)
+            return false;
+        if (play != PLAY_FREE && play != PLAY_PRACTICE)
+            spentZ = mx(spentZ, p.z + 6); // ridden once already: nothing above here is paid for a second time
+        const float z = mx(3.f, mn(p.z - 10, Z_FINISH - 20));
+        const float down = tumbleT, going = mn(8.f, mx(4.f, spd)); // no faster than he was, and a fall still has to be got up from
+        dropIn(W->lineX(z), z, W->spineYaw(z), going);
+        tumbleT = down;
+        clock += RESPAWN_COST;
+        fined += RESPAWN_COST;
+        boost = shove = shoveK = manual = manualV = 0;
+        boosting = false;
+        chain = pressDir = 0;
+        chainT = 0;
+        linkOpen = false;
+        wobble = strain = 0;
+        respawnWait = 2;
+        say("Back on line", "+4 seconds", 2);
+        pulse.back = true;
+        return true;
+    }
+    // of its own accord, off the course or stuck fast
+    void recover() {
         const float z = mn(p.z + 4, Z_FINISH - 20);
         dropIn(W->lineX(z), z, W->spineYaw(z), 8);
         say("Back on line", "", 0);
+        pulse.back = true;
     }
     void standAt(float x, float z) { // moved along the line, before the start
         p = v3(x, W->H(x, z), z);
@@ -634,6 +776,9 @@ struct Sim {
         airT = height = load = grabS = grabT = 0;
         groundT = popT = ttg = 9;
         spin = spinRate = 0;
+        sw = swTake = stanceSet;
+        swA = stanceSet ? PI : 0;
+        swCarve = stanceTurn = 0;
         flip = flipRate = flipS = whipS = 0;
         flipN = flipAsk = 0;
         lean = drift = ant = steerS = brakeS = flexX = flexV = 0;
@@ -651,8 +796,10 @@ struct Sim {
         landA = 0;
         readSnow(W->snowAt(p.x, p.z));
         sinkS = contact.sink;
-        while (nextGate < NGATE && W->gates[nextGate].z <= p.z)
+        while (nextGate < NGATE && W->gates[nextGate].z <= p.z) {
             nextGate++; // carried past these: missed, never scored
+            fine();
+        }
         if (play == PLAY_SLALOM)
             while (nextPole < (int)W->poles.size() && W->poles[(size_t)nextPole].z <= p.z)
                 missPole();
@@ -667,11 +814,22 @@ struct Sim {
     } landed{};
     // points for a trick by name. In a race repeats wear off between gates; elsewhere each trick pays best the first time
     void pay(std::string name, int pts, bool sketchy) {
-        int worn = racing() && !deep ? std::max(1, sinceGate++) : 1 + std::min(3, done[name]++);
+        const int bare = pts; // how much trick it was, before anything multiplies it
+        landedAgo = 0;
+        std::string key = name;
+        const bool other = deep && name.rfind("Switch ", 0) == 0;
+        if (other) {
+            key = name.substr(7);
+            key[0] = (char)std::toupper(key[0]);
+        }
+        int worn = racing() && !deep ? std::max(1, sinceGate++) : 1 + std::min(3, done[key]++);
         float linked = 1;
         if (deep) { // one trick into the next: every link is worth more, as long as the chain holds
+            linkOpen = !sketchy;
             chain = chainT > 0 && !sketchy ? chain + 1 : 1;
             chainT = sketchy ? 0 : 2.6f;
+            if (chain == 1)
+                bridged = pressLinked = false;
             bestChain = std::max(bestChain, chain);
             linked = 1 + .25f * (float)std::min(8, chain - 1);
         }
@@ -679,6 +837,8 @@ struct Sim {
         score += pts;
         trickScore += pts;
         tricks++;
+        if (pressLinked && chain > 1)
+            pressScore += std::lround(pts * (1 - 1 / linked));
         if (!racing() && !sketchy)
             streak++; // a clean trick keeps the chain going
         if (pts > bestTrick) {
@@ -686,14 +846,55 @@ struct Sim {
             bestName = name;
             bestAt = dropAt;
         }
-        if (contest() && !sketchy)
+        if (deep) { // speed comes from landing things: a shove at once, sized by the trick, and some in the meter for later
+            if (!sketchy && !(name.size() > 3 && name.compare(name.size() - 4, 4, " air") == 0)) { // just being up there is not a trick
+                charge(mn(.45f, .18f + pts * .000015f) * (other ? 1.25f : 1.f));
+                const float k = sat(.3f + bare / 3500.f) * (other ? 1.25f : 1.f) / (1 + .2f * (worn - 1));
+                shoveK = shove > 0 ? mx(k, shoveK) : k;
+                shove = mx(shove, 1.5f + shoveK);
+            }
+        } else if (contest() && !sketchy)
             boost = mn(2.6f, boost + .5f + pts * .00035f);
+        pulse.trick = sketchy ? -1 : std::max(1, chain);
         say(name,
             std::string(sketchy    ? "Sketchy  +"
                         : worn > 1 ? "Repeat  +"
                                    : "+") +
                 commas(pts) + (chain > 1 ? "   " + std::to_string(chain) + " linked" : ""),
             sketchy || worn > 1 ? 0 : 1);
+    }
+    void charge(float k) {
+        if (deep)
+            boost = mn(1, boost + k);
+    }
+    // A press is for linking, not for points: no streak, no speed, and one press in a chain may carry it on to the next jump, adding
+    // no link of its own. Each time round it is worth half as much, until it is worth nothing and nothing is said.
+    void payPress(const std::string& name, int pts) {
+        if (p.z < spentZ)
+            return;
+        const bool links = linkOpen && chainT > 0 && !bridged;
+        if (links) {
+            linkOpen = false;
+            bridged = pressLinked = true;
+            chainT = 3.2f; // a little longer to get to the next jump with it
+        }
+        int& n = done[name];
+        pts = n < 3 ? (int)std::lround(pts / (double)(10 << n)) * 10 : 0;
+        n++;
+        if (pts <= 0)
+            return;
+        if (switchEarns())
+            pts = (int)(pts * SWITCH_PAYS);
+        score += pts;
+        pressScore += pts;
+        trickScore += pts;
+        tricks++;
+        if (pts > bestTrick) {
+            bestTrick = pts;
+            bestName = name;
+            bestAt = dropAt;
+        }
+        say(name, "+" + commas(pts) + (links ? "   linking" : ""), 1);
     }
     // the flight just ended, on snow or on a rail. False if it ended badly
     bool award(bool onRail) {
@@ -703,13 +904,24 @@ struct Sim {
             longestAir = mx(longestAir, airT);
         }
         const auto [turned, halves, turns, front, err, ferr] = landed;
-        if (ferr > 1.05f + .45f * landHelp) {
+        if (!kind() && !onRail && grabS > .75f) { // the hand never came off the board. A rail comes up early, so there it is only sketchy
+            crash("Still holding the board");
+            return false;
+        }
+        const bool late = !kind() && grabS > .25f; // let go under 0.12 s before the snow
+        const float unsure = deep && swTake ? .30f : 0.f; // less forgiving, if that is how he left the snow
+        if (ferr > 1.05f - unsure + .45f * landHelp) {
             crash("Under-rotated");
             return false;
         }
-        if (err > 1.12f + .45f * landHelp) {
+        if (err > 1.12f - unsure + .45f * landHelp) {
             crash("Caught an edge");
             return false;
+        }
+        if (p.z < spentZ) { // this ground has been paid for
+            if (late)
+                spd *= .82f;
+            return true;
         }
         static const int SP[] = {0, 250, 650, 1150, 1800, 2600, 3500, 4500, 5600}, FL[] = {0, 900, 2600, 5200};
         int pts = SP[std::min(8, halves)] + FL[std::min(3, turns)] + (front ? 100 * turns : 0);
@@ -724,9 +936,17 @@ struct Sim {
             if (name.empty() && !onRail)
                 name = airT > 1.7f ? "Huge air" : "Clean air";
         }
-        if (!pts || name.empty())
+        if (!pts || name.empty()) {
+            if (late)
+                spd *= .82f;
             return true;
-        bool sketchy = err > .50f || ferr > .42f;
+        }
+        if (deep && swTake) {
+            name[0] = (char)std::tolower(name[0]);
+            name = "Switch " + name;
+            pts = (int)(pts * SWITCH_PAYS);
+        }
+        bool sketchy = late || err > .50f || ferr > .42f;
         if (sketchy) {
             pts /= 2;
             spd *= .82f;
@@ -743,6 +963,18 @@ struct Sim {
               hs = std::hypot(v.x, v.z);
         V3 t = norm(v3(v.x, vg, v.z));
         float s = dot(v, t);
+        // Where the weight ought to be for what is coming up to meet him: forward on a steep face, back on the flat
+        float matched = 0;
+        if (deep) {
+            const float steep = -(gx * std::sin(dir) + gz * std::cos(dir)), want = mx(-1, mn(1, (steep - .35f) * 2.5f));
+            if (phase == RIDE && tumbleT <= 0 && big && fore > .9f && want <= 0 && str > .45f) {
+                air = false;
+                spd = hs * .8f;
+                crash("Over the nose");
+            }
+            matched = mx(0, mn(1, fore * want * 2.5f));
+            str *= 1 - .4f * matched;
+        }
         air = false;
         F4 surface = W->snowAt(p.x, p.z);
         spd = mx(s, hs * .8f) * (1 - (.05f + .035f * surface.x) * str);
@@ -772,7 +1004,9 @@ struct Sim {
         spinRate = 0;
         const int turns = (int)std::lround(std::fabs(flip) / (2 * PI));
         const bool front = flip > 0;
-        const float ferr = std::fabs(wrapA(flip));
+        float ferr = std::fabs(wrapA(flip));
+        if (matched > .5f)
+            err *= .75f, ferr *= .75f; // and the board meets it square
         dropFlip();
         if (airT > .25f || str > .15f) {
             pulse.landing = mx(pulse.landing, mx(.08f, str));
@@ -783,54 +1017,80 @@ struct Sim {
             return;
         longestAir = mx(longestAir, airT);
         if (tumbleT > 0 || !big) {
+            if (sw && !stanceSet && tumbleT <= 0 && popped && std::fabs(steerS) > .5f)
+                turnRound(); // a hop with the stick over brings him back
             load = 0;
             return;
         }
         landed = {turned, halves, turns, front, err, ferr};
-        award(false);
+        if (award(false) && deep && (halves & 1))
+            turnRound(); // landed backwards: ride it away
     }
     // Nose and tail presses: both triggers on open snow. The board pivots on its end with left and right; hold it too long and it washes out.
     bool pressing(const Input& in, float dt) {
         const bool can = deep && phase == RIDE && tumbleT <= 0 && !pipe && spd > 4 && grind < 0;
-        const bool want = can && in.up > .5f && in.brake > .5f;
+        const bool both = can && in.up > .5f && in.brake > .5f;
+        // or the stick held right back (a manual) or right forward (a nose press) with quiet hands, for long enough to mean it
+        if (std::fabs(in.lean) < .5f)
+            leanSpent = false;
+        if (!pressDir)
+            leanHeld = can && !leanSpent && std::fabs(in.lean) > .92f && std::fabs(in.steer) < .35f && !in.jump && groundT > .15f ? leanHeld + dt : 0;
+        const bool want = pressDir && leanPress ? can && in.lean * pressDir > .35f && !in.jump : both || leanHeld > .4f;
         if (want && !pressDir) {
             if (groundT < .12f && landA > .5f)
                 return false;
-            pressDir = tuckS >= brakeS ? 1 : -1; // whichever was held first is the end he leans on
+            leanPress = !both;
+            pressDir = leanPress ? (in.lean > 0 ? 1 : -1) : tuckS >= brakeS ? 1 : -1; // whichever was held first is the end he leans on
+            leanSpent |= leanPress;
+            leanHeld = manual = manualV = 0;
             pressT = pressPts = pressTurn = 0;
+            pressHolds = linkOpen && chainT > 0 && !bridged;
         }
         if (!pressDir)
             return false;
-        if (want && pressT < 2.8f) {
+        bool over = false;
+        if (leanPress) { // fine balance: hard over tips him off in a second and a half, eased a little it sits
+            manualV += (1.6f * manual + 2.2f * (in.lean * pressDir - .75f) + .8f * gn((float)time * 2.3f, 1.7f, 612u) - 1.8f * manualV) * dt;
+            manual = mx(-1, manual + manualV * dt);
+            if (manual <= -1)
+                manualV = mx(0, manualV);
+            over = manual > 1;
+        }
+        if (want && !over && pressT < 2.8f) {
             pressT += dt;
             pressPts += (210 + 70 * std::fabs(in.steer)) * dt;
             const float turn = in.steer * 4.6f * sat(pressT * 4) * dt;
             spin += turn;
             pressTurn += turn;
             pressS += (pressDir - pressS) * (1 - std::exp(-9 * dt));
-            chainT = mx(chainT, .4f);
+            if (pressHolds)
+                chainT = mx(chainT, .4f); // a press holds the last trick's chain open, once
             return true;
         }
-        const bool late = want;
+        const bool late = want || over;
         const int halves = (int)std::lround(std::fabs(pressTurn) / PI);
         const float err = std::fabs(std::fabs(pressTurn) - halves * PI);
-        if (pressT > .35f) {
+        if (pressT > PRESS_MIN) {
             static const int SP[] = {0, 180, 420, 760, 1100};
             const char* end = pressDir > 0 ? "Nose" : "Tail";
             presses++;
             if (late) {
                 spd *= .72f;
                 chainT = 0;
-                say("Washed out", "Held too long", 2);
+                say("Washed out", over ? "Too far over" : "Held too long", 2);
                 pulse.hit = true;
+                pulse.knock = KNOCK_WASH;
             } else
-                pay(halves ? std::string(end) + " butter " + std::to_string(halves * 180) : std::string(end) + " press", 60 + (int)pressPts + SP[std::min(4, halves)], halves && err > .75f);
+                payPress(halves ? std::string(end) + " butter " + std::to_string(halves * 180) : std::string(end) + " press", PRESS_BASE + (int)pressPts + SP[std::min(4, halves)] / (halves && err > .75f ? 2 : 1));
         }
         const float w = wrapA(spin);
         prev.spin += w - spin;
         cur.spin += w - spin;
         spin = w;
+        if (pressT > .2f && (halves & 1) && err < .75f)
+            turnRound(); // a half butter is the quick way in to switch, and out of it
         pressDir = 0;
+        manual = manualV = 0;
         return false;
     }
     void groundStep(const Input& raw, float dt) {
@@ -840,7 +1100,7 @@ struct Sim {
             in.steer *= .22f; // the stick turns the board under him, not his line
         } else if (grind < 0)
             pressS *= std::exp(-10 * dt);
-        if (chainT > 0 && !pressDir)
+        if (chainT > 0 && !(pressDir && pressHolds))
             chainT = mx(0, chainT - dt);
         float gx, gz;
         W->grad(p.x, p.z, .45f, gx, gz);
@@ -857,12 +1117,63 @@ struct Sim {
         }
         if (rival && phase == RIDE && tumbleT <= 0)
             acc += urge;
-        if (boost > 0 && phase == RIDE && tumbleT <= 0) {
-            acc += 2.6f * sat(boost * 2) * (1 - .5f * ss(24, 34, spd));
-            boost = mx(0, boost - dt);
+        if (deep && phase == RIDE && tumbleT <= 0)
+            acc += .0009f * draft * spd * spd - (sw ? .0004f * spd * spd : 0.f); // switch never runs quite as fast
+        boosting = false;
+        if (!deep) {
+            if (boost > 0 && phase == RIDE && tumbleT <= 0) {
+                acc += 2.6f * sat(boost * 2) * (1 - .5f * ss(24, 34, spd));
+                boost = mx(0, boost - dt);
+            }
+        } else if (phase == RIDE && tumbleT <= 0 && !in.brake) {
+            // A push that fades out so far over what this slope would give him tucked: faster, but not another kind of fast
+            const float drag = lrp(.0072f, .0050f, tuckS), top2 = mx(18.f * 18.f, (-GRAV * sl * c - .40f - contact.resistance) / drag);
+            auto push = [&](float over, float most, float eager) {
+                const float limit = (1 + over) * std::sqrt(top2);
+                return spd < limit ? mn(most, ((1 + over) * (1 + over) - 1) * drag * top2 + eager * (limit - spd)) : 0.f;
+            };
+            float more = 0;
+            if (in.boost && boost > 0) {
+                more = push(.12f, 3.2f, .4f);
+                boost = mx(0, boost - dt / 4); // a full meter is four seconds
+                boosting = true;
+            }
+            if (shove > 0) {
+                more = mx(more, push(.15f * shoveK, 4.5f, .7f) * sat(shove * 3));
+                shove = mx(0, shove - dt);
+                boosting = true;
+            }
+            acc += more;
+        }
+        // weight forward runs faster on firm snow and ploughs in soft; weight back floats the soft and drags a little on firm
+        const float fwd = mx(0, fore), aft = mx(0, -fore), soft = softness();
+        if (deep && phase == RIDE && tumbleT <= 0) {
+            // most of the gain is had well short of hard over, and on a straight board: in a turn the nose only hooks
+            acc += mn(.8f, fwd) * (1 - .8f * std::fabs(steerS)) * (1 - soft) * (.27f * sat(1 - spd / 30) + .00025f * spd * spd) - 1.8f * fwd * sat((soft - .15f) / .85f) * sat(spd / 12);
+            acc += .55f * aft * mx(0, contact.resistance) - .35f * aft * (1 - soft) * sat(spd / 10);
+            washT = aft > .85f && std::fabs(steerS) > .85f && spd > 14 && !pressDir ? washT + dt : mx(0, washT - 2 * dt);
+            if (washT > .45f) {
+                washT = 0;
+                spd *= .75f;
+                chain = 0;
+                streak = std::max(0, streak - 4);
+                pulse.hit = true;
+                pulse.knock = KNOCK_WASH;
+                say("Washed out", "Too far back", 2);
+            }
         }
         if (pipe && phase == RIDE && tumbleT <= 0 && !in.brake)
             acc += 4.2f * mx(0, 1 - spd / 17); // pumping through the transitions
+        // the wrong foot forward is slow to feel an edge: lean on it hard and long at speed and it catches. Easing off lets it go
+        const float caught = catchT;
+        catchT = deep && sw && phase == RIDE && tumbleT <= 0 ? mx(0, catchT + (steerS * steerS * sat((spd - 9) / 9) - .035f) * dt) : 0;
+        if (caught < .65f * CATCH_AT && catchT >= .65f * CATCH_AT && !rival)
+            say("Edge catching", "Ease off", 2); // fair warning
+        if (catchT > CATCH_AT && !rival) {
+            catchT = 0;
+            crash("Caught an edge");
+            return;
+        }
         float slip = wrapA(yaw - dir);
         acc -= std::fabs(std::sin(slip)) * spd * .50f;
         if (tumbleT > 0)
@@ -871,6 +1182,7 @@ struct Sim {
             acc = -settle(spd);
         spd = mx(0, spd + acc * dt);
         float rate = lrp(2.5f, 1.30f, sat((spd - 5) / 21)) * lrp(1, .74f, tuckS) * lrp(1, 1.3f, brakeS);
+        rate *= 1 + .12f * fwd - .18f * aft; // quick onto the nose, long and slow off the tail
         pipe = W->pipeAt(p.x, p.z);
         if (pipe)
             rate = mx(rate, 2.1f);
@@ -878,26 +1190,42 @@ struct Sim {
             rate *= 1 - (pipe ? ss(1.25f, 1.50f, std::fabs(yaw)) : ss(.75f, 1.25f, std::fabs(yaw)));
         if (tumbleT > 0)
             rate *= .15f;
+        rate *= 1 - .35f * sat(wobble);
+        if (sw) {
+            rate *= .85f; // heavier, riding switch
+            if (std::fabs(steerS) > .35f || spd < 5)
+                swCarve += dt;
+            if (swCarve > 1.6f && !stanceSet && !pressDir && std::fabs(spin) < .3f)
+                turnRound(); // and after a while of carving he has come back round without trying
+        }
         float away = wrapA(yaw - W->spineYaw(p.z + 6));
         if (steerS * away < 0)
             rate *= 1 + .15f * sat(std::fabs(away) * 3); // coming back to the line is a touch quicker than leaving it
         yaw += steerS * rate * dt;
-        yaw += wrapA(W->spineYaw(p.z + 6) - yaw) * (1 - std::fabs(steerS)) * (pipe ? .25f : .75f) * dt;
+        static const float GUIDE[3] = {.10f, .35f, .75f};
+        yaw += wrapA(W->spineYaw(p.z + 6) - yaw) * (1 - std::fabs(steerS)) * (pipe ? .25f : deep ? GUIDE[std::clamp(guide, 0, 2)] : .75f) * dt;
         if (pipe) { // the walls pull the board round and back down
             const V3 rt = rightOf(dir);
             const float cross = gx * rt.x + gz * rt.z, pull = -GRAV * cross / (1 + cross * cross + sl * sl) / mx(5.f, spd) * dt;
             yaw += pull;
             dir += pull;
         }
-        const float response = lrp(lrp(9.5f, 6.8f, sat(spd / 26)), 3.0f, brakeS);
-        dir += wrapA(yaw - dir) * (1 - std::exp(-response * contact.grip * dt));
+        const float response = lrp(lrp(9.5f, 6.8f, sat(spd / 26)), 3.0f, brakeS) * (deep && sw ? .85f : 1.f); // less edge to stand on
+        dir += wrapA(yaw - dir) * (1 - std::exp(-response * (1 + .18f * fwd - .22f * aft) * contact.grip * dt));
+        if (roughRide(in, dt))
+            return;
         float hs = spd * c, nx = p.x + std::sin(dir) * hs * dt, nz = p.z + std::cos(dir) * hs * dt, ny = W->H(nx, nz),
               vg = (ny - p.y) / dt;
+        // hard over the nose, a bump does not fold into the legs: it throws him over the front
+        if (deep && phase == RIDE && tumbleT <= 0 && fore > .9f && spd > 15 && groundT > .5f && (vg - vy) / dt > lrp(26.f, 13.f, soft)) {
+            crash("Over the nose");
+            return;
+        }
         bool rel = phase == RIDE && !in.jump && prevJump && load > 0;
         if (in.jump && tumbleT <= 0 && phase == RIDE)
             load = mn(1, load + dt / .36f);
         if (rel && spd > 1.5f) {
-            float up = mx(vg, -2.f + .9f * vg) + (2.6f + 2.5f * load) * contact.release;
+            float up = mx(vg, -2.f + .9f * vg) + (2.6f + 2.5f * load) * contact.release * (deep && sw ? .85f : 1.f);
             load = 0;
             takeoff(hs, up);
             popped = true;
@@ -911,7 +1239,19 @@ struct Sim {
         // otherwise launch the board again one tick after an ordinary landing.
         // A deliberately loaded pop or a sharp drop still releases the board.
         bool supported = groundT < .20f * ss(.15f, .75f, landA) && load == 0 && vy - vg < 3.f;
-        if (phase == RIDE && !supported && vg < vy - (GRAV + 7) * dt && spd > 5) {
+        supported |= lumpy > .3f && load == 0; // the legs take each bump; only a pop, or the odd kick at speed, leaves the snow
+        if (lumpy > .5f && load == 0 && spd > 18 && hopWait <= 0 && fore > -.35f && phase == RIDE && tumbleT <= 0 && vg < vy - 2.5f) {
+            hopWait = .9f;
+            takeoff(hs, mx(-1.f, mn(vy, 1.1f)));
+            popped = false;
+            p = p + v * dt;
+            return;
+        }
+        // what was laid on the snow is too small to launch anyone: the lip test is made on the ground without it
+        const float fine = (W->fineH(nx, nz) - W->fineH(p.x, p.z)) / dt,
+                    was = fineV;
+        fineV = fine;
+        if (phase == RIDE && !supported && vg - fine < vy - was - (GRAV + 7) * dt && spd > 5) {
             float up = vy;
             bool pop = load > 0;
             if (pop)
@@ -943,6 +1283,50 @@ struct Sim {
             lastStamp = p;
             stampOn = true;
         }
+    }
+    // Bumps and ruts (Rough.h). Soaked up by crouching or sitting back they only cost speed; stood up on at pace they knock him
+    // off balance, and a full tuck straight into them throws him. A rut holds a board that runs with it and trips one that
+    // crosses it. True if it has put him down.
+    bool roughRide(const Input& in, float dt) {
+        lumpy = 0;
+        rutWait = mx(0, rutWait - dt);
+        hopWait = mx(0, hopWait - dt);
+        shake = mx(0, shake - 1.2f * dt);
+        if (!W->rough.on() || phase != RIDE || tumbleT > 0)
+            return false;
+        lumpy = W->rough.bumps(p.x - W->xc(p.z), p.z);
+        if (lumpy > .2f && spd < 7 && !in.brake) // slow, he picks his way over them and does not stick in a trough
+            spd += (7 - spd) * 1.2f * dt;
+        const bool soak = in.jump || fore < -.35f;
+        if (lumpy > 0) {
+            spd = mx(0, spd - lumpy * (soak ? .7f : 2.6f) * sat(spd / 10) * dt);
+            shake += lumpy * sat((spd - 8) / 12) * (soak ? .4f : 2.3f + 2.2f * tuckS) * dt;
+            if (shake > 1) {
+                if (tuckS > .7f && spd > 18 && std::fabs(steerS) < .25f) {
+                    crash("Caught a bump");
+                    return true;
+                }
+                shake = .4f;
+                wobble = mx(wobble, .9f);
+                spd *= .93f;
+                pulse.hit = true;
+            }
+        }
+        float off, head, k;
+        if (!W->rough.rut(p.x, p.z, off, head, k) || k <= 0)
+            return false;
+        const float rel = wrapA(dir - head);
+        if (std::fabs(off) < .75f && std::fabs(rel) < .30f) { // in it and along it: it steers a little
+            const float pull = k * (1 - .75f * std::fabs(steerS)) * 2.4f * dt, to = wrapA(head - mx(-.12f, mn(.12f, off * .3f)) - dir);
+            dir += to * pull;
+            yaw += wrapA(head - yaw) * pull * .7f;
+        } else if (std::fabs(off) < .5f && spd > 13 && std::fabs(rel) >= .30f && rutWait <= 0 && k > .5f) {
+            rutWait = 1;
+            wobble = mx(wobble, .35f + .45f * sat((spd - 13) / 10));
+            spd *= .97f;
+            pulse.hit = true;
+        }
+        return false;
     }
     // How deep the snow is left cut, which is more than the board sinks: an edge ploughs a turn out sideways and a braking board
     // shovels. Only the picture reads it; the ride goes by contact.sink.
@@ -984,13 +1368,14 @@ struct Sim {
         }
         if (big && tumbleT <= 0) {
             float tgt = std::round((spin + spinRate * .20f) / PI) * PI;
-            bool settle = std::fabs(in.steer) < .3f || (ttg < .24f && std::fabs(tgt - spin) < 1.0f);
+            const bool soft = !kind(); // without help the board squares itself about half as hard
+            bool settle = std::fabs(in.steer) < .3f || (ttg < .24f && std::fabs(tgt - spin) < (soft ? .55f : 1.0f));
             if (settle)
-                spinRate += ((tgt - spin) * 62 - spinRate * 15) * dt;
+                spinRate += ((tgt - spin) * (soft ? 34 : 62) - spinRate * (soft ? 11.5f : 15)) * dt;
             else if (airT > .08f)
                 spinRate += mx(-26 * dt, mn(26 * dt, in.steer * 6.8f - spinRate));
             spin += spinRate * dt;
-            bool g2 = in.jump && airT > .18f && ttg > .16f;
+            bool g2 = in.jump && airT > .18f && (!kind() || ttg > .16f); // without help, letting go is up to him
             if (deep && g2) {
                 if (grabS <= .02f) {
                     hold = lookOf(in);
@@ -1053,26 +1438,39 @@ struct Sim {
                         dir += sg * .12f;
                         yaw = dir;
                         pulse.hit = true;
+                        pulse.knock = o.kind ? KNOCK_ROCK : KNOCK_TREE;
                         streak = std::max(0, streak - 4);
                         if (phase == RIDE)
                             say(o.kind == 2 ? "Clipped the wall" : o.kind ? "Clipped the rock" : "Brushed the trunk", "", 2);
                     } else {
                         dir = yaw = std::atan2(W->xc(p.z + 25) - p.x, 25.f);
+                        pulse.knock = o.kind ? KNOCK_ROCK : KNOCK_TREE;
                         crash(o.kind == 2 ? "Hit the house" : o.kind ? "Hit the rock" : "Hit the timber");
                         invuln = 2.2f;
                     }
                     return;
                 }
                 if (!passed[i] && p.z > o.z && dz < 1.5f && d < o.r + 1.35f && spd > 11 && phase == RIDE &&
-                    tumbleT <= 0) {
+                    tumbleT <= 0 && p.z >= spentZ) {
                     passed[i] = 1;
                     close++;
-                    int pts = (int)(100 * mult());
+                    pulse.brush = dx * std::cos(dir) - dz * std::sin(dir) < 0 ? 1.f : -1.f;
+                    int pts = (int)(100 * mult() * (switchEarns() ? SWITCH_PAYS : 1.f));
                     score += pts;
                     if (call.t > .8f)
                         say("Threaded it", "+" + commas(pts), 1);
                 }
             }
+    }
+    // a gate gone by in a race or against the clock costs time, so steering is worth something
+    void fine() {
+        if (!deep || !contest() || phase != RIDE)
+            return;
+        fined += GATE_FINE;
+        clock += GATE_FINE;
+        missed++;
+        streak = 0;
+        say("Missed gate", "+1 second", 2);
     }
     void missPole() {
         nextPole++;
@@ -1081,10 +1479,22 @@ struct Sim {
         streak = 0;
         say("Missed gate", "+3 seconds", 2);
         pulse.hit = true;
+        pulse.knock = KNOCK_POLE;
     }
     bool contest() const { return play == PLAY_RACE || play == PLAY_TRIAL; } // against others or the clock: gates and tricks give speed
     void gatesStep(V3 a) {
         const auto& poles = W->poles;
+        if (topples && grind < 0 && tumbleT <= 0) {
+            const int post = W->runOver(a, p, air ? height : 0.f, play == PLAY_SLALOM, time);
+            if (post >= 0) { // it gives, but not for nothing
+                flags++;
+                spd *= .96f;
+                pulse.hit = true;
+                pulse.knock = KNOCK_POLE;
+                if (call.t > .8f)
+                    say("Flag down", "", 2);
+            }
+        }
         while (play == PLAY_SLALOM && nextPole < (int)poles.size() && p.z >= poles[(size_t)nextPole].z) {
             const Gate& g = poles[(size_t)nextPole];
             const float t = p.z > a.z ? sat((g.z - a.z) / (p.z - a.z)) : 0, x = lrp(a.x, p.x, t);
@@ -1103,7 +1513,8 @@ struct Sim {
             float t = p.z > a.z ? sat((g.z - a.z) / (p.z - a.z)) : 0, x = lrp(a.x, p.x, t);
             const bool fork = nextGate == FORK_GATE;
             const bool left = fork && std::fabs(x - W->alternate.x) < GATE_HALF + .25f;
-            const bool hit = left || std::fabs(x - g.x) < GATE_HALF + .25f || grind >= 0 || (lastRail >= 0 && railGone < .9f); // a grind past a gate is through it
+            const bool railed = grind >= 0 || (lastRail >= 0 && railGone < .9f); // a grind past a gate is through it,
+            const bool hit = left || std::fabs(x - g.x) < GATE_HALF + .25f || (railed && (!deep || std::fabs(x - g.x) < GATE_HALF + 2.5f)); // if the rail runs by it
             if (fork && hit)
                 forkSide = left ? -1 : 1;
             nextGate++;
@@ -1112,19 +1523,25 @@ struct Sim {
                 gatesHit++;
                 sinceGate = 0;
                 gateGlow = 1;
-                int pts = (int)(150 * mult());
+                int pts = (int)(150 * mult() * (switchEarns() ? SWITCH_PAYS : 1.f));
                 score += pts;
                 pulse.gate = true;
-                if (contest())
-                    boost = mn(2.6f, boost + .55f);
-                else if (call.t > 1.2f || call.tone == 2) {
+                if (contest()) {
+                    if (!deep)
+                        boost = mn(2.6f, boost + .55f);
+                } else if (call.t > 1.2f || call.tone == 2) {
                     char m[32];
                     snprintf(m, sizeof m, "Gate  x%.1f", mult());
                     say(m, "+" + commas(pts), 1);
                 }
+            } else if (deep && contest()) {
+                pulse.miss = true;
+                fine();
             } else {
-                if (streak >= 2)
+                if (streak >= 2) {
                     say("Missed gate", "Streak lost", 2);
+                    pulse.miss = true;
+                }
                 streak = 0;
             }
         }
@@ -1138,6 +1555,8 @@ struct Sim {
             timeBonus = racing() && play == PLAY_SCORE ? (long)(mx(0, 92 * mx(1.f, Z_FINISH / 1450) - clock) * 90) / 10 * 10 : 0;
             cleanBonus = crashes + respawns == 0 ? 2000 : 0;
             score += timeBonus + cleanBonus;
+            if (!rival && W->life)
+                W->life->finishTime = clock + penalty;
         }
     }
 
@@ -1150,6 +1569,8 @@ struct Sim {
         if (rail)
             dl = bal * .62f;
         dl = lrp(dl, -.48f, rail ? 0 : brakeS * (air ? 0 : 1) * sat(spd / 6));
+        if (wobble > 0 && !air)
+            dl += .5f * std::sin((float)time * 19) * sat(wobble); // arms out, board rocking
         to(lean, dl, 11);
         to(ant, air ? steerS * .5f : steerS, 18);
         to(drift,
@@ -1209,7 +1630,8 @@ struct Sim {
         b.yaw = air ? yaw : lrp(dir, yaw, .6f);
         if (!air)
             b.yaw = dir + wrapA(yaw - dir) * .6f;
-        b.spin = spin;
+        b.spin = spin + swA + stanceTurn;
+        b.mirror = goofy ? 1.f : 0.f;
         b.drift = drift;
         b.lean = lean;
         b.ant = ant;
@@ -1231,9 +1653,11 @@ struct Sim {
         b.ftuck = flipS;
         b.sink = sinkS;
         b.flex = flexX;
-        b.hold = (float)hold;
+        b.hold = phase == DONE && crashes + respawns > 1 ? -1.f : (float)hold; // -1: a run to hang your head over
         b.bone = bone;
         b.press = pressS;
+        b.fore = fore;
+        b.reach = float(barge) * ss(0, .07f, bargeT) * (1 - ss(.20f, .46f, bargeT)) * (tumbleT > 0 || air ? 0.f : 1.f);
     }
     void emit(float dt) { // powder thrown by this instant
         if (rival)
@@ -1346,6 +1770,18 @@ struct Sim {
             }
         }
         invuln = mx(0, invuln - dt);
+        respawnWait = mx(0, respawnWait - dt);
+        landedAgo += dt;
+        stanceWait = mx(0, stanceWait - dt);
+        swFor = sw ? swFor + dt : 0;
+        stanceTurn = stanceTurn < 0 ? mn(0, stanceTurn + PI / .35f * dt) : mx(0, stanceTurn - PI / .35f * dt);
+        takeStance(in);
+        if (wobble > 0) { // ride it out: throwing the stick about while off balance puts him down
+            wobble = mx(0, wobble - dt);
+            strain = std::fabs(in.steer) > .85f ? strain + dt : mx(0, strain - dt);
+            if (strain > .45f && !rival)
+                crash("Lost your balance");
+        }
         fade = mx(0, fade - dt * 1.6f);
         gateGlow = mx(0, gateGlow - dt * 1.4f);
         call.t += dt;
@@ -1361,6 +1797,7 @@ struct Sim {
             to(tuckS, 0, 9);
             to(brakeS, 0, 12);
         }
+        to(fore, deep ? mx(-1, mn(1, in.lean)) : 0.f, 9);
         // a flip starts from a new press only: in the air, or just before the lip with the jump loaded. A key held from earlier does nothing
         auto sgn = [](float f) { return f > .5f ? 1 : f < -.5f ? -1 : 0; };
         const int tap = sgn(in.flip);
@@ -1369,6 +1806,12 @@ struct Sim {
             flipAsk = tap;
             flipAskT = 0;
         }
+        // on the snow the same buttons are elbows: left and right
+        bargeT += dt;
+        besideT += dt;
+        barging = topples && !rival && phase == RIDE && tap && tap != sgn(prevFlip) && !air && !in.jump && !prevJump && grind < 0 && tumbleT <= 0 && bargeT > BARGE_WAIT;
+        if (barging)
+            barge = tap, bargeT = 0;
         prevFlip = raw.flip;
         V3 a = p;
         railWait = mx(0, railWait - dt);
@@ -1395,10 +1838,10 @@ struct Sim {
         offLine = side > 11;
         if (phase == RIDE) {
             if (side > (play == PLAY_FREE ? 60 : 34))
-                respawn();
+                recover();
             stuckT = spd < 1.2f && !in.brake ? stuckT + dt : 0;
             if (stuckT > 2.5f)
-                respawn();
+                recover();
         }
         prevJump = in.jump;
         pose(dt);
@@ -1407,12 +1850,14 @@ struct Sim {
 };
 
 // A sensible rider: reads the gates, keeps off the timber, pops the lips. Drives the self-test, the proofs and the benchmark.
-// lane shifts his line across the run, metres.
-static Input autopilot(const Sim& s, bool tricks, float lane = 0) {
+// lane shifts his line across the run, metres; flips lets him turn over where there is the air for it, which is what gold asks of a player.
+static Input autopilot(const Sim& s, bool tricks, float lane = 0, bool flips = false) {
     Input in;
     const World& W = *s.W;
     if (s.phase != RIDE)
         return in;
+    // the machine uses its meter on the straight, except when the run it is setting is a score to be matched
+    const bool spends = s.deep && s.rival && (s.style || s.contest()) && !s.air && s.grind < 0 && s.boost > .2f;
     float look = 9 + s.spd * .55f, z = s.p.z + look, tx = W.lineX(z), push = 0;
     if (lane != 0)
         tx += lane * sat((mx(4.f, W.hw(z)) - 2.5f) / 5);
@@ -1422,6 +1867,14 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0) {
             g++;
         look = mx(5.f, W.poles[g].z - s.p.z);
         tx = W.poles[g].x;
+    }
+    // with deep a gate missed costs time, so go at the next one itself once it is close, and do not cut the corner past it
+    if (s.deep && s.contest() && s.nextGate < NGATE) {
+        const float dz = W.gates[s.nextGate].z - s.p.z;
+        if (dz > 3 && dz < look) {
+            look = mx(8.f, dz);
+            tx = W.gates[s.nextGate].x + lane * .2f;
+        }
     }
     int b = (int)((s.p.z + 60) / 8);
     V3 h = headOf(s.dir), r = rightOf(s.dir);
@@ -1443,7 +1896,7 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0) {
             const float left = s.est - s.airT, goal = s.est > 1.3f ? 2 * PI : PI;
             if (tricks && s.big && std::fabs(s.spin) < goal - 1.2f && left > .35f)
                 in.steer = dx < 0 ? 1.f : -1.f;
-            in.jump = tricks && s.big && left > .45f && s.airT > .2f;
+            in.jump = tricks && s.big && left > .45f && s.airT > .2f && (!s.deep || s.estimate(s.p, s.v) > .3f);
             return in;
         }
         if (std::fabs(dx) < q->flat + 1.2f) {
@@ -1464,9 +1917,32 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0) {
             }
         }
     }
+    // the worn line is slick: the best riding (flips) aims at the next gate itself once it is close, not at the line beyond it
+    if (flips && W.rough.on() && s.play != PLAY_SLALOM && s.nextGate < NGATE) {
+        const float dz = W.gates[s.nextGate].z - s.p.z;
+        if (dz > 6 && dz < look) {
+            look = dz;
+            tx = W.gates[s.nextGate].x;
+        }
+    }
+    // round the next patch of bumps, once the gate before it is made; a careless rider sometimes does not bother
+    if (s.play != PLAY_SLALOM && !s.air)
+        if (const Rough::Patch* q = W.rough.ahead(s.p.z + 5, 45)) {
+            const bool first = s.nextGate < NGATE && W.gates[s.nextGate].z < q->z0 &&
+                               std::fabs(W.gates[s.nextGate].x - W.xc(W.gates[s.nextGate].z) - q->clean) > 3.4f,
+                       blunder = u01(hash2((int)q->seed, (int)s.style, 77u)) < s.careless;
+            const float at = mx(s.p.z + mn(look, 14.f), q->z0 + 3), d = tx - W.xc(s.p.z + look);
+            if (!first && !blunder && d > q->d0 - 2 && d < q->d1 + 2) {
+                look = mx(5.f, at - s.p.z);
+                tx = W.xc(at) + q->clean;
+            }
+        }
     float want = std::atan2(tx - s.p.x, look);
     in.steer = mx(-1, mn(1, wrapA(want - s.yaw) * 3.2f + push * 1.1f));
-    in.up = std::fabs(in.steer) < .35f && s.spd < 24;
+    in.up = std::fabs(in.steer) < .35f && (s.spd < 24 || (s.deep && (s.shove > 0 || s.boosting))); // stays low to make the most of a push
+    if (s.lumpy > .3f && s.careless == 0) // caught on them after all: stands up out of the tuck
+        in.up = 0;
+    in.boost = spends && std::fabs(in.steer) < .3f;
     if (!s.air) {
         float lip = 1e9f;
         for (auto& d : DROPS)
@@ -1483,12 +1959,30 @@ static Input autopilot(const Sim& s, bool tricks, float lane = 0) {
         }
         if (lip < 7)
             in.steer *= .4f;
+        if (s.deep && s.rival && s.style && std::fabs(in.steer) < .25f) // the pace-setter the medals come from has no style // now and then one takes a lip switch, for show, and turns back after
+            in.stance = !s.sw ? lip > 20 && lip < 45 && hashu((uint)((s.p.z + lip) / 8) * 31u + s.style) % 7 == 0
+                              : s.stanceSet && lip > 60 && s.groundT > 1;
+        if (s.deep && lip >= 13 && std::fabs(in.steer) < .15f) // back in the soft, a little forward on the firm
+            in.lean = s.softness() > .6f ? -.5f : s.contest() ? .55f : s.spd < 22 ? .4f : 0.f; // hard over only when it is time that counts
     } else {
         in.steer = 0;
+        if (s.deep) { // weight for what is below
+            float gx, gz;
+            s.W->grad(s.p.x, s.p.z, .6f, gx, gz);
+            in.lean = mx(-.55f, mn(.55f, (-(gx * std::sin(s.dir) + gz * std::cos(s.dir)) - .35f) * 2.5f));
+        }
         if (tricks && s.big) {
             float left = s.est - s.airT;
-            in.jump = left > .45f && s.est > .9f;
+            in.jump = left > .45f && s.est > .9f && (!s.deep || s.estimate(s.p, s.v) > .3f); // let go by what is left to fall now, not by the guess made at the lip
             float goal = s.est > 1.95f ? 4 * PI : s.est > 1.15f ? 2 * PI : 0;
+            if (flips && in.jump)
+                in.up = in.brake = 1; // a method, boned
+            if (flips && s.est > 1.1f) { // over once, and again where it fits, spinning less
+                goal = s.est > 1.6f ? 2 * PI : 0;
+                const bool again = s.est > 2.f && s.airT > .70f && s.airT < .74f;
+                if ((s.airT > .04f && s.airT < .08f) || again)
+                    in.flip = -1;
+            }
             if (std::fabs(s.spin) < goal - 1.35f && left > .35f)
                 in.steer = s.nextGate & 1 ? 1.f : -1.f;
         }

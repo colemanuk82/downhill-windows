@@ -185,6 +185,14 @@ static Fr boardFr(const Body& b, float t) {
 
 static void buildRider(const Body& body, float t, Rig& R) {
     Body b = body;
+    // goofy is the same rider in a mirror laid along the way he is going: build him back to front, then turn the picture over
+    const bool mirror = body.mirror > .5f;
+    const V3 side = rightOf(body.yaw);
+    auto flipped = [&](V3 v) { return v - side * (2 * dot(v, side)); };
+    if (mirror) {
+        b.lean = -b.lean, b.spin = -b.spin, b.drift = -b.drift, b.ant = -b.ant, b.whip = -b.whip, b.cork = -b.cork;
+        b.n = flipped(b.n), b.v = flipped(b.v);
+    }
     b.p.y -= b.sink; // the board rides in the powder, not on it
     R.P.clear();
     Fr B = boardFr(b, t);
@@ -196,6 +204,13 @@ static void buildRider(const Body& body, float t, Rig& R) {
     float lean = mx(-1, mn(1, b.lean / .8f)), toe = mx(0, lean), heel = mx(0, -lean),
           low = sat((.66f - b.stance) / .22f), grab = b.grab, trick = mx(grab, b.trick * .30f),
           tweak = b.trick * (1 - grab) * .60f, land = b.land, idle = sat(1 - b.speed / 2), tk = b.tuck * (1 - b.trick);
+    // past the line: arms up, unless it was a run to forget. All of this is the picture only
+    const float home = ss(Z_FINISH + 1, Z_FINISH + 9, b.p.z) * (1 - b.air) * (1 - trick);
+    const float slump = b.hold < -.5f ? home : 0, joy = b.hold < -.5f ? 0 : home;
+    const float gate = idle * (1 - ss(3, 6, b.p.z)); // waiting on the start line
+    // riding easy he stands up and shows the board; a tuck, a loaded jump, a landing or a hard edge takes him down
+    const float easy = (1 - b.tuck) * (1 - b.air) * (1 - sat(b.load * 1.6f)) * (1 - sat(land * 3)) * (1 - .55f * sat(std::fabs(lean))) *
+                       (1 - .4f * b.brake) * (1 - idle) * (1 - b.trick);
     float sway = .5f * gn(t * 1.3f, 1.f, 210u), sway2 = .5f * gn(t * 1.7f, 5.f, 211u),
           jit = .25f * gn(t * 6.0f, 2.f, 212u) * sat(b.speed / 8), ant = b.ant, lag = lean;
     float aH = mx(0, -ant), aT = mx(0, ant), lH = ss(.05f, .80f, -lag), lT = ss(.05f, .80f, lag), wind = b.load * .9f,
@@ -203,13 +218,14 @@ static void buildRider(const Body& body, float t, Rig& R) {
 
     float off = -.10f + (b.lean > 0 ? .13f : .085f) * mx(-1, mn(1, b.lean * 1.4f));
     off *= 1 - .4f * idle;
-    V3 hip = b.p + axis * mx(.36f, b.stance) + rightOf(b.yaw + b.spin + b.drift) * off - hd * .035f;
+    const float up = .12f * easy + .022f * gate * std::fabs(std::sin(t * 2.6f)) * sat(2 * gn(t * .5f, 8.f, 216u) + .5f) - .06f * slump + .06f * joy;
+    V3 hip = b.p + axis * mx(.36f, mn(.76f, b.stance + up)) + rightOf(b.yaw + b.spin + b.drift) * off - hd * .035f;
     hip = hip - B.f * (.045f * idle); // at rest the weight settles on the back foot
     if (b.trick * b.air > 0)
         hip = hip + (B.o - b.p) * .35f;
     // torso: sideways stance wound open towards the nose, folded at the waist over bent knees
     V3 cu = norm(axis + B.r * ((.34f + .16f * low + .20f * land - .16f * toe - .26f * heel) * (1 - .55f * idle)) +
-                 hd * ((.40f + .18f * low + .25f * land + .12f * heel) * (1 - .7f * idle)) + rt * (.14f * ant) +
+                 hd * ((.40f + .18f * low + .25f * land + .12f * heel - .16f * easy) * (1 - .7f * idle)) + rt * (.14f * ant) +
                  B.f * (.05f + .08f * sway + .08f * heel + .15f * toe) + (hd * .55f + B.r * .15f) * tk +
                  axis * (.55f * b.brake));
     V3 cf = B.r * (.62f + .30f * aT - .36f * aH) + hd * (.78f + .12f * aH) + rt * (.14f * sway2 - .30f * aH) -
@@ -219,10 +235,15 @@ static void buildRider(const Body& body, float t, Rig& R) {
     cf = mixv(cf, hd * .8f + rt * .6f, tweak * .7f);
     cu = norm(mixv(cu, norm(rt * hg.side + UP * hg.up + hd * hg.over), trick));
     cf = mixv(cf, hd * .84f - UP * (b.hold > 1.5f && b.hold < 2.5f ? .10f : .52f) + rt * .05f, trick);
+    // fore and aft: shoulders go out over the end he leans to, the way he is travelling even when riding switch
+    const float fore = b.fore * (std::cos(b.spin) < 0 ? -1.f : 1.f) * (1 - b.air * .5f);
+    cu = norm(cu + B.f * (.44f * fore));
     if (std::fabs(b.press) > .01f) // the weight goes over the end he stands on
         cu = norm(cu + B.f * (.42f * b.press) + UP * (.10f * std::fabs(b.press)));
+    cu = norm(mixv(cu, norm(UP * .55f + cf * .75f), .6f * slump));
+    cu = norm(mixv(cu, UP, .55f * joy));
     cf = norm(cf - cu * dot(cf, cu));
-    hip = hip + (rt * (hg.rear ? -.11f : .11f) - hd * .02f + UP * .08f) * trick + B.f * (.20f * b.press);
+    hip = hip + (rt * (hg.rear ? -.11f : .11f) - hd * .02f + UP * .08f) * trick + B.f * (.20f * b.press + .21f * fore);
     // a flip, posed upright and turned as a whole at the end: shoulders lead it, the chest folds on to the knees, then everything opens for the snow
     const float fk = b.ftuck * (1 - grab), wh = b.whip, fa = mx(b.ftuck, std::fabs(wh)),
                 fling = std::fabs(wh) * (1 - b.ftuck) * (1 - grab);
@@ -361,9 +382,38 @@ static void buildRider(const Body& body, float t, Rig& R) {
         lh = mixv(lh, mixv(knee[0], ank[0], .32f) + B.f * .10f + B.r * .10f, fk * .92f);
         rh = mixv(rh, mixv(knee[1], ank[1], .28f) - B.f * .10f + B.r * .10f, fk * .92f);
     }
+    // carving: the back arm goes out behind for balance on the toes, and reaches across toward the nose on the heels
+    const float carveT = sat(toe * 1.4f) * (1 - b.brake) * (1 - b.trick) * (1 - tk) * (1 - idle),
+                carveH = sat(heel * 1.4f) * (1 - b.brake) * (1 - b.trick) * (1 - tk) * (1 - idle);
+    rh = mixv(rh, chest - B.f * .50f - B.r * .12f + UP * .06f, .6f * carveT);
+    lh = mixv(lh, chest + B.f * .40f + B.r * .22f - UP * .30f, .4f * carveT);
+    rh = mixv(rh, chest + B.r * .46f - B.f * .14f - UP * .06f, .65f * carveH);
+    lh = mixv(lh, chest + B.f * .46f + B.r * .20f + UP * .04f, .4f * carveH);
+    if (gate > 0) { // shaking the arms out, rolling the shoulders
+        const float a = gn(t * .9f, 3.f, 217u), c = gn(t * 1.1f, 6.f, 218u);
+        lh = lh + (UP * (.10f * mx(0, a)) + cf * (.09f * std::sin(t * 4.2f) * sat(2 * a))) * gate;
+        rh = rh + (UP * (.12f * mx(0, c)) + cf * (.09f * std::sin(t * 3.7f) * sat(2 * c))) * gate;
+    }
+    if (joy > 0) {
+        const float pump = .06f * std::sin(t * 8);
+        lh = mixv(lh, chest - cr * .36f + UP * (.46f + pump) + cf * .06f, joy);
+        rh = mixv(rh, chest + cr * .36f + UP * (.46f - pump) + cf * .06f, joy);
+    }
+    if (slump > 0) {
+        lh = mixv(lh, chest - cr * .19f - UP * .52f + cf * .16f, slump);
+        rh = mixv(rh, chest + cr * .19f - UP * .52f + cf * .16f, slump);
+    }
     if (fl > 0) {
         lh = mixv(lh, chest - cr * .42f + cu * (.25f * std::sin(t * 17)) + cf * .15f, fl);
         rh = mixv(rh, chest + cr * .42f + cu * (.25f * std::cos(t * 15)) + cf * .15f, fl);
+    }
+    if (std::fabs(b.reach) > .01f) { // a shove: the arm on that side goes straight out, and the other back for balance
+        const V3 out = rt * (b.reach > 0 ? 1.f : -1.f);
+        const float k = std::fabs(b.reach);
+        const bool left = dot(lsh - rsh, out) > 0;
+        V3 &on = left ? lh : rh, &off = left ? rh : lh;
+        on = mixv(on, (left ? lsh : rsh) + out * .56f + hd * .10f, k);
+        off = mixv(off, chest - out * .40f - UP * .05f, k * .7f);
     }
     auto clearOf = [&](V3 H) {
         for (int it = 0; it < 2; it++)
@@ -424,6 +474,7 @@ static void buildRider(const Body& body, float t, Rig& R) {
         hu = norm(mixv(hu, norm(UP * .85f + go * (.45f * wh)), .8f * k));
         gz = norm(mixv(gz, go * .85f - UP * (.65f * wh), .85f * k));
     } // back: chin up, looking for the snow over the top. front: chin to chest
+    gz = norm(mixv(gz, norm(cf * .6f - UP * .8f), .8f * slump));
     gz = norm(gz + cf * mx(0, .15f - dot(gz, cf)));
     gz = norm(gz - hu * dot(gz, hu)); // a neck only turns so far
     V3 hc = neck + norm(cu + hu) * .105f + gz * .022f, hr = cross(hu, gz);
@@ -480,6 +531,13 @@ static void buildRider(const Body& body, float t, Rig& R) {
         R.turn(c, rightOf(b.yaw), 2 * PI * ss(0, .72f, b.tumble));
         R.turn(c, headOf(b.yaw), .7f * fl);
     }
+    if (mirror)
+        for (Prim& p : R.P) {
+            const V3 o = v3(p.o.x, p.o.y, p.o.z), at = o - side * (2 * dot(o - body.p, side));
+            p.o = f4(at, p.o.w);
+            for (F4* a : {&p.X, &p.Y, &p.Z})
+                *a = f4(flipped(v3(a->x, a->y, a->z)), a->w);
+        }
 }
 
 // ================================================================ the camera: another rider, a few metres back
@@ -492,6 +550,8 @@ struct CamRig {
     float yaw = 0, pitch = 0, roll = 0, fov = .76f, shake = 0, airS = 0, blendT = 0, turn = 0, flipA = 0, dodge = 0,
           ry = 0, rvy = 0;
     float lens = 1, back = 1, lift = 0, steady = 1; // the player's field of view, distance, height and shake; 1, 1, 0, 1 as designed
+    float lookX = 0, lookY = 0, lookA = 0, lookB = 0; // the right stick, and how far the lens has gone round him for it
+    float rush = 1; // how much of the sense of speed to give; less for a player who asked for calm
     bool ready = false;
     Cam out{};
     static Cam make(V3 p, float y, float pt, float r, float th) {
@@ -533,7 +593,8 @@ struct CamRig {
             vy = s.dir;
         const bool tube = W.pipeAt(b.p.x, b.p.z, 3) != nullptr; // in a pipe, look down it and let the rider swing across the picture
         toA(yaw, tube ? wrapA(vy - W.spineYaw(b.p.z)) * .34f + W.spineYaw(b.p.z) : vy * .92f + b.ant * .06f, tube ? 2.6f : 3.4f);
-        float dist = 3.25f + .35f * sp + .42f * airS + .45f * flipA;
+        const float fast = ss(13, 33, b.speed) * rush; // the faster, the wider, lower and closer
+        float dist = 3.25f + .35f * sp - .18f * fast + .42f * airS + .45f * flipA;
         if (s.phase == DONE)
             dist = lrp(dist, 4.1f, sat(s.doneT / 2));
         dist *= back;
@@ -542,7 +603,7 @@ struct CamRig {
         float gx, gz;
         W.grad(b.p.x, b.p.z, 2.5f, gx, gz);
         const float sl = lrp(gx * hd.x + gz * hd.z, -.40f, .5f), side = lrp(-.46f + .74f * turn, -.50f, airS);
-        V3 want = hd * -dist + rt * side + UP * (lrp(.88f - sl * dist, 1.35f, airS) + lift);
+        V3 want = hd * -dist + rt * side + UP * (lrp(.88f - .13f * fast - sl * dist, 1.35f, airS) + lift);
         { // ease round any trunk or rock the lens is about to meet
             const V3 q = b.p + want;
             const float reach = 2 + b.speed * .4f;
@@ -574,7 +635,7 @@ struct CamRig {
             ry += (b.p.y - ry) * (1 - std::exp(-14 * dt));
             ry = mx(b.p.y - .34f, mn(b.p.y + .34f, ry));
         }
-        want.y = mx(want.y, W.H(b.p.x + want.x, b.p.z + want.z) + .78f - ry);
+        want.y = mx(want.y, W.H(b.p.x + want.x, b.p.z + want.z) + .78f - .08f * fast - ry);
         const float k = snap ? 1 : 1 - std::exp(-dt * 7.5f), ky = snap ? 1 : 1 - std::exp(-dt * lrp(6.f, 4.f, airS));
         off.x += (want.x - off.x) * k;
         off.z += (want.z - off.z) * k;
@@ -589,7 +650,7 @@ struct CamRig {
         float ra = std::atan2(d.y, std::hypot(d.x, d.z)), aim = std::atan2(d.x, d.z);
         to(pitch, mx(-.46f, mn(.06f, ra + lrp(.145f, -.02f, airS))), 5.5f);
         to(roll, .48f * b.lean * (1 - b.brake) * sat(b.speed / 8), 5);
-        to(fov, .75f + .09f * sp * sp + .03f * b.tuck + .02f * airS, 2.5f);
+        to(fov, .75f + .06f * sp * sp + .14f * fast + .03f * b.tuck + .02f * airS, 2.5f);
         if (s.pulse.landing > shake)
             shake = s.pulse.landing;
         if (s.pulse.hit)
@@ -636,6 +697,20 @@ struct CamRig {
             const float h = mx(0, knee - std::fabs(safe - pt));
             float limited = mn(safe, pt) - h * h / (4 * knee);
             pt = lrp(pt, limited, q);
+        }
+        // looking round: the lens swings about the rider while the stick is held, and snaps home when it is let go
+        const bool held = std::fabs(lookX) + std::fabs(lookY) > .02f && s.phase == RIDE;
+        to(lookA, held ? lookX * PI : 0, held ? 9.f : 13.f);
+        to(lookB, held ? lookY : 0, held ? 9.f : 13.f);
+        if (std::fabs(lookA) + std::fabs(lookB) > .002f) {
+            const float ca = std::cos(lookA), sa = std::sin(lookA), e = sat(std::fabs(lookA) / 1.2f);
+            const V3 c = b.p + UP * .7f, d0 = p - c;
+            p = c + v3(d0.x * ca + d0.z * sa, d0.y + .35f * e - .9f * lookB, d0.z * ca - d0.x * sa);
+            p.y = mx(p.y, W.H(p.x, p.z) + .55f);
+            y += lookA;
+            const V3 dd = c + UP * .15f - p;
+            pt = lrp(pt, std::atan2(dd.y, std::hypot(dd.x, dd.z)) + .06f, e) + .42f * mx(0.f, lookB);
+            r *= 1 - e;
         }
         out = make(p, y, pt, r, th * lens);
     }

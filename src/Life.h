@@ -8,14 +8,16 @@
 enum LifeMesh {
     LM_STATIC, // lift towers, cables, stations and snow guns: world space, drawn by chunks
     LM_CHAIR0, LM_CHAIR1, LM_CHAIR2, LM_CHAIR3, LM_CHAIRFAR,
-    LM_SPECT, LM_BELL, LM_PATROL, LM_PHOTO, LM_SKIER,
+    LM_SPECT, LM_WAVE, LM_CLAP, LM_BELL, LM_PHONE, LM_FLAGFAN, LM_FAN, // six close up, one for all of them far off
+    LM_PATROL, LM_PHOTO, LM_SKIER,
+    LM_LAMPOFF, LM_LAMPRED, LM_LAMPGREEN, LM_WAND, LM_SEG, LM_CONFETTI,
     LM_HARE, LM_FOX, LM_CHAMOIS, LM_IBEX,
     LM_BIRD, LM_EAGLE,
     LM_GROOMER, LM_HELI, LM_GLIDER, LM_BALLOON,
     LM_N
 };
 // how a vertex moves about its pivot: lifeV in Shaders.metal
-enum { LA_NONE, LA_WING, LA_TIP, LA_LEG_A, LA_LEG_B, LA_HEAD, LA_ARM, LA_ROTOR, LA_TAILROTOR };
+enum { LA_NONE, LA_WING, LA_TIP, LA_LEG_A, LA_LEG_B, LA_HEAD, LA_ARM, LA_ROTOR, LA_TAILROTOR, LA_SIDE };
 struct LifePose {
     V3 p;
     float yaw, pitch, roll, phase, amp, pose;
@@ -52,6 +54,8 @@ struct Life {
         int mesh;
         float cheer = 0, turn = 0;
         LifePose was{};
+        float size = 1;
+        bool fin = false; // part of the crowd at the finish
     };
     struct Skier { // carving slowly down a clear strip beside the run, then resting at the foot of it
         float z0, z1, side, off, seed, z;
@@ -83,6 +87,14 @@ struct Life {
     std::vector<Groomer> groomers;
     std::vector<V3> guns, chimneys, ridges;
     float valley = -1, windy = 0;
+    // ---- the start and finish. Set by the race and the player's Sim; -1: nothing to show
+    float countdown = -1; // seconds to a race start, as Field::count
+    float finishTime = -1; // the player's time on the board
+    int medal = 0;         // 1..3: the confetti goes up once the line is crossed
+    std::vector<V3> lampAt; // tops of the two start posts
+    V3 boardAt{};
+    double partyAt = -1e9, goAt = -1e9;
+    float wandOpen = 0;
     bool forested = true;
     Mesh mesh[LM_N];
     std::vector<LifeChunk> chunks;
@@ -115,6 +127,7 @@ struct Life {
         return mixv(loop[i - 1], loop[i], u);
     }
     template <class Seen> void update(const World& W, V3 eye, V3 right, V3 player, float speed, double now, Seen seen);
+    template <class Put> void stage(const World& W, V3 player, float speed, double now, float dt, bool past, Put put);
 };
 
 // ---------------------------------------------------------------- the lift line
@@ -231,6 +244,7 @@ struct LifeB { // small shapes, each able to hang from a pivot
     void ball(V3 c, float r, int col) {
         tube(m, {c - UP * r, c - UP * (r * .6f), c, c + UP * (r * .6f), c + UP * r}, {r * .15f, r * .8f, r, r * .8f, r * .15f}, 7, mat, paint(col), 0, 1);
     }
+    void drum(V3 a, V3 b, float r, int sides, int col); // a rod with its ends closed
     void tri(V3 a, V3 b, V3 c, int col) {
         const V3 n = norm(cross(b - a, c - a));
         const uint32_t i = vtx(m, a, n, mat, paint(col), 1), j = vtx(m, b, n, mat, paint(col), 1), k = vtx(m, c, n, mat, paint(col), 1);
@@ -246,8 +260,18 @@ struct LifeB { // small shapes, each able to hang from a pivot
         mark = m.v.size();
     }
 };
+inline void LifeB::drum(V3 a, V3 b, float r, int sides, int col) {
+    rod(a, b, r, r, sides, col);
+    const V3 d = norm(b - a), u = norm(cross(d, std::fabs(d.y) > .9f ? v3(1, 0, 0) : v3(0, 1, 0))), w = cross(d, u);
+    for (int i = 0; i < sides; i++) {
+        const float p = 2 * PI * i / sides, q = 2 * PI * (i + 1) / sides;
+        const V3 x = u * (std::cos(p) * r) + w * (std::sin(p) * r), y = u * (std::cos(q) * r) + w * (std::sin(q) * r);
+        tri(a, a + y, a + x, col);
+        tri(b, b + x, b + y, col);
+    }
+}
 // colours past PT_NETPOST, then codes that lifeV swaps for a colour picked by each instance's seed
-enum { PT_BROWN = 18, PT_DARKFUR, PT_CREAM, PT_RUSSET, PT_RAVEN, PT_BEACON, PT_LAMP, PT_REDLAMP, PT_STEEL };
+enum { PT_BROWN = 18, PT_DARKFUR, PT_CREAM, PT_RUSSET, PT_RAVEN, PT_BEACON, PT_LAMP, PT_REDLAMP, PT_STEEL, PT_STRAW, PT_GREENLAMP, PT_PLOUGH, PT_STARTRED };
 enum { PT_COAT = 200, PT_TROUSER = 210, PT_GEAR = 220 };
 
 static void chairMesh(Mesh& m, int riders, bool far) {
@@ -296,7 +320,118 @@ static void chairMesh(Mesh& m, int riders, bool far) {
             b.box(v3(x, -3.50f, .52f), v3(.72f, 0, .2f), v3(0, .016f, 0), v3(-.04f, 0, .145f), gear); // a board, hung across
     }
 }
-// someone standing, facing +z. kind 0 watching, 1 with a cowbell, 2 patroller, 3 photographer crouched, 4 skier
+// a spectator, facing +z. v: 0 cheering, 1 waving, 2 clapping, 3 cowbell, 4 filming, 5 a little flag. v < 0: the far-off one
+static void fanMesh(Mesh& m, int v) {
+    LifeB b{m};
+    const bool far = v < 0;
+    const int coat = PT_COAT, legs = PT_TROUSER, hat = PT_GEAR, scarf = PT_GEAR + 1;
+    const float hip = .84f, sh = 1.36f, hy = 1.62f;
+    for (int s = -1; s <= 1; s += 2) {
+        b.rod(v3(s * .13f, .05f, 0), v3(s * .095f, hip, 0), far ? .09f : .072f, .098f, far ? 3 : 6, legs);
+        if (!far)
+            b.cube(s * .132f, .065f, .035f, .068f, .068f, .12f, PT_BLACK); // boots
+    }
+    if (far) {
+        b.body({v3(0, hip - .06f, 0), v3(0, 1.14f, 0), v3(0, sh + .08f, 0)}, {.19f, .23f, .11f}, 5, coat);
+        b.body({v3(0, hy - .12f, 0), v3(0, hy, 0), v3(0, hy + .03f, 0)}, {.07f, .12f, .12f}, 4, PT_SKIN);
+        b.body({v3(0, hy + .03f, 0), v3(0, hy + .17f, 0)}, {.13f, .03f}, 4, hat);
+    } else { // hips, a waist and shoulders wider than it is deep
+        b.body({v3(0, hip - .10f, 0), v3(0, hip + .02f, 0), v3(0, 1.04f, .01f)}, {.12f, .19f, .165f}, 8, legs);
+        b.body({v3(0, .93f, .01f), v3(0, 1.02f, .01f), v3(0, 1.24f, .02f), v3(0, sh + .02f, .02f), v3(0, sh + .13f, .02f)},
+               {.19f, .185f, .215f, .205f, .055f}, 9, coat);
+        for (int s = -1; s <= 1; s += 2)
+            b.ball(v3(s * .17f, sh - .02f, .01f), .095f, coat); // the shoulders
+        b.rod(v3(0, sh + .08f, .015f), v3(0, hy - .06f, .02f), .055f, .05f, 6, PT_SKIN);
+        b.ball(v3(0, hy, .025f), .112f, PT_SKIN);
+        for (int s = -1; s <= 1; s += 2)
+            b.cube(s * .04f, hy + .012f, .134f, .016f, .012f, .006f, PT_BLACK); // eyes
+        const int head = v < 0 ? 0 : v % 5;
+        if (head == 0) { // a beanie with its bobble
+            b.body({v3(0, hy + .045f, .015f), v3(0, hy + .11f, .01f), v3(0, hy + .165f, 0)}, {.122f, .10f, .025f}, 9, hat);
+            b.ball(v3(0, hy + .20f, 0), .042f, PT_WHITE);
+        } else if (head == 1) { // hood up
+            b.body({v3(0, sh + .10f, -.06f), v3(0, hy - .03f, -.05f), v3(0, hy + .07f, -.035f), v3(0, hy + .15f, -.01f)}, {.10f, .145f, .14f, .045f}, 9, coat);
+            b.cube(0, hy + .098f, .07f, .08f, .02f, .05f, PT_WHITE); // its fur edge
+        } else if (head == 2) { // ear flaps
+            b.body({v3(0, hy + .05f, .015f), v3(0, hy + .11f, .015f), v3(0, hy + .13f, .01f)}, {.13f, .11f, .02f}, 9, hat);
+            for (int s = -1; s <= 1; s += 2)
+                b.cube(s * .112f, hy - .005f, .005f, .02f, .065f, .055f, hat);
+            b.cube(0, hy + .075f, .12f, .075f, .026f, .018f, PT_CREAM);
+        } else if (head == 3) { // long hair and a headband
+            b.body({v3(0, hy - .14f, -.07f), v3(0, hy - .02f, -.05f), v3(0, hy + .08f, -.01f), v3(0, hy + .13f, .005f)}, {.06f, .12f, .122f, .045f}, 8, PT_BROWN);
+            b.body({v3(0, hy + .045f, .022f), v3(0, hy + .08f, .02f)}, {.118f, .112f}, 9, hat);
+        } else { // a helmet and goggles
+            b.body({v3(0, hy + .03f, .01f), v3(0, hy + .10f, .005f), v3(0, hy + .155f, 0)}, {.133f, .11f, .03f}, 9, hat);
+            b.cube(0, hy + .015f, .13f, .09f, .03f, .014f, PT_SLATE);
+        }
+        if (v % 3 != 1) { // a scarf, one end hanging
+            b.body({v3(0, sh + .075f, .025f), v3(0, sh + .145f, .025f)}, {.098f, .074f}, 8, scarf);
+            b.cube(.055f, sh - .05f, .215f, .035f, .14f, .014f, scarf);
+        }
+    }
+    for (int s = -1; s <= 1; s += 2) {
+        const V3 top = v3(s * .21f, sh, .01f);
+        const bool one = s > 0 && (v == 1 || v == 3 || v == 5);
+        V3 el = v3(s * .28f, sh - .28f, .02f), hand = v3(s * .30f, sh - .54f, .07f);
+        if (v == 2) // hands together in front
+            el = v3(s * .27f, sh - .24f, .14f), hand = v3(s * .075f, sh - .13f, .38f);
+        else if (v == 4) // holding a phone up
+            el = v3(s * .30f, sh - .12f, .24f), hand = v3(s * .085f, sh + .17f, .34f);
+        else if (v == 3 && one)
+            el = v3(s * .32f, sh - .16f, .14f), hand = v3(s * .30f, sh + .06f, .34f);
+        b.begin();
+        b.body({top, el, hand}, {far ? .08f : .082f, far ? .065f : .062f, .042f}, far ? 3 : 6, coat);
+        if (!far) {
+            const V3 d = norm(hand - el);
+            b.body({hand, hand + d * .05f, hand + d * .10f}, {.042f, .052f, .02f}, 6, PT_BLACK); // mitts
+        }
+        if (v == 3 && one) {
+            b.rod(hand - UP * .02f, hand - UP * .22f, .038f, .095f, 8, PT_NETPOST);
+            b.cube(hand.x, hand.y - .24f, hand.z, .02f, .025f, .02f, PT_SLATE);
+        }
+        if (v == 5 && one) {
+            const V3 tip = hand - UP * .62f; // hangs from the hand at rest: flies over the head when the arm goes up
+            b.rod(hand + UP * .08f, tip, .012f, .012f, 4, PT_SLATE);
+            b.cube(hand.x + .17f, tip.y + .09f, hand.z, .17f, .09f, .006f, PT_GEAR + 2);
+            b.cube(hand.x + .17f, tip.y + .09f, hand.z, .175f, .028f, .009f, PT_WHITE);
+        }
+        // the arms of the one far off all move; on the others only the ones doing something
+        if (far || v == 0 || v == 2 || v == 4 || one)
+            b.end(LA_SIDE, sh, .01f);
+        else
+            b.end(LA_NONE, 0);
+    }
+    if (v == 4) {
+        b.begin();
+        b.cube(0, sh + .20f, .37f, .08f, .045f, .008f, PT_BLACK);
+        b.cube(0, sh + .20f, .36f, .07f, .036f, .004f, PT_LAMP); // the screen, toward its owner
+        b.end(LA_NONE, 0);
+    }
+}
+// start lights, the wand, a bar of the timing board and a cloud of confetti
+static void stageMeshes(Life& L) {
+    for (int k = 0; k < 3; k++) {
+        LifeB b{L.mesh[LM_LAMPOFF + k]};
+        b.drum(v3(0, 0, -.07f), v3(0, 0, .05f), .11f, 10, PT_BLACK);
+        b.drum(v3(0, 0, -.095f), v3(0, 0, -.07f), .092f, 10, k == 0 ? (int)PT_SLATE : k == 1 ? (int)PT_STARTRED : (int)PT_GREENLAMP);
+    }
+    LifeB w{L.mesh[LM_WAND]}; // hinged at x = 0, reaching to +x
+    w.rod(v3(0, -.55f, 0), v3(0, .07f, 0), .035f, .03f, 6, PT_SLATE); // its post
+    w.rod(v3(0, 0, 0), v3(1.1f, 0, 0), .018f, .018f, 5, PT_RED);
+    for (float x = .25f; x < 1.05f; x += .34f)
+        w.rod(v3(x, 0, 0), v3(x + .17f, 0, 0), .022f, .022f, 5, PT_WHITE);
+    LifeB g{L.mesh[LM_SEG]};
+    g.cube(0, 0, 0, .15f, .035f, .012f, PT_LAMP);
+    LifeB c{L.mesh[LM_CONFETTI]};
+    Rng R{5150};
+    for (int i = 0; i < 70; i++) {
+        const V3 p = v3(R.r(-2.2f, 2.2f), R.r(-1.6f, 1.6f), R.r(-2.2f, 2.2f));
+        const V3 a = norm(v3(R.r(-1, 1), R.r(-1, 1), R.r(-1, 1))) * .085f, q = norm(cross(a, v3(R.r(-1, 1), 1, R.r(-1, 1)))) * .055f;
+        c.tri(p - a, p + q, p + a, PT_GEAR + i % 8);
+        c.tri(p - a, p + a, p - q, PT_GEAR + i % 8);
+    }
+}
+// someone standing, facing +z. kind 2 patroller, 1 with a cowbell, 2 patroller, 3 photographer crouched, 4 skier
 static void personMesh(Mesh& m, int kind) {
     LifeB b{m};
     const bool crouch = kind == 3, ski = kind == 4;
@@ -341,8 +476,6 @@ static void personMesh(Mesh& m, int kind) {
             b.rod(hand + UP * .05f, v3(s * .50f, .05f, -.18f), .012f, .010f, 4, PT_METAL);
             b.cube(s * .50f, .09f, -.17f, .05f, .006f, .05f, PT_BLACK);
         }
-        if (kind == 1 && s > 0)
-            b.rod(hand - UP * .03f, hand - UP * .24f, .04f, .095f, 7, PT_NETPOST), b.cube(hand.x, hand.y - .01f, hand.z, .03f, .05f, .015f, PT_RED);
         if (kind < 3)
             b.end(LA_ARM, sh, lean);
         else
@@ -568,6 +701,8 @@ static void staticMesh(Life& L) {
             for (float y = 1.0f; y < L.towerH[(size_t)i] - 1; y += .55f) // the ladder
                 b.box(foot + UP * y - f * .5f, x * .18f, UP * .02f, f * .02f, PT_SLATE);
             b.box(foot + UP * 2.3f - f * .46f, x * .28f, UP * .2f, f * .02f, PT_YELLOW);
+            b.rod(foot - UP * .2f, foot + UP * 1.75f, .62f, .58f, 12, PT_BLUE); // the crash pad
+            b.rod(foot + UP * .75f, foot + UP * .95f, .635f, .63f, 12, PT_WHITE);
         }
         const V3 mid = (head(i) + head(i + 1)) * .5f;
         chunk(from, mid - UP * 5, len(head(i + 1) - head(i)) * .5f + 12);
@@ -584,14 +719,46 @@ static void staticMesh(Life& L) {
             b.rod(v3(p.x, g.y - 2.5f, p.z), v3(p.x, top.y + 1.0f, p.z), .2f, .2f, 8, PT_SLATE);
             b.rod(v3(p.x, top.y + 1.0f, p.z), top + x * (sx * 4.0f) - out * 1.5f + UP * 1.0f, .14f, .14f, 6, PT_SLATE);
         }
-        b.box(top + out * .6f + UP * 1.55f, x * 4.4f, UP * .55f, out * 3.4f, PT_RED);
-        b.box(top + out * .6f + UP * 1.35f, x * 4.42f, UP * .09f, out * 3.42f, PT_WHITE);
-        b.box(top + out * .6f + UP * 2.28f, x * 4.55f, UP * .18f, out * 3.55f, PT_WHITE); // snow on the roof
-        const V3 hut = g + x * 6.6f + out * 1.0f;                                         // the liftie's hut
+        // the canopy: a housing over the wheel, a band of windows and a snow-loaded pitched roof
+        const V3 mid = top + out * .6f;
+        auto roof = [&](V3 c, float hw, float hd, float rise, int under) { // gables to +-out, eaves along out
+            const V3 ridge = c + UP * rise, o = out * hd, w = x * hw;
+            for (int s = -1; s <= 1; s += 2) {
+                const V3 e = c + w * (float)s;
+                b.tri(e - o, e + o, ridge + o, PT_PLOUGH);
+                b.tri(e - o, ridge + o, ridge - o, PT_PLOUGH);
+                b.box((e + ridge) * .5f - UP * .09f, x * (hw * .5f) - UP * (s * rise * .5f), UP * .06f, o, under);
+                b.tri(c - w + o * (float)s, c + w + o * (float)s, ridge + o * (float)s, under);
+            }
+        };
+        b.box(mid + UP * 1.5f, x * 4.4f, UP * .55f, out * 3.4f, PT_RED);
+        b.box(mid + UP * 1.02f, x * 4.42f, UP * .07f, out * 3.42f, PT_WHITE);
+        for (int k = -3; k <= 3; k++)
+            for (int s = -1; s <= 1; s += 2) {
+                b.box(mid + UP * 1.6f + x * (k * 1.15f) + out * (s * 3.42f), x * .42f, UP * .24f, out * .02f, PT_NAVY);
+                if (std::abs(k) < 3)
+                    b.box(mid + UP * 1.6f + out * (k * 1.0f) + x * (s * 4.42f), x * .02f, UP * .24f, out * .36f, PT_NAVY);
+            }
+        roof(mid + UP * 2.1f, 4.75f, 3.7f, 1.25f, PT_RED);
+        b.drum(top + UP * .5f, top + UP * 1.0f, 2.8f, 20, PT_SLATE); // the bull wheel's housing
+        const V3 hut = g + x * 6.6f + out * 1.0f;                         // the liftie's hut
         b.box(hut + UP * .6f, x * 1.3f, UP * 1.8f, out * 1.5f, PT_TAN);
-        b.box(hut + UP * 2.55f, x * 1.6f, UP * .16f, out * 1.8f, PT_WHITE);
-        b.box(hut + UP * .35f - out * 1.52f, x * .42f, UP * 1.0f, out * .03f, PT_SLATE); // its door
-        b.box(hut + UP * 1.4f - x * 1.32f, x * .03f, UP * .42f, out * .7f, PT_LAMP);
+        for (float y = -.9f; y < 2.3f; y += .42f) // boards
+            b.box(hut + UP * y, x * 1.31f, UP * .015f, out * 1.51f, PT_BROWN);
+        roof(hut + UP * 2.4f, 1.65f, 1.85f, .9f, PT_BROWN);
+        b.rod(hut + x * .8f + UP * 2.6f, hut + x * .8f + UP * 3.55f, .13f, .13f, 7, PT_SLATE);
+        b.box(hut + UP * .35f - out * 1.52f - x * .55f, x * .44f, UP * 1.0f, out * .03f, PT_DARKFUR); // its door
+        b.box(hut + UP * .35f - out * 1.56f - x * .27f, x * .03f, UP * .08f, out * .03f, PT_METAL);
+        for (int face = 0; face < 4; face++) { // windows: one beside the door and one on each other wall
+            const V3 c = face == 0 ? hut + UP * 1.05f - out * 1.53f + x * .55f : face == 2 ? hut + UP * 1.05f + out * 1.53f
+                                                                                        : hut + UP * 1.0f + x * (face == 1 ? -1.33f : 1.33f);
+            const V3 a = face == 0 ? x * .48f : face == 2 ? x * .7f : out * .62f;
+            const V3 n = face == 0 ? out * -.015f : face == 2 ? out * .015f : x * (face == 1 ? -.015f : .015f);
+            b.box(c, a, UP * .45f, n, PT_CREAM);
+            b.box(c + n * 1.5f, a * .86f, UP * .37f, n, face ? (int)PT_LAMP : (int)PT_NAVY);
+            b.box(c + n * 3, a * .04f, UP * .37f, n * .6f, PT_CREAM);
+            b.box(c - UP * .48f + n * 3, a * 1.1f, UP * .05f, n * 5, PT_PLOUGH);
+        }
         chunk(from, top, 12);
     }
     for (size_t i = 0; i < L.guns.size(); i++) { // snow guns: a leaning lance on a splayed foot
@@ -600,11 +767,17 @@ static void staticMesh(Life& L) {
         for (int k = 0; k < 3; k++)
             b.rod(g + v3(std::cos(k * 2.09f) * .7f, -.1f, std::sin(k * 2.09f) * .7f), g + UP * .9f, .05f, .05f, 5, PT_SLATE);
         b.rod(g + UP * .8f, nozzle, .09f, .09f, 6, PT_STEEL);
+        b.rod(g - UP * .1f, g + UP * 1.5f, .26f, .24f, 9, PT_ORANGE); // padded
         b.box(nozzle, v3(.36f, 0, 0), v3(0, .36f, 0), v3(0, 0, .28f), PT_YELLOW);
         b.box(nozzle, v3(.28f, 0, 0), v3(0, .28f, 0), v3(0, 0, .30f), PT_BLACK);
         chunk(from, g + UP, 3);
     }
 }
+
+static int fanPick(float q) { // more arms in the air than anything, a few of everything else
+    return q < .30f ? LM_SPECT : q < .48f ? LM_WAVE : q < .66f ? LM_CLAP : q < .76f ? LM_BELL : q < .88f ? LM_PHONE : LM_FLAGFAN;
+}
+#include "Dressing.h"
 
 // ---------------------------------------------------------------- planning
 static void planLife(World& W) {
@@ -626,7 +799,7 @@ static void planLife(World& W) {
     };
     auto person = [&](float x, float z, float yaw, int m) {
         if (free(x, z, 1.1f))
-            L.people.push_back({ground(x, z), yaw, R(), m});
+            L.people.push_back({ground(x, z) - UP * .05f, yaw, R(), m});
     };
     // ---- watchers behind the nets, and someone from the patrol
     int patrols = 0;
@@ -635,7 +808,7 @@ static void planLife(World& W) {
             const int n = R() < .5f ? 2 : 3;
             for (int k = 0; k < n; k++) {
                 const float x = net.p[i].x + net.side * R.r(1.1f, 1.9f), z = net.p[i].z + (k - 1) * .75f + R.r(-.15f, .15f);
-                person(x, z, std::atan2(-net.side, -R.r(.2f, .9f)), R() < .3f ? LM_BELL : LM_SPECT);
+                person(x, z, std::atan2(-net.side, -R.r(.2f, .9f)), fanPick(R()));
             }
         }
         if (patrols < 3 && net.p.size() > 2 && (patrols++, true))
@@ -652,7 +825,7 @@ static void planLife(World& W) {
         const float x = W.xc(z) + side * (W.hw(z) + R.r(1.8f, 3.2f));
         const int n = R() < .5f ? 2 : 3;
         for (int q = 0; q < n; q++)
-            person(x + side * R.r(0, .5f), z + (q - 1) * .8f, std::atan2(-side, -.7f), R() < .35f ? LM_BELL : LM_SPECT);
+            person(x + side * R.r(0, .5f), z + (q - 1) * .8f, std::atan2(-side, -.7f), fanPick(R()));
     }
     { // the photographer crouches by the biggest jump, or the first drop
         const float kz = big >= 0 ? KICKS[(size_t)big].z + 9 : DROPS.empty() ? zf * .5f : DROPS[0].z + 8;
@@ -771,14 +944,28 @@ static void planLife(World& W) {
                 L.ridges.push_back(ground(bx, z));
         }
 
+    // ---- the crowd at the finish, where planCrowd put them
+    Rng Q{lifeSeed() ^ 0x77u};
+    for (auto& who : W.crowd) {
+        Life::Person p{v3(who.x, W.H(who.x, who.z) - .07f, who.z), who.yaw, Q(), fanPick(Q())};
+        p.size = Q.r(.92f, 1.08f) * (Q() < .10f ? .72f : 1.f);
+        p.fin = true;
+        L.people.push_back(p);
+    }
     staticMesh(L);
+    stageBuild(W, L);
+    dressCourse(W, L);
+    stageMeshes(L);
     chairMesh(L.mesh[LM_CHAIR0], 0, false);
     chairMesh(L.mesh[LM_CHAIR1], 1, false);
     chairMesh(L.mesh[LM_CHAIR2], 2, false);
     chairMesh(L.mesh[LM_CHAIR3], 3, false);
     chairMesh(L.mesh[LM_CHAIRFAR], 2, true);
-    for (int k = 0; k < 5; k++)
-        personMesh(L.mesh[LM_SPECT + k], k);
+    for (int k = 0; k < 6; k++)
+        fanMesh(L.mesh[LM_SPECT + k], k);
+    fanMesh(L.mesh[LM_FAN], -1);
+    for (int k = 2; k < 5; k++)
+        personMesh(L.mesh[LM_PATROL + k - 2], k);
     for (int k = 0; k < 4; k++)
         beastMesh(L.mesh[LM_HARE + k], k);
     birdMesh(L.mesh[LM_BIRD], false);
@@ -831,6 +1018,60 @@ static LInst lifeInst(const LifePose& c, const LifePose& w, float scale, float s
             {w.p.x, w.p.y, w.p.z, w.yaw},
             {w.pitch, w.roll, w.phase, seed}};
 }
+template <class Put> void Life::stage(const World& W, V3 player, float speed, double now, float dt, bool past, Put put) {
+    // ---- the start: red lights as the count runs down, green with the off, and the wand swinging out of the way
+    const bool waiting = countdown > 0 || (player.z < 3 && speed < .5f);
+    if (waiting)
+        goAt = now;
+    wandOpen = waiting ? 0 : mn(1.f, wandOpen + dt * 7);
+    const bool green = !waiting && now - goAt < 6;
+    const int reds = !waiting ? 0 : countdown < 0 ? 3 : std::max(0, std::min(3, 4 - (int)std::ceil(countdown)));
+    for (V3 post : lampAt)
+        for (int i = 0; i < 3; i++) {
+            const LifePose c{post + v3(0, -.26f * i, -.12f), 0, 0, 0, 0, 0, 0};
+            put(green ? (int)LM_LAMPGREEN : i < reds ? (int)LM_LAMPRED : (int)LM_LAMPOFF, c, c, 0, 1, .3f, 200);
+        }
+    const bool six = countdown >= 0;
+    const float gap = mn(1.9f, (2 * W.hw(1.5f) - 1.4f) / 5);
+    for (int i = six ? 0 : 3; i < (six ? 6 : 4); i++) { // lanes as Field lays them out
+        const float x = (six ? W.xc(1.5f) + (i - 2.5f) * gap : W.xc(1.5f)) - .55f, z = 2.35f;
+        const LifePose c{v3(x, W.H(x + .55f, z) + .42f, z), -1.45f * wandOpen, 0, 0, 0, 0, 0};
+        put(LM_WAND, c, c, 0, 1, 1.2f, 90);
+    }
+    // ---- the timing board: minutes, seconds and tenths in bars
+    static const uint8_t SEG[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+    static const float BAR[7][3] = {{0, .34f, 0}, {.17f, .17f, 1}, {.17f, -.17f, 1}, {0, -.34f, 0}, {-.17f, -.17f, 1}, {-.17f, .17f, 1}, {0, 0, 0}};
+    const int tenths = finishTime < 0 ? -1 : std::min(5999, (int)(finishTime * 10));
+    const int digit[4] = {tenths / 600, tenths / 100 % 6, tenths / 10 % 10, tenths % 10};
+    static const float AT[4] = {-1.14f, -.40f, .16f, .98f};
+    for (int k = 0; k < 4; k++) {
+        const uint8_t on = tenths < 0 ? 0x40 : SEG[digit[k]];
+        for (int i = 0; i < 7; i++)
+            if (on >> i & 1) {
+                const LifePose c{boardAt + v3(AT[k] + BAR[i][0], BAR[i][1], 0), 0, 0, BAR[i][2] * PI * .5f, 0, 0, 0};
+                put(LM_SEG, c, c, 0, 1, .2f, 260);
+            }
+    }
+    if (tenths >= 0)
+        for (V3 dot : {v3(-.77f, .14f, 0), v3(-.77f, -.14f, 0), v3(.57f, -.33f, 0)}) {
+            const LifePose c{boardAt + dot, 0, 0, 0, 0, 0, 0};
+            put(LM_SEG, c, c, 0, .26f, .1f, 260);
+        }
+    // ---- confetti for a medal: thrown up round the rider, then drifting down
+    const float age = (float)(now - partyAt);
+    if (past && partyAt > 0 && age < 11)
+        for (int i = 0; i < 26; i++) {
+            const float a = u01(hashu((uint)i * 61u + 1u)), b = u01(hashu((uint)i * 67u + 2u)), q = u01(hashu((uint)i * 71u + 3u));
+            const float x = player.x + (a - .5f) * 22, z = player.z + (b - .5f) * 26 - 2;
+            auto pose = [&](float when) {
+                const float rise = sat(when / .8f), y = W.H(x, z) + 1 + rise * (3 + 6 * q) - mx(0, when - .8f - q) * (.75f + .5f * a);
+                return LifePose{v3(x + .5f * std::sin(when * 1.7f + i), y, z), when * (q - .5f) * 2, .3f * std::sin(when * 2.3f + i), .3f * std::sin(when * 2.9f + i * 2), 0, 0, 0};
+            };
+            const LifePose c = pose(age);
+            if (c.p.y > W.H(c.p.x, c.p.z) - 1.2f)
+                put(LM_CONFETTI, c, pose(mx(0, age - dt)), q, .4f + .6f * sat(age * 2), 3, 200);
+        }
+}
 template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 player, float speed, double now, Seen seen) {
     float dt = last < 0 ? 0 : (float)(now - last);
     const bool jump = dt < 0 || dt > .25f;
@@ -843,6 +1084,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
             a.p = a.home, a.yaw = a.homeYaw, a.state = 0, a.fled = 0, a.gait = 0, a.was = {};
         for (auto& s : skiers)
             s.was = {};
+        partyAt = -1e9;
     }
     lastZ = player.z;
     for (auto& d : draw)
@@ -895,8 +1137,8 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
             draw[d > 140 ? (load ? LM_CHAIRFAR : LM_CHAIR0) : LM_CHAIR0 + load].push_back(
                 lifeInst(c, jump ? c : pose(s - back, tw), 1, h01((uint)i * 97u + 3u)));
         }
-        hear(sounds.lift, towers.front() + UP * 4);
-        hear(sounds.lift, towers.back() + UP * 4);
+        for (const V3& foot : towers) // the sheaves knock at every tower
+            hear(sounds.lift, foot + UP * 4);
     }
     // ---- animals
     for (auto& a : animals) {
@@ -925,6 +1167,16 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
                 want += .5f * std::sin(a.fled * .55f + a.seed * 6);
             a.yaw += wrapA(want - a.yaw) * std::min(1.f, dt * 7);
             pose = .12f;
+            // round the trees and rocks: look a few strides ahead and turn away from whatever stands there
+            const int k0 = (int)((a.p.z + 60) / 8);
+            for (int k = std::max(0, k0 - 1); k <= std::min((int)W.bins.size() - 1, k0 + 1); k++)
+                for (int i : W.bins[(size_t)k]) {
+                    const Obst& o = W.obst[(size_t)i];
+                    const V3 h = headOf(a.yaw), e = v3(o.x - a.p.x, 0, o.z - a.p.z);
+                    const float f = dot(e, h), l = dot(e, rightOf(a.yaw)), room = o.r + .6f;
+                    if (f > -.3f && f < 4.5f && std::fabs(l) < room)
+                        a.yaw += (l > 0 ? -1.f : 1.f) * std::min(1.f, dt * 9) * (1 - f / 6);
+                }
             V3 q = a.p + headOf(a.yaw) * (v * dt);
             const float c = W.xc(q.z), inner = W.hw(q.z) + 2.5f, off = (q.x - c) * out;
             q.x = c + out * std::max(inner, std::min(inner + 40, off));
@@ -940,9 +1192,12 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
         a.p.y = W.H(a.p.x, a.p.z);
         const float hop = std::fabs(std::sin(a.phase * .5f)) * a.gait;
         const float breathe = .004f * std::sin(t * 2.2f + a.seed * 9);
-        LifePose c{a.p + UP * (hop * (a.kind == HARE ? .34f : a.kind == FOX ? .14f : .30f) + breathe), a.yaw,
-                   std::cos(a.phase * .5f) * (std::sin(a.phase * .5f) > 0 ? .22f : -.22f) * a.gait, 0, a.phase, .85f * a.gait, a.head};
-        const float scale = (a.kind == HARE ? 1.15f : a.kind == FOX ? 1.1f : 1.0f) * (.88f + .24f * a.seed);
+        const V3 ah = headOf(a.yaw) * .35f, side = rightOf(a.yaw) * .2f; // stand square on the slope, feet on it
+        const float slope = std::atan2(W.H(a.p.x + ah.x, a.p.z + ah.z) - W.H(a.p.x - ah.x, a.p.z - ah.z), .7f);
+        const float tilt = std::atan2(W.H(a.p.x + side.x, a.p.z + side.z) - W.H(a.p.x - side.x, a.p.z - side.z), .4f);
+        LifePose c{a.p + UP * (hop * (a.kind == HARE ? .34f : a.kind == FOX ? .14f : .30f) + breathe - .035f), a.yaw,
+                   slope + std::cos(a.phase * .5f) * (std::sin(a.phase * .5f) > 0 ? .22f : -.22f) * a.gait, tilt, a.phase, .85f * a.gait, a.head};
+        const float scale = (a.kind == HARE ? 1.0f : a.kind == FOX ? .72f : 1.0f) * (.88f + .24f * a.seed);
         put(LM_HARE + a.kind, c, a.was, a.seed, scale, 1.3f, 260);
         a.was = c;
         if (a.gait > .5f) { // snow kicked up behind
@@ -954,25 +1209,52 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
         }
     }
     // ---- people
+    const bool past = player.z >= Z_FINISH;
+    if (medal > 0 && past && partyAt < 0)
+        partyAt = now;
+    const float party = partyAt > 0 ? sat((float)(partyAt + 14 - now) / 3) : 0;
     for (auto& p : people) {
-        const float dx = player.x - p.p.x, dz = player.z - p.p.z, d = std::hypot(dx, dz);
-        if (d > 300 && away(p.p) > 320)
+        const float dx = player.x - p.p.x, dz = player.z - p.p.z, d = std::hypot(dx, dz), far = p.fin ? 650.f : 320.f;
+        if (d > far && away(p.p) > far)
             continue;
-        p.cheer += ((d < 38 && dz < 12 ? 1.f : 0.f) - p.cheer) * std::min(1.f, dt * (d < 38 ? 5.f : 1.2f));
-        const float want = d < 55 ? wrapA(std::atan2(dx, dz) - p.yaw) : 0;
-        p.turn += (std::max(-1.1f, std::min(1.1f, want)) - p.turn) * std::min(1.f, dt * 4);
-        const float ph = p.seed * 6.283f, sway = std::sin(t * 1.3f + ph);
-        LifePose c{p.p, p.yaw + p.turn * (p.mesh == LM_PHOTO ? 1.f : .85f), 0, .012f * sway, 0, 0, 0};
-        if (p.mesh == LM_SPECT || p.mesh == LM_BELL) {
-            c.pose = -(.10f + .06f * sway) * (1 - p.cheer) - (2.55f + .35f * std::sin(t * 9 + ph)) * p.cheer;
-            if (p.mesh == LM_BELL && p.cheer < .5f && std::sin(t * .8f + ph) > .4f) // ringing it while they wait
-                c.pose = -.9f - .35f * std::sin(t * 12);
-            c.p.y += std::fabs(std::sin(t * 7.5f + ph)) * .12f * p.cheer * (p.seed > .5f ? 1.f : 0.f);
+        // a wave: up as the rider comes level, held a moment, down behind. Everyone at the finish joins in once the line is crossed
+        float want = d < 30 && dz < 9 && speed > 1 ? 1.f : 0.f;
+        if (p.fin && past)
+            want = mx(want, mx(party, d < 45 ? .8f : 0.f));
+        p.cheer += (want - p.cheer) * std::min(1.f, dt * (want > p.cheer ? 4.f + 4 * p.seed : .7f + p.seed));
+        const float face = d < 55 ? wrapA(std::atan2(dx, dz) - p.yaw) : 0;
+        p.turn += (std::max(-1.1f, std::min(1.1f, face)) - p.turn) * std::min(1.f, dt * 4);
+        const float ph = p.seed * 6.283f, sway = std::sin(t * 1.3f + ph), k = p.cheer;
+        const bool busy = std::sin(t * .55f + ph * 3) > .6f; // something to do while they wait
+        LifePose c{p.p, p.yaw + p.turn * (p.mesh == LM_PHOTO || p.mesh == LM_PHONE ? 1.f : .85f), 0, .014f * sway, 0, 0, 0};
+        float& phase = c.phase;
+        float &out = c.amp, &fwd = c.pose;
+        if (p.mesh == LM_SPECT) {
+            out = lrp(.04f * sway, 2.45f + .3f * std::sin(t * 9 + ph), k);
+            fwd = -.30f * k;
+        } else if (p.mesh == LM_WAVE) {
+            const float w = mx(k, busy ? .9f : 0.f);
+            out = lrp(.03f, 2.35f + .5f * std::sin(t * 7 + ph), w);
+        } else if (p.mesh == LM_CLAP) {
+            const float w = mx(k, busy ? .7f : 0.f);
+            phase = .16f * w * (std::sin(t * 17 + ph) * .5f + .5f);
+            fwd = -.75f * k + .25f * (1 - w);
+        } else if (p.mesh == LM_BELL) {
+            const float w = mx(k, busy ? 1.f : 0.f);
+            fwd = .55f * (1 - w) - .45f * k + .32f * w * std::sin(t * 13 + ph);
+        } else if (p.mesh == LM_PHONE) {
+            fwd = .04f * sway - .12f * k;
+        } else if (p.mesh == LM_FLAGFAN) {
+            out = 1.9f + .25f * std::sin(t * 2.4f + ph) + k * (.35f + .45f * std::sin(t * 8 + ph));
         } else if (p.mesh == LM_PATROL)
-            c.pose = -.06f - (d < 30 && dz < 8 ? .9f : 0.f) * p.cheer;
-        put(p.mesh, c, p.was, p.seed, .93f + .14f * p.seed, 1.4f, 300);
+            fwd = -.06f - (d < 30 && dz < 8 ? .9f : 0.f) * k;
+        if (p.mesh != LM_PHOTO && p.mesh != LM_PATROL) // some of them jump
+            c.p.y += std::fabs(std::sin(t * 7.5f + ph)) * .16f * k * (p.seed > .55f ? 1.f : 0.f);
+        const bool fan = p.mesh <= LM_FLAGFAN;
+        put(fan && away(p.p) > 30 ? (int)LM_FAN : p.mesh, c, p.was, p.seed, p.size, 1.4f, far);
         p.was = c;
     }
+    stage(W, player, speed, now, dt, past, put);
     // ---- leisure skiers
     for (auto& s : skiers) {
         const float v = 4.2f + 2 * s.seed;

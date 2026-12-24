@@ -2,18 +2,18 @@
  "name": "Skyhook",
  "mode": "air",
  "level": "Hard",
- "theta": 0.3490658503985135,
+ "theta": 0.3490658503990242,
  "E0": 2634564.3,
  "N0": 1102677.2,
- "start_height": 3189.230712890625,
- "z_finish": 540.0,
+ "start_height": 3182.565185546875,
+ "z_finish": 1180.0,
  "gates": [
   {
    "z": 55.0,
    "dx": 0.0
   },
   {
-   "z": 526.0,
+   "z": 1166.0,
    "dx": 0.0
   }
  ],
@@ -21,28 +21,43 @@
   {
    "z": 190,
    "dx": 0,
-   "h": 8.0,
+   "h": 5.5,
+   "L": 26,
+   "hw": 5
+  },
+  {
+   "z": 545,
+   "dx": 0,
+   "h": 7,
+   "L": 28,
+   "hw": 5
+  },
+  {
+   "z": 930,
+   "dx": 0,
+   "h": 8,
    "L": 31,
-   "hw": 5.0
+   "hw": 5
   }
  ],
  "rails": [],
  "houses": [],
  "stats": {
-  "length_m": 540,
-  "drop_m": 229,
-  "kickers": 1,
+  "length_m": 1180,
+  "drop_m": 489,
+  "kickers": 3,
   "grindables": 0,
   "houses": 0,
   "gates": 2,
   "fails": [],
-  "trees": 16,
-  "rocks": 806,
+  "trees": 63,
+  "rocks": 799,
   "canopy_unknown_km2": 0.0
  },
  "attribution": [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
-  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "Much of the mountain under this run is reshaped to fit the course: it is not as surveyed."
  ]
 }

@@ -3,6 +3,7 @@ id = "ladole"
 name = "La Dôle"
 place = "Jura, Switzerland"
 level = "Easy"
+edition = 2   # re-laid longer: old bests do not stand
 
 [source]
 dtm = "swissalti3d_*.tif"
@@ -11,9 +12,13 @@ coarse = "Copernicus_DSM_COG_10_*.tif"
 epsg = 2056
 
 [line]
-start = [2499535.0, 1143183.0]
-finish = [2501679.9, 1141383.2]
-half_width = [[-20, 13], [700, 11.5], [1400, 13.5], [2100, 12.0], [2800, 14]]
+start = [2498309.3, 1144211.5]
+finish = [2502599.2, 1140611.8]
+half_width = [[-20, 13], [130, 11.9], [280, 10.8], [430, 11.5], [560, 11.4], [670, 11.9], [810, 10.9], [930, 12.4], [1070, 10.8], [1190, 13], [1350, 10.6], [1460, 11.5], [1580, 11], [1720, 11.6], [1840, 11.2], [1990, 11.8], [2100, 11], [2220, 11.5], [2360, 11.3], [2520, 12.9], [2630, 10.6], [2750, 11.8], [2860, 11.4], [3020, 12.3], [3180, 11.3], [3310, 13], [3470, 10.8], [3610, 12.4], [3770, 10.9], [3910, 12.3], [4020, 11.3], [4170, 12.9], [4310, 10.7], [4450, 12.8], [4560, 11.1], [4720, 12], [4860, 10.6], [5020, 12.7], [5140, 11], [5290, 11.5], [5440, 11.4], [5600, 14]]
+
+[extend]                      # the first 1600 m are a made-up shoulder above the real start; below the old finish the meadows are tilted
+anchor = 1600                 # the old start keeps its real height
+grade = [-0.46, -0.20]
 
 [rules]                       # what this level allows; see README.md
 grade = [-0.5, -0.08]
@@ -23,20 +28,21 @@ turn = 0.7
 air = 40
 
 [snow]
-treeline = 1500
+treeline = 1650               # open pasture on the made-up shoulder, forest from below the old start
 
 [light]
 sun = [16, 150]
 sunfar = [24, 165]
 
 [features]
-drop_names = ["PINE ROLL", "LAKE VIEW", "LAST ORCHARD"]
-drop_heights = [1.0, 1.3, 1.5]
-kickers = 8
+drop_names = ["HIGH PASTURE", "CHAMOIS STEP", "PINE ROLL", "LAKE VIEW", "COWBELL", "LAST ORCHARD", "BARN DROP"]
+drop_heights = [1.3, 1.4, 1.0, 1.3, 1.2, 1.5, 1.5]
+kickers = 16
 
 [credits]
 lines = [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
   "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "The top of this run is invented, and the pitch of its lower meadows is made up.",
 ]

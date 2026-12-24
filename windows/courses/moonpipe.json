@@ -2,18 +2,18 @@
  "name": "Moon Pipe",
  "mode": "pipe",
  "level": "Medium",
- "theta": 1.1344640137964954,
+ "theta": 1.1344640137961863,
  "E0": 2616822.9,
  "N0": 1092506.4,
- "start_height": 3358.235107421875,
- "z_finish": 660.0,
+ "start_height": 3356.60595703125,
+ "z_finish": 1320.0,
  "gates": [
   {
    "z": 55.0,
    "dx": 0.0
   },
   {
-   "z": 646.0,
+   "z": 1306.0,
    "dx": 0.0
   }
  ],
@@ -21,20 +21,21 @@
  "rails": [],
  "houses": [],
  "stats": {
-  "length_m": 660,
-  "drop_m": 188,
+  "length_m": 1320,
+  "drop_m": 386,
   "kickers": 0,
   "grindables": 0,
   "houses": 0,
   "gates": 2,
   "fails": [],
-  "trees": 302,
-  "rocks": 440,
+  "trees": 0,
+  "rocks": 433,
   "canopy_unknown_km2": 0.0
  },
  "attribution": [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
-  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "Much of the mountain under this run is reshaped to fit the course: it is not as surveyed."
  ]
 }

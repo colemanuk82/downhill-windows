@@ -32,6 +32,12 @@ struct SnowMusic {
     virtual void control(float duck) noexcept = 0;    // every 32 frames; duck 0..1 gain for beeps, chimes and cheers
     virtual void tick(float& l, float& r) noexcept = 0; // one 48 kHz frame at unit volume
 };
+// The announcer (windows/Voice.h). Both calls come from the audio thread.
+struct SnowVoice {
+    virtual ~SnowVoice() = default;
+    virtual bool control() noexcept = 0; // every 32 frames; true while a line is sounding, and all else stands aside
+    virtual float tick() noexcept = 0;   // one 48 kHz mono frame, its own volume applied
+};
 
 namespace snowaudio_detail {
 
@@ -125,6 +131,8 @@ struct One {
 // Removes the staircase from values computed at the control rate.
 struct Glide {
     double y = 0., target = 0.;
+    Glide() = default;
+    Glide(double at, double to) : y(at), target(to) {}
     double tick() { return y += (target - y) * .0118; }
 };
 
@@ -401,6 +409,8 @@ struct Wind {
 struct Surface { // values shared with the contact voices
     double velocity = 0., force = 0., slip = 0., powder = 0., packed = .4;
     double turn = 0., brake = 0., speed = 0.;
+    // How far today's snow is from the everyday mix, 0..1 each. All zero leaves the board as it was.
+    double deep = 0., hard = 0., wet = 0.;
 };
 
 struct Board {
@@ -419,6 +429,12 @@ struct Board {
     Glide gBody, gScrape, gRasp, gSqueal, gSkid, side, lag;
     double velocity = 0., last[4] = {0., 0., 0., 0.};
     const double bright = pole(9200.), deep = pole(1340.);
+    // Its own noise and curves, so the board above is unchanged on everyday snow.
+    Rng kind{0x2b51c9a3u};
+    Drift skate{kind, 37.}, gulp{kind, 19.}, lull{kind, 5.3};
+    Band whumpL{82., 1.1}, whumpR{97., 1.1}, glassL{5600., 1.3}, glassR{6300., 1.3}, ringL{2900., 3.5}, ringR{3250., 3.5};
+    Band slopL{430., 2.2}, slopR{510., 2.2}, lapL{980., 1.6}, lapR{1130., 1.6};
+    Glide gDeep, gHard, gWet;
 
     void control(const Surface& s) {
         const double v = velocity = s.velocity, cr = s.packed;
@@ -442,6 +458,10 @@ struct Board {
         gSkid.target = s.brake * (.55 + .45 * s.brake) * std::pow(v, 1.2);
         side.target = .4 * s.turn;
         lag.target = bound(1.045 / std::max(6.5, s.speed) * kRate, 2., 8000.);
+        const double run = std::min(1.3, v);
+        gDeep.target = s.deep * run;
+        gHard.target = s.hard * std::pow(run, 1.2) * (.75 + .5 * s.slip);
+        gWet.target = s.wet * run * (.8 + .4 * s.slip);
     }
     Stereo tick() {
         const double v = velocity;
@@ -470,9 +490,28 @@ struct Board {
         const double rasp = (.48 * base(z) + .26 * crumble(z)) * gRasp.tick() * (.57 + .53 * rough);
 
         const double p = side.tick();
+        const double soft = gDeep.tick(), glass = gHard.tick(), slop = gWet.tick();
+        const double dry = 1. - .7 * std::min(1., soft); // nothing scrapes in deep snow
         Stereo sum = foot.place(block.low(body, deep), .3 * p) * .098;
-        sum += nose.place(water.low(scrape, bright), p + .1 * b) * .083;
-        sum += trailing.place(rasp, -.55 * p + .09 * d) * .083;
+        sum += nose.place(water.low(scrape, bright), p + .1 * b) * (.083 * dry);
+        sum += trailing.place(rasp, -.55 * p + .09 * d) * (.083 * dry);
+        if (soft > 1e-5) { // a low, slow push of snow
+            const double k = soft * (.8 + .45 * lull.tick(kind, v)) * .105;
+            sum.l += whumpL(kind.noise()) * k;
+            sum.r += whumpR(kind.noise()) * k;
+        }
+        if (glass > 1e-5) { // the same edge, on something that does not give
+            const double k = glass * bound(.8 + .7 * skate.tick(kind, v) + .3 * t, .1, 2.) * .030;
+            const double m = kind.noise(), n = kind.noise();
+            sum.l += (glassL(m) + .6 * ringL(m)) * k;
+            sum.r += (glassR(n) + .6 * ringR(n)) * k;
+        }
+        if (slop > 1e-5) { // wet snow gulping under the base
+            const double g = .5 + .5 * gulp.tick(kind, v), k = slop * (.25 + 1.9 * g * g) * .062;
+            const double m = kind.noise(), n = kind.noise();
+            sum.l += (slopL(m) + .45 * lapL(n) * g) * k;
+            sum.r += (slopR(n) + .45 * lapR(m) * g) * k;
+        }
 
         // Sideways braking: a broad plough that judders as the edge catches.
         const double skid = gSkid.tick();
@@ -807,7 +846,7 @@ struct Bloom {
         attack = finish ? .24 : .035;
         decay = finish ? .95 : .24;
         stagger = finish ? .085 : .022;
-        whoosh = finish ? .05 : .04;
+        whoosh = finish ? .19 : .22;
         centre = finish ? .2 : .075;
         for (int k = 0; k < partials; ++k) {
             const size_t i = size_t(k);
@@ -820,7 +859,7 @@ struct Bloom {
             phaseR[i] = .4 * k;
             stepL[i] = kTau * kDt * f * .9992;
             stepR[i] = kTau * kDt * f * 1.0008;
-            level[i] = (finish ? .021 : .019) / (1. + .55 * k);
+            level[i] = (finish ? .092 : .112) / (1. + .55 * k);
         }
         for (Band* b : {&passL, &passR, &silkL, &silkR})
             b->clear();
@@ -1328,6 +1367,127 @@ struct Ambience {
     }
 };
 
+// ------------------------------------------------------------- the one-shot kit
+
+// Every other cue is built from a handful of these: a swept tone or a swept band of noise with a soft start and a
+// fading tail. Nothing starts or stops abruptly, so nothing clicks.
+struct Kit {
+    struct Voice {
+        Rng r{1u};
+        Band band;
+        double wait = 0., age = 0., attack = .002, decay = .05, sweep = .1, f0 = 440., f1 = 440., phase = 0.;
+        double step = 0., l = 0., ri = 0., q = 1.;
+        int n = 0;
+        bool noise = false, ui = false, active = false;
+    };
+    std::array<Voice, 64> voices{};
+    Rng r{0x70a1f00du};
+
+    void add(bool noise, double wait, double f0, double f1, double attack, double decay, double gain, double side,
+             double q = 1.2, bool ui = false) {
+        Voice* v = &voices[0];
+        for (Voice& c : voices) {
+            if (!c.active) {
+                v = &c;
+                break;
+            }
+            if (c.age > v->age)
+                v = &c;
+        }
+        const Stereo p = pan(gain, side);
+        v->r = Rng{r.bits()};
+        v->band.clear();
+        v->wait = wait;
+        v->age = v->phase = 0.;
+        v->n = 0;
+        v->attack = std::max(.0012, attack);
+        v->decay = decay;
+        v->sweep = v->attack + decay * 3.;
+        v->f0 = f0;
+        v->f1 = f1;
+        v->q = q;
+        v->l = p.l;
+        v->ri = p.r;
+        v->noise = noise;
+        v->ui = ui;
+        v->active = true;
+    }
+    void tone(double wait, double hz, double decay, double gain, double side = 0., double attack = .003, bool ui = false) {
+        add(false, wait, hz, hz, attack, decay, gain, side, 1., ui);
+    }
+    void hiss(double wait, double hz, double decay, double gain, double side = 0., double q = 1.2, double attack = .002) {
+        add(true, wait, hz, hz, attack, decay, gain, side, q);
+    }
+    void tick(Stereo& world, Stereo& ui) {
+        for (Voice& v : voices) {
+            if (!v.active)
+                continue;
+            if (v.wait > 0.) {
+                v.wait -= kDt;
+                continue;
+            }
+            const double t = v.age, end = v.attack + v.decay * 6.;
+            v.age += kDt;
+            if (t >= end) {
+                v.active = false;
+                continue;
+            }
+            if ((v.n++ & 31) == 0) {
+                const double hz = v.f0 * std::pow(v.f1 / v.f0, std::min(1., t / v.sweep));
+                if (v.noise)
+                    v.band.retune(hz, v.q);
+                else
+                    v.step = hz * kDt;
+            }
+            const double e = fade(t, 0., v.attack) * std::exp(-std::max(0., t - v.attack) / v.decay) *
+                             fade(t, end, v.attack + v.decay * 4.);
+            double y;
+            if (v.noise)
+                y = v.band(v.r.noise());
+            else {
+                v.phase += v.step;
+                v.phase -= std::floor(v.phase);
+                y = std::sin(kTau * v.phase) + .18 * std::sin(2. * kTau * v.phase);
+            }
+            Stereo& out = v.ui ? ui : world;
+            out.l += y * e * v.l;
+            out.r += y * e * v.ri;
+        }
+    }
+};
+
+// The piste basher: a slow diesel and the clank of its tracks. Nothing in it goes round like a rotor.
+struct Diesel {
+    Rng r{0x6d35e1u};
+    Drift revs{r, .6}, lump{r, 7.};
+    Band knock{210., 1.4}, grumble{95., 1.2}, plate{1250., 3.};
+    Glide gain, side;
+    double phase = 0., clank = 0., ring = 0.;
+    void control(double level, double pan_) {
+        gain.target = level;
+        side.target = .85 * pan_;
+    }
+    Stereo tick() {
+        const double g = gain.tick(), p = side.tick();
+        if (gain.target < 1e-5 && g < 1e-5)
+            return {};
+        phase += (31. + 2.5 * revs.tick(r)) * kDt;
+        phase -= std::floor(phase);
+        const double fire = std::max(0., std::sin(kTau * phase));
+        const double f2 = fire * fire;
+        if ((clank -= kDt) <= 0.) {
+            clank = r.range(.085, .15);
+            ring = r.range(.4, 1.);
+        }
+        ring *= .9985;
+        const double x = r.noise();
+        const double y = .5 * std::sin(kTau * phase) + .35 * std::sin(2. * kTau * phase) +
+                         .2 * std::sin(3. * kTau * phase) + (.75 * knock(x) + .5 * grumble(x)) * f2 * f2 +
+                         .16 * plate(x) * ring;
+        return pan(y * (1. + .2 * lump.tick(r)) * g * .05, p);
+    }
+};
+
 // ---------------------------------------------------------- shared control
 
 // A volume that glides, and is exactly 1 for as long as nobody turns it.
@@ -1344,31 +1504,37 @@ struct Fader {
     }
 };
 
-enum class Cue : uint8_t { landing, hit, gate, finish, cheer, beep, chime };
+enum class Cue : uint8_t {
+    landing, hit, gate, finish, cheer, beep, chime,
+    trick, near_, miss, bump, passed, tree, goal, snowman, back, grab, ui
+};
 struct Message {
     Cue cue = Cue::gate;
-    float amount = 0.f;
+    float amount = 0.f, side = 0.f;
 };
 
 struct Controls {
     std::atomic<float> loose{0.f}, ice{0.f}, speed{0.f}, turn{0.f}, brake{0.f}, height{0.f};
     std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
+    std::atomic<float> wet{0.f}, spin{0.f}, gust{0.f}, hush{0.f}, groomer{0.f}, groomerPan{0.f};
+    std::atomic<int> knock{1}; // timber, for a caller that never says
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
     std::atomic<float> volMaster{1.f}, volEffects{1.f}, volMusic{.6f}, volCrowd{1.f};
     std::atomic<float> lift{0.f}, liftPan{0.f}, birds{0.f}, birdPan{0.f}, machine{0.f}, machinePan{0.f};
     std::atomic<SnowMusic*> music{nullptr};
+    std::atomic<SnowVoice*> voice{nullptr};
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
                   "lock-free atomics required");
 
-    static constexpr uint32_t capacity = 64;
+    static constexpr uint32_t capacity = 128;
     std::array<Message, capacity> ring{};
     std::atomic<uint32_t> written{0}, consumed{0};
-    void push(Cue cue, float amount) {
+    void push(Cue cue, float amount, float side = 0.f) {
         const uint32_t w = written.load(std::memory_order_relaxed);
         if (w - consumed.load(std::memory_order_acquire) >= capacity)
             return;
-        ring[w % capacity] = Message{cue, amount};
+        ring[w % capacity] = Message{cue, amount, side};
         written.store(w + 1, std::memory_order_release);
     }
     bool pop(Message& m) {
@@ -1426,13 +1592,29 @@ class Engine {
     Signals signals;
     Ambience ambience;
     SnowMusic* music = nullptr;
+    SnowVoice* speaker = nullptr;
+    bool speaking = false;
+    double under_ = 0.; // how far everything else has stood aside for him, 0..1
     Fader volMaster, volEffects, volCrowd, volMusic{.36};
-    double finishAt = -10., duck = 1., limit = 0.;
+    double finishAt = -10., duck = 1., limit = 0., voiceLimit = 1.;
     double liftL = 0., liftS = 0., birdL = 0., birdS = 0., machineL = 0., machineS = 0.;
     double crowdLevel = 0., crowdSide = 0., crowdSlow = 0., rivalLevel = 0., rivalSide = 0., rivalCut = 0.;
     double cheerAge = 10., cheerStrength = 0., cheerHeard = 0.;
     double live = 0., liveTo = 0., awake = 0., awakeTo = 0., now = 0.;
     double cheerAsked = -10., beepAsked = -10., chimeAsked = -10.;
+    Kit kit;
+    Diesel diesel;
+    // The bed stands aside for a cue: how far, and until when.
+    Glide bedGain{1., 1.};
+    double cueDepth = 1., cueUntil = -10.;
+    double deepness = 0., hardness = 0., wetness = 0., gust = 0., hush = 0., spin = 0., airTime = 0.;
+    double groomL = 0., groomS = 0.;
+    Rng air{0x1d872b41u};
+    Drift howlA{air, .43}, howlB{air, .71}, turnover{air, 2.3};
+    Band howl1{390., 5.}, howl2{690., 7.}, whirl{600., 1.6};
+    Glide gHowl, gWhirl, snowed;
+    One snowL, snowR;
+    const double gSnow = pole(1500.);
     int beepWas = -1, chimeWas = 0;
 
     int clock = 0, gateIndex = 0;
@@ -1493,6 +1675,9 @@ class Engine {
     void takeoff() {
         const double g = bound(surface.velocity, .2, 1.4);
         lip = .55;
+        // The tail snaps off the snow.
+        kit.hiss(0., 2100., .02, .22 * std::min(1., g), .05, 1.4);
+        kit.add(false, 0., 190., 80., .002, .06, .24 * std::min(1., g), 0.);
         grains.add(.06 * g, .07, 223., .017, .45);
         grains.add(.04 * g, -.12, 417., .012, .6, after(.021));
         cloud(0., .24, 34., .055 * g, 420., 5200., -.1, .1, .45, .65);
@@ -1517,22 +1702,176 @@ class Engine {
                        r.range(.006, .013), .3, after(r.range(.05, .3)));
     }
 
+    void under(double depth, double secs) {
+        cueDepth = now < cueUntil ? std::min(cueDepth, depth) : depth;
+        cueUntil = std::max(cueUntil, now + secs);
+    }
+    // What ran into what. The numbers match the KNOCK_ list in Sim.h.
+    void knock(int what) {
+        const double side = .5 * air.bipolar();
+        switch (what) {
+        case 1: // timber
+            strike();
+            return;
+        case 2: // rock or a wall: a dry clack and the weight behind it
+            kit.tone(0., 1870., .014, .34, side);
+            kit.tone(0., 2960., .009, .22, side);
+            kit.hiss(0., 4200., .006, .3, side);
+            kit.add(false, .004, 120., 70., .003, .09, .5, 0.);
+            kit.hiss(.02, 900., .05, .2, -side);
+            stun = std::max(stun, .45);
+            break;
+        case 3: // netting: it rattles along its poles and gives
+            for (int i = 0; i < 14; ++i)
+                kit.hiss(.024 * i + air.range(0., .018), air.logrange(700., 3200.), .016,
+                         .42 * (1. - i / 18.), air.range(-.7, .7), 3.);
+            kit.add(false, 0., 190., 120., .012, .14, .34, side);
+            break;
+        case 4: // clipped a rail
+            kit.hiss(0., 3600., .008, .3, side);
+            kit.tone(0., 830., .13, .2, side);
+            kit.tone(0., 1915., .1, .15, side);
+            kit.tone(0., 3070., .06, .09, side);
+            kit.add(false, 0., 140., 90., .003, .07, .3, 0.);
+            break;
+        case 5: // washed out: the edge lets go and the rider sits down
+            kit.add(true, 0., 2600., 320., .03, .17, .42, side, 1.1);
+            kit.add(false, .2, 110., 60., .006, .1, .42, 0.);
+            kit.hiss(.2, 520., .09, .25, -side);
+            break;
+        case 6: // slalom pole: a plastic slap and the pole springing back
+            kit.hiss(0., 2500., .016, .5, side, 1.);
+            kit.add(false, 0., 470., 320., .002, .08, .3, side);
+            kit.hiss(.11, 1700., .012, .22, side);
+            kit.hiss(.19, 1500., .01, .12, side);
+            break;
+        default: // a body going into the snow
+            voice(landings).start(r, .85, .0);
+            kit.add(false, 0., 105., 55., .004, .12, .45, 0.);
+            kit.hiss(.01, 420., .09, .34, side);
+            kit.add(true, .08, 1500., 500., .03, .18, .18, -side, .9);
+            stun = std::max(stun, .6);
+            break;
+        }
+        under(.6, .25);
+    }
+    void steel() { // board onto a rail: a clank, not snow
+        kit.hiss(0., 3300., .007, .28, .05);
+        kit.tone(0., 640., .09, .2, .1);
+        kit.tone(0., 1490., .07, .14, -.1);
+        kit.tone(0., 2660., .045, .09);
+        kit.add(false, 0., 160., 95., .002, .06, .3, 0.);
+    }
+    // Menu sounds. They are heard paused and on the title, where the mountain is not.
+    void menu(int what) {
+        switch (what) {
+        case 0: // move
+            kit.add(false, 0., 1180., 1180., .002, .022, .09, 0., 1., true);
+            break;
+        case 1: // choose
+            kit.add(false, 0., 784., 784., .003, .05, .11, 0., 1., true);
+            kit.add(false, .06, 1175., 1175., .003, .09, .11, 0., 1., true);
+            break;
+        case 2: // back
+            kit.add(false, 0., 880., 880., .003, .045, .1, 0., 1., true);
+            kit.add(false, .055, 587., 587., .003, .07, .1, 0., 1., true);
+            break;
+        case 3: // denied
+            kit.add(false, 0., 233., 220., .004, .045, .16, 0., 1., true);
+            kit.add(false, .11, 233., 208., .004, .06, .16, 0., 1., true);
+            break;
+        default: // shutter: the blades open and close
+            kit.add(true, 0., 3800., 3800., .0012, .007, .15, -.05, 1.3, true);
+            kit.add(true, .075, 2300., 2300., .0012, .012, .12, .05, 1.3, true);
+            break;
+        }
+    }
+
     void receive(const Message& m) {
         static constexpr double roots[5] = {293.665, 329.628, 369.994, 329.628, 440.};
         switch (m.cue) {
         case Cue::landing:
-            land(bound(double(m.amount), 0., 1.));
+            if (controls.rail.load(std::memory_order_relaxed))
+                steel();
+            else
+                land(bound(double(m.amount), 0., 1.));
             break;
         case Cue::hit:
-            strike();
+            knock(int(m.amount));
+            break;
+        case Cue::trick: { // a tick that climbs with the chain; a sketchy one falls instead
+            static constexpr int step[9] = {0, 2, 4, 7, 9, 12, 14, 16, 19};
+            const int link = int(m.amount);
+            if (link < 0) {
+                kit.tone(0., 523.25, .06, .14);
+                kit.tone(.07, 440., .09, .12);
+                break;
+            }
+            const double f = 659.255 * std::pow(2., step[std::min(8, std::max(0, link - 1))] / 12.);
+            kit.tone(0., f, .05, .3, -.15);
+            kit.tone(.055, f * 1.5, .11, .27, .15);
+            kit.hiss(0., 5200., .012, .09);
+            under(.65, .2);
+            break;
+        }
+        case Cue::near_: // something went past very close
+            kit.add(true, 0., 480., 2400., .07, .07, .34, m.side * .9, 1.5);
+            kit.add(true, .06, 1700., 380., .03, .1, .22, -m.side * .3, 1.2);
+            break;
+        case Cue::miss:
+            kit.tone(0., 493.9, .11, .21, 0., .012);
+            kit.tone(.13, 392., .2, .21, 0., .012);
+            under(.7, .35);
+            break;
+        case Cue::bump:
+            kit.add(false, 0., 130., 68., .003, .085, .46, m.side);
+            kit.hiss(0., 640., .045, .3, m.side);
+            kit.hiss(.03, 1500., .03, .14, m.side);
+            break;
+        case Cue::passed: // another board sliding by
+            kit.add(true, 0., 1500., 700., .14, .12, .11, m.side * .9, 1.);
+            kit.add(true, .04, 3000., 1900., .1, .1, .055, m.side * .9, 1.4);
+            break;
+        case Cue::tree: { // the air catching in the boughs; amount is closeness times pace
+            const double k = bound(double(m.amount), 0., 1.), t = .085 - .055 * k;
+            kit.add(true, 0., 900., 330., t, t * .9, .045 + .15 * k, m.side * .95, 1.1);
+            kit.add(true, t * .3, 3800., 2200., t, t * .7, .022 + .05 * k, m.side * .95, 1.3);
+            break;
+        }
+        case Cue::goal: {
+            static constexpr double tune[4] = {587.33, 739.99, 880., 1174.66};
+            for (int k = 0; k < 4; ++k)
+                signals.add(.085 * k, tune[k], 0., k == 3 ? .4 : .16, .17, true);
+            under(.5, .8);
+            break;
+        }
+        case Cue::snowman: // two small bells and a puff of snow
+            signals.add(0., 1318.5, 0., .3, .17, true);
+            signals.add(.17, 1046.5, 0., .45, .17, true);
+            kit.add(true, 0., 700., 250., .02, .12, .2, 0., .9);
+            under(.55, .6);
+            break;
+        case Cue::back:
+            kit.add(true, 0., 350., 1900., .16, .08, .17, 0., 1.2);
+            kit.tone(.17, 659.255, .12, .13, 0., .008);
+            under(.7, .3);
+            break;
+        case Cue::grab: // glove on the edge of the board
+            kit.hiss(0., 1250., .022, .25, .15);
+            kit.hiss(.045, 620., .03, .2, .15);
+            break;
+        case Cue::ui:
+            menu(int(m.amount));
             break;
         case Cue::gate:
             voice(blooms).start(r.bits(), roots[gateIndex], false);
+            under(.36, .3);
             gateIndex = (gateIndex + 1) % 5;
             break;
         case Cue::finish:
             finishAt = now;
             voice(blooms).start(r.bits(), 146.832, true);
+            under(.35, 1.4);
             cloud(.12, 1.3, 90., .035, 2600., 11500., -.2, .2, .95, .7);
             gateIndex = 0;
             break;
@@ -1542,6 +1881,7 @@ class Engine {
             if (now - cheerAsked > .5) {
                 cheerAge = std::min(cheerAge, fade(cheerAge, 3.2, 1.4) > 0. ? .25 : 0.);
                 cheerStrength = s;
+                under(.6, 1.2);
             } else
                 cheerStrength = std::max(cheerStrength, s);
             cheerAsked = now;
@@ -1551,9 +1891,10 @@ class Engine {
             const int n = m.amount > 0.f ? 1 + int(m.amount) : 0;
             if (n != beepWas || now - beepAsked > .5) {
                 if (n)
-                    signals.add(0., 659.255, .09, .07, .085, false);
+                    signals.add(0., 659.255, .09, .07, .24, false);
                 else
-                    signals.add(0., 987.767, .42, .22, .1, false);
+                    signals.add(0., 987.767, .42, .22, .27, false);
+                under(.45, n ? .2 : .55);
             }
             beepWas = n;
             beepAsked = now;
@@ -1567,7 +1908,8 @@ class Engine {
                                                       {493.883, 622.254, 739.989, 0.},
                                                       {440., 554.365, 0., 0.}};
                 for (int k = 0; k < 5 - medal; ++k)
-                    signals.add(.13 * k, tune[medal - 1][k], 0., k == 4 - medal ? .42 : .24, .065, true);
+                    signals.add(.13 * k, tune[medal - 1][k], 0., k == 4 - medal ? .42 : .24, .23, true);
+                under(.45, .9);
             }
             chimeWas = medal;
             chimeAsked = now;
@@ -1580,7 +1922,7 @@ class Engine {
         const auto relaxed = std::memory_order_relaxed;
         // Drain first: the acquire makes the matching frame state visible.
         Message m;
-        std::array<Message, 8> inbox;
+        std::array<Message, 16> inbox;
         size_t received = 0;
         while (received < inbox.size() && controls.pop(m))
             inbox[received++] = m;
@@ -1601,6 +1943,7 @@ class Engine {
         heightB += (heightA - heightB) * lag(.08);
         aloft += ((airborne ? 1. : 0.) - aloft) * lag(airborne ? .07 : .11);
 
+        airTime = airborne ? airTime + kStep : 0.;
         const double raw = std::max(0., speedB) / 15.;
         const double v = raw * 1.22 / (1. + .22 * raw); // gentle top-end compression
         const double open = aloft * (.28 + .72 * (1. - std::exp(-std::max(0., heightB) / 3.6)));
@@ -1626,6 +1969,12 @@ class Engine {
         s.slip = .07 + .92 * std::pow(torque, 1.46) + .41 * impact + .42 * brake + .34 * bite;
         s.powder = .15 + .88 * torque + .85 * impact + .85 * brake + .65 * bite;
 
+        deepness += (fade(loose, .62, .86) - deepness) * lag(.25);
+        hardness += (fade(ice, .3, .72) - hardness) * lag(.2);
+        wetness += (double(controls.wet.load(relaxed)) - wetness) * lag(.3);
+        s.deep = deepness;
+        s.hard = hardness;
+        s.wet = wetness;
         s.powder *= (1. + .32 * loose - .58 * ice);
         s.slip *= (1. + .30 * ice - .22 * loose);
         grounded = !airborne;
@@ -1641,6 +1990,9 @@ class Engine {
             const double busy = std::min(1.4, v);
             if (r.next() < kStep * busy * (.22 + 1.75 * torque + 1.1 * brake + .8 * s.packed * torque))
                 clump(s);
+            if (air.next() < kStep * busy * 26. * wetness) // drops and clots thrown up by wet snow
+                grains.add(air.range(.03, .075) * busy, air.bipolar() * .7, air.logrange(240., 680.),
+                           air.range(.005, .014), .2, int(air.next() * kBlock));
             if (r.next() < kStep * busy * (9. + 34. * torque * torque + 9. * s.packed + 30. * brake))
                 grains.add(r.range(.014, .07) * busy, .42 * turn + .5 * r.bipolar(), r.logrange(834., 8310.),
                            r.logrange(.00042, .0035), .72, int(r.next() * kBlock));
@@ -1664,11 +2016,25 @@ class Engine {
         cloth.amount.target = .02 * std::min(1.6, v * v) * (.55 + .75 * aloft);
         space.close.target = 1. - .85 * open;
 
+        gust += (double(controls.gust.load(relaxed)) - gust) * lag(.35);
+        hush += (double(controls.hush.load(relaxed)) - hush) * lag(.5);
+        const double weatherOn = riding || results ? 1. : paused ? 0. : .7;
+        const double blow = gust * std::max(.15, .8 + .7 * howlA.tick(air, kStep / kDt) + .3 * turnover.tick(air, kStep / kDt));
+        const double lilt = howlB.tick(air, kStep / kDt);
+        howl1.retune(390. * (1. + .28 * lilt + .2 * gust), 5.);
+        howl2.retune(690. * (1. - .2 * lilt + .25 * gust), 7.);
+        gHowl.target = blow * weatherOn * .06;
+        snowed.target = std::min(1., .85 * hush + .5 * deepness * (riding ? 1. : 0.));
+        spin += ((riding && airborne ? double(controls.spin.load(relaxed)) : 0.) - spin) * lag(.06);
+        whirl.retune(320. + 1100. * spin, 1.6);
+        gWhirl.target = .17 * spin * spin;
         const double airTo = riding ? 1. : paused ? .1 : results ? 1.2 : 1.35;
         airBus += (airTo - airBus) * lag(paused ? .04 : riding ? .16 : .5);
         contactBus += ((riding ? 1. : 0.) - contactBus) * lag(paused ? .03 : riding ? .09 : results ? .42 : .15);
         eventBus += ((riding || results ? 1. : 0.) - eventBus) * lag(paused ? .03 : riding ? .05 : .2);
-        airGain.target = airBus * (1. - .2 * impact) * (1. - .55 * stun);
+        // Just off the lip it goes quiet for a moment, then the wind comes up with the fall.
+        const double lull = airborne && riding ? .48 * std::exp(-airTime / .5) * fade(airTime, 0., .08) : 0.;
+        airGain.target = airBus * (1. - .2 * impact) * (1. - .55 * stun) * (1. - lull) * (1. + .7 * blow);
         contactGain.target = contactBus * (1. - .8 * stun);
         eventGain.target = eventBus;
         muffle.target = .6 * stun;
@@ -1688,7 +2054,13 @@ class Engine {
         const double shout = cheerHeard > 1e-5 ? cheerHeard : 0.;
         // Paused is silent; the bed also stays off the title screen.
         crowd.control(std::min(1., roar * std::min(1., cheerStrength) + 1.5 * surge), crowdSide,
-                      .28 * near * (1. + .9 * surge) * live + .5 * shout * awake);
+                      (.28 * near * (1. + .9 * surge) * (1. + 3.2 * std::min(1., v)) * live + 1.4 * shout * awake) *
+                          (1. - .3 * hush));
+        speaker = controls.voice.load(std::memory_order_acquire);
+        speaking = speaker && speaker->control();
+        under_ += ((speaking ? 1. : 0.) - under_) * lag(speaking ? .01 : .085); // in within 30 ms, back over a quarter second
+        const double aside = 1. - .44 * under_;                                 // -5 dB under a line
+        bedGain.target = (now < cueUntil ? cueDepth : 1.) * (1. - .22 * near * live) * aside;
         rivalLevel += (double(controls.rival.load(relaxed)) - rivalLevel) * lag(.08);
         rivalSide += (double(controls.rivalPan.load(relaxed)) - rivalSide) * lag(.08);
         rivalCut += (double(controls.rivalCut.load(relaxed)) - rivalCut) * lag(.05);
@@ -1703,8 +2075,15 @@ class Engine {
         follow1(birdS, controls.birdPan, lag(.1));
         follow1(machineL, controls.machine, lag(.3));
         follow1(machineS, controls.machinePan, lag(.15));
+        follow1(groomL, controls.groomer, lag(.3));
+        follow1(groomS, controls.groomerPan, lag(.15));
+        // The wind of riding covers the mountain, so what is near is pushed up with the pace.
+        const double over = 1. + 1.6 * std::min(1., v);
+        diesel.control((groomL > 1e-4 ? groomL : 0.) * live * over * (1. - .4 * hush), groomS);
         const auto heard = [this](double x) { return (x > 1e-4 ? x : 0.) * live; };
-        ambience.control(heard(liftL), liftS, heard(birdL), birdS, heard(machineL), machineS);
+        const double near_ = over * 1.3 * (1. - .4 * hush);
+        ambience.control(heard(liftL) * near_, liftS, heard(birdL) * over * (1. - .6 * hush), birdS,
+                         heard(machineL) * near_, machineS);
 
         // Perceptual curve: the square of the slider.
         volMaster.target = sq(controls.volMaster.load(relaxed));
@@ -1723,7 +2102,7 @@ class Engine {
         duck += (under - duck) * lag(under < duck ? .05 : .5);
         music = controls.music.load(std::memory_order_acquire);
         if (music)
-            music->control(float(duck));
+            music->control(float(std::min(duck, 1. - .553 * under_))); // -7 dB under a line
     }
 
     Stereo sample() {
@@ -1747,13 +2126,31 @@ class Engine {
         const double eg = eventGain.tick();
         events = events * eg;
 
-        Stereo bed = wind.tick() * airGain.tick() + ride;
+        const double clear = bedGain.tick();
+        Stereo bed = (wind.tick() * airGain.tick() + ride) * clear;
         // The strike briefly closes down the surrounding sound.
         const double dull = muffle.tick();
         bed.l = mix(bed.l, softL.low(bed.l, gSoft), dull);
         bed.r = mix(bed.r, softR.low(bed.r, gSoft), dull);
 
-        Stereo mixdown = bed + events + space.tick(ride + events);
+        const double howling = gHowl.tick();
+        if (howling > 1e-6 || gHowl.target > 1e-6) {
+            const double a = howl1(air.noise()) * howling, b = howl2(air.noise()) * howling;
+            bed.l += a + .5 * b;
+            bed.r += .5 * a + b;
+        }
+        // Falling and lying snow takes the edge off everything round about.
+        const double thick = snowed.tick();
+        bed.l = mix(bed.l, snowL.low(bed.l, gSnow), thick);
+        bed.r = mix(bed.r, snowR.low(bed.r, gSnow), thick);
+        const double wheeling = gWhirl.tick();
+        if (wheeling > 1e-6 || gWhirl.target > 1e-6) {
+            const double x = whirl(air.noise()) * wheeling;
+            bed.l += x;
+            bed.r += x;
+        }
+
+        Stereo mixdown = bed + events + space.tick(ride * clear + events) * (1. - .6 * thick);
         Stereo tone;
         for (Bloom& b : blooms)
             if (b.active)
@@ -1763,23 +2160,39 @@ class Engine {
         live = bound(live + (liveTo > live ? 1. : -1.) * (liveTo == live ? 0. : 1. / (.03 * kRate)), 0., 1.);
         awake = bound(awake + (awakeTo > awake ? 1. : -1.) * (awakeTo == awake ? 0. : 1. / (.03 * kRate)), 0., 1.);
         if (ambience.sounding())
-            mixdown += ambience.tick();
+            mixdown += ambience.tick() * clear;
+        mixdown += diesel.tick() * clear;
+        Stereo cued, menus;
+        kit.tick(cued, menus);
+        mixdown += cued * eg;
         const double fx = volEffects.tick(), people = volCrowd.tick();
         mixdown = mixdown * fx;
-        mixdown += crowd.tick() * people + rival.tick() * fx + signals.tick() * (awake * fx);
+        mixdown += crowd.tick() * (people * (1. - .44 * under_)) + rival.tick() * (fx * clear) + signals.tick() * (awake * fx) + menus * fx;
 
         // Linear ramps reach exact digital silence in 20 ms.
         output = bound(output + (outputOn ? 1. : -1.) / (.02 * kRate), 0., 1.);
         wake = std::min(1., wake + 1. / (.45 * kRate));
         const double shown = ease(output) * ease(wake), all = volMaster.tick(), tunes = volMusic.tick();
         Stereo y = master.tick(mixdown) * shown * all;
-        if (music) {
-            float l = 0.f, r_ = 0.f;
-            music->tick(l, r_);
-            const double k = tunes * all * shown;
-            if (l != 0.f || r_ != 0.f) { // silence leaves the sound as it was, bit for bit
-                y.l += l * k;
-                y.r += r_ * k;
+        if (music || speaker) {
+            if (music) {
+                float l = 0.f, r_ = 0.f;
+                music->tick(l, r_);
+                const double k = tunes * all * shown;
+                if (l != 0.f || r_ != 0.f) { // silence leaves the sound as it was, bit for bit
+                    y.l += l * k;
+                    y.r += r_ * k;
+                }
+            }
+            if (speaker) {
+                double x = speaker->tick() * all * shown;
+                if (x != 0.) {
+                    // a limiter of his own: where the sum would pass 0.9 he gives way, not the whole mix
+                    const double room = .9 - std::max(std::fabs(y.l), std::fabs(y.r));
+                    voiceLimit = std::min(std::max(.35, room / std::fabs(x)), voiceLimit + 1. / (.15 * kRate));
+                    x *= std::min(1., voiceLimit);
+                    y.l += x, y.r += x;
+                }
             }
             // A safety net over the sum: nothing at all below 0.9 of full scale.
             const double top = std::max(std::fabs(y.l), std::fabs(y.r));
@@ -1828,9 +2241,40 @@ class SnowAudio {
         c.closing.store(false, std::memory_order_release);
     }
 
-    void snow(float loose, float ice) {
+    // Menu sounds, heard paused and on the title too. They follow the effects volume.
+    enum Ui { UI_MOVE, UI_CHOOSE, UI_BACK, UI_DENIED, UI_SHUTTER };
+    void ui(Ui kind) { cue(snowaudio_detail::Cue::ui, float(kind)); }
+    // wet is 1 on a slushy day; loose and ice come from the snow under the board.
+    void snow(float loose, float ice, float wet = 0.f) {
         engine_->controls.loose.store(clean(loose, 0.f, 1.f), std::memory_order_relaxed);
         engine_->controls.ice.store(clean(ice, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.wet.store(clean(wet, 0.f, 1.f), std::memory_order_relaxed);
+    }
+    // wind 0..1 is how hard it is gusting now; muffle 0..1 is how much falling snow deadens the world.
+    void weather(float wind, float muffle) {
+        engine_->controls.gust.store(clean(wind, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.hush.store(clean(muffle, 0.f, 1.f), std::memory_order_relaxed);
+    }
+    // What the next hit was (KNOCK_ in Sim.h). Say it before the update() that carries the hit.
+    void knock(int what) { engine_->controls.knock.store(what, std::memory_order_relaxed); }
+    // How fast the rider is turning in the air, 0..1.
+    void spin(float rate) { engine_->controls.spin.store(clean(rate, 0.f, 1.f), std::memory_order_relaxed); }
+    void grab() { cue(snowaudio_detail::Cue::grab, 0.f); }
+    // A trick paid: link is its place in the chain from 1, or -1 for a sketchy one.
+    void trick(int link) { cue(snowaudio_detail::Cue::trick, float(link)); }
+    void nearMiss(float side) { cue(snowaudio_detail::Cue::near_, 0.f, side); }
+    void miss() { cue(snowaudio_detail::Cue::miss, 0.f); }
+    void bump(float side) { cue(snowaudio_detail::Cue::bump, 0.f, side); }
+    void passed(float side) { cue(snowaudio_detail::Cue::passed, 0.f, side); }
+    // A tree going by: amount 0..1 from how close and how fast.
+    void tree(float amount, float side) { cue(snowaudio_detail::Cue::tree, amount, side); }
+    void goal() { cue(snowaudio_detail::Cue::goal, 0.f); }
+    void snowman() { cue(snowaudio_detail::Cue::snowman, 0.f); }
+    void backOnLine() { cue(snowaudio_detail::Cue::back, 0.f); }
+    // The piste basher, apart from the helicopter in ambience().
+    void groomer(float level, float pan) {
+        engine_->controls.groomer.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.groomerPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
     }
     void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
     // Finish-line crowd: nearness 0..1 and side -1..1.
@@ -1854,6 +2298,8 @@ class SnowAudio {
     }
     // The music to mix in, or nullptr. It must outlive this device (or stop() first).
     void soundtrack(SnowMusic* music) { engine_->controls.music.store(music, std::memory_order_release); }
+    // The announcer, or nullptr. It must outlive this device too.
+    void announcer(SnowVoice* voice) { engine_->controls.voice.store(voice, std::memory_order_release); }
     // Chairlift, birds and a distant engine: nearness 0..1 and side -1..1 for each.
     void ambience(float lift, float liftPan, float birds, float birdPan, float machine, float machinePan) {
         auto& c = engine_->controls;
@@ -1899,7 +2345,7 @@ class SnowAudio {
             if (impact > 0.f && !lastLanding_)
                 c.push(Cue::landing, impact);
             if (hit && !lastHit_)
-                c.push(Cue::hit, 1.f);
+                c.push(Cue::hit, float(c.knock.load(relaxed)));
             if (finish && !lastFinish_)
                 c.push(Cue::finish, 1.f);
             else if (gate && !lastGate_)
@@ -1937,6 +2383,9 @@ class SnowAudio {
     bool lastLanding_ = false, lastHit_ = false, lastGate_ = false, lastFinish_ = false;
     std::chrono::steady_clock::time_point retry_{};
 
+    void cue(snowaudio_detail::Cue what, float amount, float side = 0.f) {
+        engine_->controls.push(what, std::isfinite(amount) ? amount : 0.f, clean(side, -1.f, 1.f));
+    }
     static float clean(float x, float lo, float hi) {
         return std::isfinite(x) ? std::min(hi, std::max(lo, x)) : (lo > 0.f ? lo : 0.f);
     }

@@ -103,6 +103,17 @@ Compare the two sets side by side. These went wrong on Bruson, and none of them 
 
 Then ride it yourself. The tests know whether a track works, not whether it is fun.
 
+## Ground that is too flat for a long run
+
+Real slopes often level out or climb before a run is long enough. An `[extend]` table lets the baker change the pitch:
+
+```toml
+[extend]
+grade = [-0.46, -0.20]   # steepest and flattest the line may be
+```
+
+The whole width of the mountain under the run is raised or lowered together, fading out to the sides, so ridges, gullies and forest stay as surveyed. `anchor` is the z that keeps its true height. For a park, `keep = [z0, z1]` names the stretch left as surveyed. Say in `credits.lines` that the pitch is made up.
+
 ## Designed maps: rails, pipes and villages
 
 `windows/tools/make_park.py` builds a map with its own line, slope and banks on scanned ground:
@@ -119,7 +130,7 @@ Copy `scrapyard.toml` (park), `lantern.toml` (village), `amberwood.toml` (trench
 | `light day` | or `golden`, `dusk`, `night` |
 | `crowd 120` | people at the finish, 0 to 220. Without it the game chooses for the course (none on a pipe) |
 | `rail TYPE z0 dx0 h0 z1 dx1 h1 w` | something to grind, from one end to the other. `TYPE` is `rail`, `box`, `log`, `pipe`, `fence` or `roof`. `dx` is metres right of the centre line, `h` the height above the snow |
-| `pipe z0 z1 flat radius height` | a superpipe on the centre line |
+| `pipe z0 z1 flat radius height` | a superpipe on the centre line. There can be more than one (`[[pipe]]`) |
 | `house z dx yaw w d h` | a solid building |
 
 What works, from riding them:
@@ -137,6 +148,7 @@ Put the attribution the data's licence asks for in `credits.lines` (the game sho
 
 ## Present limits
 
-- Runs can be 1 to 3 km long, with up to 60 gates.
+- Runs can be 1 to 7 km long, with up to 60 gates.
+- A run that is re-laid needs `edition` in its file raised by one, so that old times, scores and ghosts stop counting.
 - There is one kind of tree: snow-covered conifer.
 - There is no open water and no glacier ice with crevasses.

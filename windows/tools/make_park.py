@@ -107,6 +107,11 @@ def place(cfg, tdir, base_json):
         print("cost %.1f start = [%s, %s] bearing = %s  (ground differs by %.1f m rms, cross %.2f, wood %.2f)" % r)
 
 
+def pipes_of(cfg):
+    p = cfg.get("pipe", [])                                          # one [pipe], or several [[pipe]]
+    return p if isinstance(p, list) else [p]
+
+
 def rails_of(cfg):
     out = [dict(r) for r in cfg.get("rail", [])]
     for c in cfg.get("chain", []):
@@ -222,16 +227,41 @@ def bake(cfg, tdir, odir):
     ok = open_ground[rr, cc]
     off = float(np.median(s8[rr[ok], cc[ok]] - coarse(dtm.e0 + cc[ok] + .5, dtm.n1 - rr[ok] - .5)))
     far += off
+    delta_z = None
+    if "extend" in cfg:
+        # where the mountain does not fall the way the design wants, it is moved to meet it: the same amount right across, so
+        # its ridges and forest stay. keep = the stretch of z that stays where the survey put it.
+        step = 4.0
+        zz = np.arange(-1200.0, B.near_end() + 1, step)
+        X, Z = np.meshgrid(np.arange(-60.0, 61, 10), zz)
+        E, N = fr.world(X, Z)
+        h = dtm(E, N)
+        R = np.median(np.where(np.isfinite(h), h, coarse(E, N) + off), axis=1)
+        R = ndi.gaussian_filter1d(R, 30 / step, mode="nearest")
+        a, b_ = cfg["extend"].get("keep", [0.0, 0.0])
+        q = (zz >= a) & (zz <= max(b_, a + 300))
+        D = np.interp(zz, L.z, L.y) + float(np.median((R - np.interp(zz, L.z, L.y))[q])) - R
+        if b_ > a:
+            D *= 1 - ss(a - 100, a + 150, zz) * (1 - ss(b_ - 150, b_ + 100, zz))
+        D = np.where(zz > zf + 130, np.interp(zf + 130, zz, D), D)
+        D = np.where(zz < -200, np.interp(-200, zz, D), D)
+        D = ndi.gaussian_filter1d(D, 90 / step, mode="nearest")
+        print(f"extend: moved {D.min():.0f} .. {D.max():.0f} m")
+        delta_z = B.shift_of(zz, D, zf)
     inside = ndi.distance_transform_edt(np.pad(have[::4, ::4], 1))[1:-1, 1:-1] * 4
     wl = ss(0, 220, ndi.map_coordinates(inside.astype(np.float32), [(dtm.n1 - FN - 2) / 4, (FE - dtm.e0 - 2) / 4],
                                         order=1, mode="constant", cval=0))
     far = np.where(wl > 0, far + wl * (np.nan_to_num(dtm(FE, FN, a=s8)) - far), far).astype(np.float32)
+    if delta_z:
+        far += delta_z(*np.meshgrid(fx, fz))
     del FE, FN, inside, wl, filled, w8, s8
 
     # ---- 1 m work grid: real snowpack
     wx0, wz0, wnx, wnz = NEAR["x0"], NEAR["z0"], 2 * NEAR["nx"] - 1, 2 * NEAR["nz"] - 1
     WX, WZ = np.meshgrid(wx0 + np.arange(wnx), wz0 + np.arange(wnz))
     ground = dtm(*fr.world(WX, WZ))
+    if delta_z:
+        ground += delta_z(WX, WZ)
     far_w = B.sample(far, WX, WZ, FAR["x0"], FAR["z0"], FAR["cell"]).astype(np.float32)
     cover = np.isfinite(ground)
     dist = ndi.distance_transform_edt(cover)
@@ -269,18 +299,18 @@ def bake(cfg, tdir, odir):
     core = hz + 1.0
     for w in cfg.get("walls", []):
         core = np.where((zr > w["z0"]) & (zr < w["z1"]), np.maximum(core, hz + w["w"] + 3.0), core)
-    pipe = cfg.get("pipe")
-    if pipe:
+    pipes = pipes_of(cfg)
+    for pipe in pipes:
         need = pipe["flat"] + pipe["radius"] + 4 + 3 * pipe["height"] + 2
         core = np.maximum(core, need * ss(pipe["z0"] - 40, pipe["z0"] - 5, zr) * (1 - ss(pipe["z1"] + 5, pipe["z1"] + 40, zr)))
     core = ndi.maximum_filter1d(core, 15)
     core = ndi.gaussian_filter1d(core, 8)
     resid = np.clip(snow - B.sample(s9, xz, zr, wx0, wz0, 1.0)[:, None], -1, 1)
     flat_pipe = 0.0
-    if pipe:
-        flat_pipe = ss(pipe["z0"] - 30, pipe["z0"], zr) * (1 - ss(pipe["z1"], pipe["z1"] + 30, zr))
+    for pipe in pipes:
+        flat_pipe = np.maximum(flat_pipe, ss(pipe["z0"] - 30, pipe["z0"], zr) * (1 - ss(pipe["z1"], pipe["z1"] + 30, zr)))
     design = (cz[:, None] - (tilt * (1 - flat_pipe))[:, None] * np.clip(u, -core[:, None], core[:, None])).astype(np.float32)
-    design += .04 * resid * (1 - flat_pipe if pipe else 1.0)[:, None] if pipe else .06 * resid
+    design += .04 * resid * (1 - flat_pipe)[:, None] if pipes else .06 * resid
     design += features(cfg, u, zr, hz)
     # shoulder: wide enough that the step to the real ground is no wall (about 1 in 2.4)
     need_l = np.abs(B.sample(design - snow, xz - core - 4, zr, wx0, wz0, 1.0))
@@ -330,7 +360,7 @@ def bake(cfg, tdir, odir):
     lat = np.abs(tx - L.xcf(tz))
     on = (tz > -30) & (tz < zf + 140)
     clear = np.interp(tz, L.z, hw) + 2.5
-    if pipe:
+    for pipe in pipes:
         clear = np.where((tz > pipe["z0"] - 20) & (tz < pipe["z1"] + 20), np.interp(tz, L.z, hw) + 9, clear)
     for w_ in cfg.get("walls", []):
         inn = (tz > w_["z0"]) & (tz < w_["z1"])
@@ -352,9 +382,9 @@ def bake(cfg, tdir, odir):
     _, first = np.unique(cells[order], axis=0, return_index=True)
     sel = order[first]
     tx, tz, Th = tx[sel], tz[sel], Th[sel]
-    if len(tx) > 45000:
+    if len(tx) > B.tree_cap(zf):
         d = np.hypot(tx - L.xcf(np.clip(tz, 0, zf)), tz - np.clip(tz, 0, zf))
-        sel = np.argsort(d, kind="stable")[:45000]
+        sel = np.argsort(d, kind="stable")[:B.tree_cap(zf)]
         tx, tz, Th = tx[sel], tz[sel], Th[sel]
     o = np.argsort(tz, kind="stable")
     trees = np.stack((tx[o], tz[o], Th[o]), 1).astype(np.float32)
@@ -418,11 +448,11 @@ def bake(cfg, tdir, odir):
     lt = cfg["light"]
     lines = [f"# {cfg['name']}: written by make_park.py, do not edit by hand",
              f"id {cid}", f"name {cfg['name']}", f"place {cfg['place']}", f"level {cfg['level']}", f"mode {cfg['mode']}",
-             f"finish {zf:.0f}", f"sun {lt['sun'][0]} {rel(lt['sun'][1])}", f"sunfar {lt['sunfar'][0]} {rel(lt['sunfar'][1])}",
+             f"finish {zf:.0f}", f"edition {cfg.get('edition', 0)}", f"sun {lt['sun'][0]} {rel(lt['sun'][1])}", f"sunfar {lt['sunfar'][0]} {rel(lt['sunfar'][1])}",
              f"light {lt.get('mood', 'day')}", f"river {river}", f"treeline {treeline:.0f}", f"fog {river + 1000}"]
     lines += [f"gate {g['z']:.1f} {g['dx']:.2f}" for g in gates]
     lines += [f"kick {k['z']:.1f} {k['dx']:.1f} {k['h']} {k['L']} {k['hw']}" for k in kickers]
-    if pipe:
+    for pipe in pipes:
         lines.append(f"pipe {pipe['z0']} {pipe['z1']} {pipe['flat']} {pipe['radius']} {pipe['height']}")
     lines += [f"rail {r['type']} {r['z0']:.1f} {r['dx0']:.2f} {r['h0']:.2f} {r['z1']:.1f} {r['dx1']:.2f} {r['h1']:.2f} {r['w']}"
               for r in rails]
@@ -552,7 +582,7 @@ def validate(r):
             v = np.abs(H(xx + sgn * 3, q) - H(xx, q)) / 3 - np.abs(raw2 - raw) / 3
             steep = max(steep, float(np.percentile(v, 98)))
     ngr = len(rails)
-    c = [("z of finish (m)", zf, "380..3000", 380 <= zf <= 3000),
+    c = [("z of finish (m)", zf, "380..7000", 380 <= zf <= 7000),
          ("max |xc| (m)", float(np.abs(L.xc).max()), "<= 100", np.abs(L.xc).max() <= 100),
          ("max |dxc/dz|", float(np.abs(d1[on]).max()), "<= 0.5", np.abs(d1[on]).max() <= .5),
          ("min plan radius (m)", float(1 / max(1e-9, curv[on].max())), ">= 38", 1 / max(1e-9, curv[on].max()) >= 38),
@@ -572,7 +602,7 @@ def validate(r):
          ("houses on the guide line", block, "0", block == 0),
          ("rails running into a house", str(through), "[]", not through),
          ("trees in the corridor", inside, "0", inside == 0),
-         ("trees", len(trees), "<= 45000", len(trees) <= 45000)]
+         ("trees", len(trees), f"<= {B.tree_cap(zf)}", len(trees) <= B.tree_cap(zf))]
     extra = dict(length_m=round(float(s[-1])), drop_m=round(float(y[0] - y[-1])), kickers=len(kickers),
                  grindables=ngr, houses=len(r["houses"]), gates=len(gates),
                  fails=[n for n, _, _, good in c if not good])

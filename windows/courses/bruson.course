@@ -3,42 +3,72 @@ id bruson
 name Bruson
 place Valais, Switzerland
 level Medium
-finish 1450
-fork 4
+finish 2900
+edition 2
+fork 8
 sun 14 67.0
 sunfar 22 78.0
-river -1419
+river -1387
 treeline -35
-fog -419
+fog -387
 gate 60.0 0.00
 gate 108.0 -4.00
 gate 155.0 2.00
 gate 240.0 -1.50
-gate 280.0 5.00
-gate 368.0 -1.50
+gate 304.0 3.00
+gate 368.0 -3.50
 gate 431.0 2.00
-gate 517.0 -1.50
-gate 603.0 2.00
-gate 688.0 -1.50
-gate 730.0 2.00
-gate 815.0 -1.50
-gate 871.0 2.50
-gate 927.0 -2.00
-gate 1012.0 1.50
-gate 1080.0 -3.50
-gate 1148.0 4.00
-gate 1216.0 -2.50
-gate 1283.0 2.00
-gate 1368.0 -1.50
-gate 1436.0 0.00
+gate 516.0 -1.50
+gate 554.0 5.00
+gate 642.0 -1.50
+gate 707.0 2.00
+gate 792.0 -1.50
+gate 859.0 2.00
+gate 944.0 -1.50
+gate 985.0 2.00
+gate 1070.0 -1.50
+gate 1134.0 4.00
+gate 1198.0 -2.50
+gate 1262.0 4.50
+gate 1325.0 -2.00
+gate 1410.0 1.50
+gate 1481.0 -4.00
+gate 1551.0 2.00
+gate 1636.0 -1.50
+gate 1714.0 2.00
+gate 1800.0 -1.50
+gate 1841.0 2.00
+gate 1926.0 -1.50
+gate 1988.0 4.50
+gate 2049.0 -2.00
+gate 2134.0 1.50
+gate 2183.0 -4.00
+gate 2231.0 2.00
+gate 2316.0 -1.50
+gate 2380.0 3.00
+gate 2444.0 -3.50
+gate 2507.0 2.00
+gate 2592.0 -1.50
+gate 2637.0 2.00
+gate 2722.0 -1.50
+gate 2771.0 2.00
+gate 2886.0 0.00
 kick 170.0 0.0 1.35 12 3.4
-kick 298.0 5.0 1.5 12 3.0
-kick 298.0 -5.6 2.3 14 2.6
-kick 618.0 0.0 1.8 13 3.4
-kick 942.0 0.0 1.9 13 3.2
+kick 572.0 5.0 1.5 12 3.0
+kick 572.0 -5.6 2.3 14 2.6
+kick 722.0 0.0 1.8 13 3.4
+kick 1000.0 0.0 1.9 13 3.2
+kick 1340.0 0.0 2.2 14 3.0
+kick 1856.0 0.0 2.3 14 3.0
+kick 2064.0 0.0 2.2 14 3.0
+kick 2246.0 0.0 2.3 14 3.0
+kick 2522.0 0.0 1.8 13 3.4
+kick 2786.0 0.0 1.9 13 3.2
 drop 446.0 1.4 20 TSAI ROLL
-drop 745.0 1.9 20 BRUSON STEP
-drop 1298.0 2.6 20 MAYENS EDGE
+drop 874.0 1.9 20 BRUSON STEP
+drop 1566.0 2.4 20 MAYENS EDGE
+drop 1730.0 2.0 20 LARCH LEAP
+drop 2652.0 2.6 20 LAST CHALET
 credit Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.
 credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
 credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

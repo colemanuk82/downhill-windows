@@ -9,7 +9,9 @@ enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
 enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
            A_DLSS, A_GENERATE, // from here on, Windows only
            A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS,
-           A_PLAY0 }; // A_PLAY0 + n picks the nth mode of the menu, the tour last
+           A_BOOK, A_JACKET, A_WEATHER, // the records screen, and the next jacket
+           A_PLAY0, // A_PLAY0 + n picks the nth mode of the menu, the tour last
+           A_SWATCH = A_PLAY0 + 16 }; // and A_SWATCH + n the nth jacket
 
 struct PadLabels {
     const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip, *view;
@@ -32,10 +34,12 @@ struct PadReport {
         NavDown = 1024,
         Watch = 2048,
         Save = 4096,
-        View = 8192
+        View = 8192,
+        Stick = 16384 // the right stick pressed in
     };
     float x = 0, y = 0, brake = 0, tuck = 0;
     unsigned keys = 0;
+    float rx = 0, ry = 0; // the right stick: looking round
 };
 
 #ifdef __OBJC__
@@ -55,7 +59,8 @@ inline PadReport readPad(GCExtendedGamepad* p) {
                 (p.buttonMenu.pressed ? K::Menu : 0u) | (p.leftShoulder.pressed ? K::Backflip : 0u) |
                 (p.rightShoulder.pressed ? K::Frontflip : 0u) | (p.dpad.left.pressed ? K::Left : 0u) |
                 (p.dpad.right.pressed ? K::Right : 0u) | (p.dpad.up.pressed ? K::Up : 0u) |
-                (p.dpad.down.pressed ? K::Down : 0u)};
+                (p.dpad.down.pressed ? K::Down : 0u) | (p.rightThumbstickButton.pressed ? K::Stick : 0u),
+            p.rightThumbstick.xAxis.value, p.rightThumbstick.yAxis.value};
 }
 #endif
 
@@ -69,7 +74,8 @@ struct Pad {
     int row = 0;
     unsigned held = 0, taps = 0, blocked = 0;
     bool blockStick = false, blockBrake = false, blockTuck = false;
-    float steer = 0, brake = 0, tuck = 0;
+    float steer = 0, brake = 0, tuck = 0, lean = 0;
+    float lookX = 0, lookY = 0; // the head turned: right and up, 0 when the stick is let go
     float dead = .15f, sens = 1; // the player's stick settings, and which trigger is which
     bool swapped = false;
 
@@ -104,6 +110,12 @@ struct Pad {
             if (s.y < (held & K::NavDown ? -.36f : -.65f))
                 keys |= K::NavDown;
         }
+        // weight, fore and aft. Its own notch at the centre, so that a hard carve does not rock the board
+        const float ly = r > 0 ? (s.y / r) * t : 0;
+        lean = std::fabs(ly) < .28f ? 0 : (ly > 0 ? 1.f : -1.f) * (std::fabs(ly) - .28f) / .72f;
+        const float rr = std::hypot(s.rx, s.ry), rt = sat((rr - .2f) / .78f);
+        lookX = rt > 0 ? s.rx / rr * rt : 0;
+        lookY = rt > 0 ? s.ry / rr * rt : 0;
         blockBrake &= s.brake > .07f;
         blockTuck &= s.tuck > .07f;
         const float left = blockBrake ? 0 : sat((s.brake - .07f) / .93f);
@@ -121,11 +133,7 @@ struct Pad {
         const unsigned pressed = taps, down = held | taps;
         taps = 0;
         if (mode == M_REPLAY)
-            return (pressed & (K::Menu | K::Back | K::Jump | K::Watch)) ? A_SKIP : A_NONE;
-        if ((mode == M_RESULTS || mode == M_PAUSE) && (pressed & K::Save))
-            return down & K::Backflip ? A_PORTRAIT : A_SAVE;
-        if (mode != M_TITLE && pressed & K::Watch)
-            return A_WATCH;
+            return (pressed & (K::Menu | K::Back | K::Jump)) ? A_SKIP : A_NONE;
         if (mode == M_PAUSE) {
             if (pressed & (K::Back | K::Menu))
                 return A_RESUME;
@@ -142,6 +150,8 @@ struct Pad {
             return A_PAUSE;
         if (!in.steer)
             in.steer = down & (K::Right | K::Left) ? float(bool(down & K::Right)) - float(bool(down & K::Left)) : steer;
+        if (!in.lean)
+            in.lean = lean;
         in.brake = std::max(in.brake, down & K::Down ? 1.f : brake);
         in.up = std::max(in.up, down & K::Up ? 1.f : tuck);
         in.jump |= bool(down & K::Jump);

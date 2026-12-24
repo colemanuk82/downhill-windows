@@ -3,6 +3,7 @@ id = "saasblack"
 name = "Saas Black"
 place = "Valais, Switzerland"
 level = "Hard"
+edition = 2   # re-laid longer: old bests do not stand
 
 [source]
 dtm = "swissalti3d_*.tif"
@@ -11,9 +12,12 @@ coarse = "Copernicus_DSM_COG_10_*.tif"
 epsg = 2056
 
 [line]
-start = [2633564.0, 1102424.0]
-finish = [2634864.0, 1104675.7]
-half_width = [[-20, 11.5], [650, 10.0], [1300, 12.0], [1950, 10.5], [2600, 14]]
+start = [2633684.0, 1101344.0]
+finish = [2637163.5, 1105208.4]
+half_width = [[-20, 11.5], [130, 12.8], [290, 10.5], [440, 12.4], [590, 10.5], [740, 11.6], [860, 10.3], [970, 12.8], [1090, 10.2], [1230, 11.7], [1380, 10.1], [1500, 11.9], [1610, 10.2], [1750, 12], [1860, 10.2], [2010, 12.1], [2160, 10.3], [2290, 12.1], [2450, 10.1], [2570, 13], [2720, 10.4], [2870, 12.2], [2980, 10.4], [3120, 12.3], [3270, 10.1], [3420, 12.8], [3550, 10.4], [3670, 12.9], [3800, 10.1], [3950, 11.5], [4100, 10.2], [4210, 11.5], [4340, 10.3], [4480, 12.5], [4610, 10], [4770, 12.1], [4880, 10.2], [4990, 11.5], [5200, 14]]
+
+[extend]                      # where the real ground is too flat or climbs, the whole mountain is tilted to fall
+grade = [-0.62, -0.22]
 
 [rules]                       # what this level allows; see README.md
 grade = [-0.72, -0.17]
@@ -30,9 +34,9 @@ sun = [12, 95]
 sunfar = [20, 105]
 
 [features]
-drop_names = ["HIGH FALL", "SERAC", "GREY WALL", "THE CHUTE"]
-drop_heights = [1.6, 2.0, 2.4, 2.8]
-kickers = 8
+drop_names = ["HIGH FALL", "SERAC", "GREY WALL", "THE CHUTE", "BROKEN RIB", "SECOND WIND", "LONG DROP"]
+drop_heights = [1.6, 2.0, 2.4, 2.2, 2.0, 2.4, 2.8]
+kickers = 15
 
 [credits]
 lines = [

@@ -25,7 +25,49 @@ Each course's drop names are invented, loosely after local places.
 
 ## Music
 
-The songs the game was put together with come from [Pixabay](https://pixabay.com/service/license-summary/), under its content license. They are not in this repository. Thank you to 331music, AlexGrohl, AlisiaBeats, AudioDollar, BearStockMusic, Berrydeep, KitKatMusic, MuzaProduction, Rockot, tramp963 and Turning_Pages. Titles are in [windows/MUSIC.md](windows/MUSIC.md).
+All 35 songs come from [Pixabay](https://pixabay.com/service/license-summary/), under its content license. The files are not in this repository.
+
+| Song | Artist |
+| --- | --- |
+| [Fighter](https://pixabay.com/music/indie-pop-fighter-punk-rock-10263/) | Pixabay user 22941069 |
+| [Punk Rock Track](https://pixabay.com/music/alternative-punk-rock-track-149124/) | attic13 |
+| [Zapatista Garage Punk](https://pixabay.com/music/rock-zapatista-garage-punk-instrumental-instrumental-201262/) | JoshuaHudesMusic |
+| [Am Stram Gram Punk](https://pixabay.com/music/punk-am-stram-gram-punk-instrumental-201260/) | JoshuaHudesMusic |
+| [Going Nowhere Fast](https://pixabay.com/music/hard-rock-going-nowhere-fast-new-version-instrumental-225376/) | JoshuaHudesMusic |
+| [Punk Rock](https://pixabay.com/music/rock-punk-rock-287442/) | Audiogreen |
+| [Punk Rock - Heatwave](https://pixabay.com/music/punk-punk-rock-heatwave-545931/) | vibemode |
+| [Daily Struggle](https://pixabay.com/music/punk-daily-struggle-punk-rock-song-getting-through-one-day-at-a-time-616589/) | OpenMindAudio |
+| [Burnout Rage](https://pixabay.com/music/punk-burnout-rage-punk-rock-song-turning-anger-into-strength-616590/) | OpenMindAudio |
+| [Escape](https://pixabay.com/music/punk-escape-punk-rock-song-escaping-a-boring-routine-616601/) | OpenMindAudio |
+| [Garage Punk Rock](https://pixabay.com/music/old-school-hip-hop-garage-punk-rock-627770/) | 331music |
+| [Garage Punk](https://pixabay.com/music/religious-theme-garage-punk-600433/) | 331music |
+| [Grunge Punk](https://pixabay.com/music/punk-grunge-punk-603103/) | 331music |
+| [Punk Rock Action](https://pixabay.com/music/punk-punk-rock-action-559348/) | NewEraMusic |
+| [Fast and Aggressive](https://pixabay.com/music/punk-instrumental-thrash-metalpunk-fast-and-agressive-453035/) | DavidJBarrios |
+| [Polish Punk Rock](https://pixabay.com/music/punk-polish-punk-rock-instrumental-252480/) | NickPanek |
+| [Irish Punk Rebel](https://pixabay.com/music/punk-irish-punk-rebel-211985/) | NickPanek |
+| [Skater Punk Rock](https://pixabay.com/music/punk-skater-punk-rock-instrumental-232237/) | NickPanek |
+| [Punk Rock](https://pixabay.com/music/punk-punk-rock-644620/) | JonasBlakewood |
+| [Drown in Your Lies](https://pixabay.com/music/pop-drown-in-your-lies-poppunk-270177/) | NoxAwake |
+| [Everything I Hate](https://pixabay.com/music/rock-everything-i-hate-338764/) | alanajordan |
+| [Rebel Echoes](https://pixabay.com/music/rock-rebel-echoes-punk-rock-202398/) | HoggyArt |
+| [Skankin' All Night](https://pixabay.com/music/ska-skankinx27-all-night-241337/) | erika14666 |
+| [Inutiles](https://pixabay.com/music/punk-02-inutiles-211160/) | 20AEB |
+| [La Vida Sigue Igual](https://pixabay.com/music/punk-04-la-vida-sigue-igual-211163/) | 20AEB |
+| [Gravity Clash](https://pixabay.com/music/rock-gravity-clash-the-extreme-sport-rock-470596/) | AlexGrohl |
+| [Supa Sonic](https://pixabay.com/music/electro-supa-sonic-638546/) | AlisiaBeats |
+| [Extreme Sport Rock](https://pixabay.com/music/hard-rock-extreme-sport-rock-603564/) | BearStockMusic |
+| [Winner Takes It All](https://pixabay.com/music/hard-rock-winner-takes-it-all-224834/) | MuzaProduction |
+| [Indie Punk Instrumental](https://pixabay.com/music/build-up-scenes-indie-punk-instrumental-188523/) | Bertsz |
+| [Post Punk](https://pixabay.com/music/punk-post-punk-592892/) | BearStockMusic |
+| [Never Far From You](https://pixabay.com/music/ska-never-far-from-you-ska-brotheration-reggae-instrumental-135981/) | Brotheration Records |
+| [Winter Days](https://pixabay.com/music/beats-winter-days-13259/) | KitKatMusic |
+| [NYC Winter](https://pixabay.com/music/beats-nyc-winter-relaxing-lo-fi-music-265222/) | tramp963 |
+| [Snowy Pine Courtyard](https://pixabay.com/music/lofi-snowy-pine-courtyard-651693/) | Turning_Pages |
+
+## Announcer
+
+The announcer's lines in `windows/voice` were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache 2.0), using the model files of [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx): a blend of its stock voices, then processed for an arcade cabinet by `windows/tools/announcer.py`, which can remake them. It is a synthetic voice and imitates nobody. The model itself is not part of the game.
 
 ## Third-party parts of the Windows version
 

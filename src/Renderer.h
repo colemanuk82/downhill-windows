@@ -123,7 +123,7 @@ struct Renderer {
     id<MTLComputePipelineState> kWide, kFarV, kFarB, kClear, kStamp, kMip, kSplat, kRes, kOcc, kGrains, kRidSh, kDown,
         kBlur;
     id<MTLDepthStencilState> dWrite, dRead, dShadow;
-    id<MTLTexture> tC, tCN, tPack, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tSky,
+    id<MTLTexture> tC, tCN, tPack, tWear, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tSky,
         tShade, tImA, tImB, vDens, vLight, vOcc;
     F4 impDim[6]; // portrait half width, foot, top
     id<MTLBuffer> bPatchI, bFarV, bMV, bMI, bGrid, bGrain;
@@ -467,7 +467,7 @@ struct Renderer {
                 size_t k = (size_t)j * g.cnx + i;
                 float dx = x - W->xc(z);
                 float rock = ss(1.0f, 1.5f, std::sqrt(gx * gx + gz * gz)) * ss(2, 8, std::fabs(dx) - W->hw(z));
-                F4 snow = snowToday(haldenSnow(x, z, dx));
+                F4 snow = W->snowAt(x, z);
                 pack[k * 4] = snow.x;
                 pack[k * 4 + 1] = snow.y;
                 pack[k * 4 + 2] = snow.z;
@@ -475,12 +475,30 @@ struct Renderer {
                 cn[k * 4] = gx;
                 cn[k * 4 + 1] = gz;
                 cn[k * 4 + 2] = mx(.35f, W->AO[k]);
-                cn[k * 4 + 3] = W->DYE[k] - rock;
+                // below a fifth of dye, and no rock: the lee of a bump
+                cn[k * 4 + 3] = W->DYE[k] > 0 || rock > 0 ? W->DYE[k] - rock : .2f * W->LEE[k];
             }
         });
         tCN = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R, S);
         put(tCN, cn.data(), (size_t)G.cnx * 8);
         tPack = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R, S);
+        tWear = tex2(MTLPixelFormatRGBA8Unorm, G.cnx, G.cnz, true, R, S);
+        {
+            std::vector<uint8_t> wear((size_t)G.cnx * G.cnz * 4);
+            par(G.cnz, [&, this](int j) {
+                for (int i = 0; i < W->G.cnx; i++) {
+                    const float x = W->G.cx0 + i * W->G.ccell, z = W->G.cz0 + j * W->G.ccell;
+                    float ribbon, dark, polish, side;
+                    W->rough.paint(x, z, x - W->xc(z), ribbon, dark, polish, side);
+                    uint8_t* o = &wear[((size_t)j * W->G.cnx + i) * 4];
+                    o[0] = (uint8_t)(ribbon * 255 + .5f);
+                    o[1] = (uint8_t)(dark * 255 + .5f);
+                    o[2] = (uint8_t)(polish * 255 + .5f);
+                    o[3] = (uint8_t)(sat(side / 8 + .5f) * 255 + .5f);
+                }
+            });
+            put(tWear, wear.data(), (size_t)G.cnx * 4);
+        }
         put(tPack, pack.data(), (size_t)G.cnx * 8);
         tTL = tex2(MTLPixelFormatRGBA16Float, TN, TN, true, R, S);
         put(tTL, tile.data(), (size_t)TN * 8);
@@ -600,7 +618,7 @@ struct Renderer {
                 fail("frame buffer allocation failed");
         }
         for (id<MTLTexture> t :
-             {tC, tCN, tPack, tTL, tFb, tBG, tNT, tW, tFC, tTrail, tTrailLv[0], tTrailLv[TRAIL_MIPS],
+             {tC, tCN, tPack, tWear, tTL, tFb, tBG, tNT, tW, tFC, tTrail, tTrailLv[0], tTrailLv[TRAIL_MIPS],
               tRS[0], tRS[1], tSky, tShade, tImA, tImB, vDens, vLight, vOcc})
             if (!t)
                 fail("texture allocation failed");
@@ -788,6 +806,7 @@ struct Renderer {
             id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
             [b generateMipmapsForTexture:tCN];
             [b generateMipmapsForTexture:tPack];
+            [b generateMipmapsForTexture:tWear];
             [b generateMipmapsForTexture:tTL];
             [b generateMipmapsForTexture:tFb];
             [b endEncoding];
@@ -1436,9 +1455,9 @@ struct Renderer {
             [r setFragmentBytes:&G length:sizeof G atIndex:1];
             [r setVertexBuffer:S.patch offset:0 atIndex:2];
             id<MTLTexture> vt[5] = {tC, tW, tTL, tTrail, tPack},
-                           ft[11] = {tCN, tFC, tTL, tTrail, tSM, RSM, vLight, tFb, tNT, tShade, tPack};
+                           ft[12] = {tCN, tFC, tTL, tTrail, tSM, RSM, vLight, tFb, tNT, tShade, tPack, tWear};
             [r setVertexTextures:vt withRange:NSMakeRange(0, 5)];
-            [r setFragmentTextures:ft withRange:NSMakeRange(0, 11)];
+            [r setFragmentTextures:ft withRange:NSMakeRange(0, 12)];
             if (np)
                 [r drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                               indexCount:6144

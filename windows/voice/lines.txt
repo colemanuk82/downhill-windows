@@ -1,0 +1,151 @@
+# The announcer's lines. Put a file of the same name here (.ogg, .mp3, .wav or .flac) to replace one,
+# or add GROUP_N files to give him more to say.
+title_1 | Downhill!
+idle_1 | Insert snow to continue!
+idle_2 | The mountain is waiting!
+idle_3 | Come on, pick one!
+choose_1 | Choose your mountain!
+jacket_1 | Looking sharp!
+jacket_2 | Very stylish!
+jacket_3 | That's the one!
+records_1 | Records!
+options_1 | Options!
+mode_score_1 | Score run!
+mode_race_1 | Race!
+mode_trial_1 | Time trial!
+mode_slalom_1 | Slalom!
+mode_practice_1 | Free practice!
+mode_free_1 | Freeride!
+mode_tour_1 | World tour!
+mountain_halden_1 | Halden!
+mountain_bruson_1 | Bruson!
+mountain_grindelwald_1 | Grindelwald!
+mountain_ladole_1 | La Dôle!
+mountain_saasblue_1 | Saas Glacier!
+mountain_saasblack_1 | Saas Black!
+mountain_zermatt_1 | Zermatt!
+mountain_lantern_1 | Lantern Village!
+mountain_amberwood_1 | Amber Wood!
+mountain_gulch_1 | Pipeworks Gulch!
+mountain_scrapyard_1 | Scrapyard Park!
+mountain_moonpipe_1 | Moon Pipe!
+mountain_skyhook_1 | Skyhook!
+three_1 | Three!
+two_1 | Two!
+one_1 | One!
+go_1 | Go!
+dropin_1 | Drop in!
+dropin_2 | Riders ready, drop in!
+dropin_3 | Here we go!
+dropin_4 | Send it!
+landed_1 | Landed!
+landed_2 | Clean!
+landed_3 | Nice one!
+landed_4 | Lovely!
+stomp_1 | Stomped it!
+stomp_2 | Right on the money!
+stomp_3 | Smooth as you like!
+huge_1 | Huge!
+huge_2 | Monster air!
+huge_3 | Sky high!
+huge_4 | Call air traffic control!
+unbelievable_1 | Unbelievable!
+unbelievable_2 | Are you seeing this?
+unbelievable_3 | That is outrageous!
+grab_1 | What a grab!
+grab_2 | Grab of the day!
+grab_3 | Hang on to it!
+grab_melon_1 | Melon!
+grab_melon_2 | Juicy melon!
+grab_indy_1 | Indy grab!
+grab_method_1 | Method!
+grab_method_2 | Look at that method!
+grab_stalefish_1 | Stalefish!
+grab_nose_1 | Nose grab!
+grab_tail_1 | Tail grab!
+grab_mute_1 | Mute grab!
+backflip_1 | Backflip!
+backflip_2 | Over he goes!
+backflip_3 | Upside down!
+frontflip_1 | Front flip!
+frontflip_2 | Head first!
+double_backflip_1 | Double backflip!
+double_frontflip_1 | Double front flip!
+triple_1 | Triple flip!
+spin_180_1 | One eighty!
+spin_360_1 | Three sixty!
+spin_540_1 | Five forty!
+spin_720_1 | Seven twenty!
+spin_900_1 | Nine hundred!
+spin_1080_1 | Ten eighty!
+spin_1260_1 | Twelve sixty!
+spin_1440_1 | Fourteen forty!
+grind_1 | Grinding!
+grind_2 | On the rail!
+grind_3 | Slide it!
+grind_long_1 | He's still on it!
+grind_long_2 | Still going!
+combo_1 | Combo!
+combo_2 | Linking them up!
+combo_mega_1 | Mega combo!
+combo_max_1 | Mountain-shaking combo!
+combo_long_1 | He's linking them!
+combo_long_2 | Don't stop now!
+combo_long_3 | The crowd can't count that fast!
+switch_1 | Backwards!
+switch_2 | Switch! Show off!
+switch_3 | Wrong way round!
+boost_1 | Boost!
+boost_2 | Turbo legs!
+boost_3 | Hold on tight!
+sketchy_1 | Ooh, just about!
+sketchy_2 | He'll take it!
+sketchy_3 | That'll do!
+sketchy_4 | Wobbly, but it counts!
+fall_1 | Wipeout!
+fall_2 | Ouch!
+fall_3 | He didn't mean to do that!
+fall_4 | That's going to hurt tomorrow!
+fall_5 | Has anyone seen his hat?
+fall_6 | Snow for lunch!
+fall_7 | That was not the plan!
+fall_8 | Oh dear, oh dear!
+tree_1 | Mind the tree!
+tree_2 | That tree was there first!
+tree_3 | Timber!
+net_1 | Straight into the net!
+net_2 | Catch of the day!
+gate_1 | You missed the gate!
+gate_2 | Wrong side of that one!
+gate_3 | The gate is over there!
+first_1 | First place!
+first_2 | Out in front!
+pass_1 | He's passed him!
+pass_2 | Straight past!
+pass_3 | He's through!
+pass_4 | What a move!
+last_1 | Last place, come on!
+last_2 | Wake up at the back!
+final_1 | Final stretch!
+final_2 | Not far now!
+photo_1 | Photo finish!
+rider_down_1 | Rider down!
+rider_down_2 | Somebody's gone over!
+rider_down_3 | Down they go!
+finish_1 | Across the line!
+finish_2 | And that's the finish!
+amazing_1 | Amazing score!
+amazing_2 | What a run!
+record_1 | New record!
+record_2 | That's a new best!
+gold_1 | Gold medal!
+silver_1 | Silver medal!
+bronze_1 | Bronze medal!
+winner_1 | Winner!
+winner_2 | We have a winner!
+unlucky_1 | Better luck next time!
+unlucky_2 | Have another go!
+unlucky_3 | So close, maybe!
+goal_1 | Goal!
+goal_2 | Job done!
+snowman_1 | Snowman!

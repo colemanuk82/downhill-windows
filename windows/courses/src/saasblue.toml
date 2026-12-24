@@ -3,6 +3,7 @@ id = "saasblue"
 name = "Saas Glacier"
 place = "Valais, Switzerland"
 level = "Medium"
+edition = 2   # re-laid longer: old bests do not stand
 
 [source]
 dtm = "swissalti3d_*.tif"
@@ -11,9 +12,12 @@ coarse = "Copernicus_DSM_COG_10_*.tif"
 epsg = 2056
 
 [line]
-start = [2634601.0, 1101503.0]
-finish = [2635087.2, 1104260.5]
-half_width = [[-20, 13.5], [700, 12.0], [1400, 14.0], [2100, 12.5], [2800, 14]]
+start = [2633641.0, 1100423.0]
+finish = [2637165.2, 1104775.0]
+half_width = [[-20, 13.5], [130, 12.8], [270, 12], [420, 13], [550, 11.7], [710, 12.5], [830, 10.8], [990, 12.4], [1120, 11.3], [1250, 12.6], [1400, 11.9], [1550, 12.2], [1680, 11.7], [1790, 12.2], [1930, 11.8], [2050, 11.6], [2180, 12], [2340, 12.4], [2480, 10.8], [2620, 12.5], [2750, 11.5], [2860, 11.8], [3000, 11.3], [3140, 11.6], [3270, 12], [3380, 12.6], [3520, 11.3], [3630, 12.6], [3770, 11.7], [3880, 12.5], [4030, 11.1], [4170, 11.8], [4330, 11.5], [4490, 13], [4620, 11.6], [4750, 12.5], [4910, 11.4], [5070, 11.7], [5180, 10.7], [5320, 11.8], [5600, 14]]
+
+[extend]                      # where the real ground is too flat or climbs, the whole mountain is tilted to fall
+grade = [-0.50, -0.20]
 
 [rules]                       # what this level allows; see README.md
 grade = [-0.52, -0.1]
@@ -30,13 +34,14 @@ sun = [14, 70]
 sunfar = [22, 80]
 
 [features]
-drop_names = ["NEVE ROLL", "ICE STEP", "MORAINE", "FEE EDGE"]
-drop_heights = [1.4, 1.7, 1.9, 2.4]
-kickers = 9
+drop_names = ["NEVE ROLL", "ICE STEP", "MORAINE", "FEE EDGE", "FAR SHELF", "SLEEPY HOLLOW", "HOME STRAIGHT"]
+drop_heights = [1.4, 1.7, 1.9, 1.6, 1.8, 2.0, 2.4]
+kickers = 16
 
 [credits]
 lines = [
   "Terrain: (c)swisstopo (swissALTI3D, swissSURFACE3D Raster), modified.",
   "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
   "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30",
+  "Parts of this run are steeper than the real mountain: that pitch was made up.",
 ]

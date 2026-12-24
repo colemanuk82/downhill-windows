@@ -156,6 +156,30 @@ static const Key K_BL[] = {{0, .12f},   {240, .12f}, {360, .34f},  {460, .30f}, 
 static const Key K_BR[] = {{0, .16f},   {240, .20f}, {360, .42f},  {460, .36f},  {540, .16f}, {800, .20f},
                            {850, .36f}, {930, .20f}, {1150, .24f}, {1220, .14f}, {1450, .16f}};
 
+// Halden as it is played: twice the length, all of it made up. The first 1350 m are the tables above; below them a wide
+// gully, a bare rib and then tight timber to the new finish. The arrays above stay as they were for the pinned self-test.
+static const Key K_SLOPE2[] = {{-150, -.50f}, {-14, -.44f},  {-6, -.07f},   {5, -.10f},    {20, -.46f},   {70, -.42f},
+                               {125, -.36f},  {165, -.35f},  {215, -.46f},  {290, -.37f},  {400, -.41f},  {470, -.36f},
+                               {560, -.46f},  {640, -.38f},  {790, -.42f},  {870, -.35f},  {980, -.46f},  {1040, -.36f},
+                               {1140, -.45f}, {1200, -.36f}, {1350, -.40f}, {1500, -.46f}, {1580, -.38f}, {1660, -.47f},
+                               {1760, -.36f}, {1880, -.43f}, {1980, -.33f}, {2070, -.45f}, {2180, -.36f}, {2300, -.44f},
+                               {2400, -.35f}, {2520, -.45f}, {2640, -.36f}, {2760, -.40f}, {2854, -.24f}, {2899, -.12f},
+                               {2954, -.12f}, {3014, -.32f}, {3124, -.50f}};
+static const Key K_X2[] = {{-150, 0},  {70, 0},    {165, 13},  {262, -9},   {352, -25}, {450, 0},   {540, 21},  {640, 8},
+                           {745, -17}, {845, -29}, {950, -7},  {1060, 19},  {1165, 23}, {1290, 1},  {1400, -5}, {1520, 14},
+                           {1640, -4}, {1760, -18}, {1890, 2}, {2020, 22},  {2150, 6},  {2250, -20}, {2360, -30}, {2480, -6},
+                           {2600, 18}, {2720, 8},  {2848, 0},  {2990, 0}};
+static const Key K_HW2[] = {{-20, 9},     {40, 11},     {150, 10},     {260, 9.5f},  {350, 9},      {470, 9.5f}, {540, 13},
+                            {690, 10},    {780, 12},    {860, 9},      {930, 10},    {1040, 13},    {1140, 10.5f},
+                            {1250, 13},   {1380, 10},   {1450, 12},    {1560, 14},   {1720, 13.5f}, {1860, 11},  {1980, 13},
+                            {2100, 9.5f}, {2220, 10},   {2340, 9},     {2480, 10.5f}, {2600, 9},    {2720, 11},  {2848, 14}};
+static const Key K_BL2[] = {{0, .12f},    {240, .12f},  {360, .34f},  {460, .30f},  {540, .10f},  {800, .12f},  {850, .30f},
+                            {930, .16f},  {1150, .16f}, {1220, .08f}, {1350, .14f}, {1450, .30f}, {1560, .46f}, {1720, .44f},
+                            {1860, .06f}, {1960, -.10f}, {2100, .18f}, {2300, .30f}, {2500, .16f}, {2700, .24f}, {2848, .12f}};
+static const Key K_BR2[] = {{0, .16f},    {240, .20f},  {360, .42f},  {460, .36f},  {540, .16f},  {800, .20f},  {850, .36f},
+                            {930, .20f},  {1150, .24f}, {1220, .14f}, {1350, .20f}, {1450, .34f}, {1580, .50f}, {1720, .46f},
+                            {1860, .08f}, {1960, -.08f}, {2100, .22f}, {2300, .38f}, {2500, .20f}, {2700, .32f}, {2848, .16f}};
+
 struct Drop {
     float z, lip, d, w, land, len;
     std::string name;
@@ -204,6 +228,8 @@ struct Course {
                                 {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
     std::vector<std::string> credits;
     int crowd = -1; // people at the finish; -1: by the course
+    int edition = 0; // goes up when a mountain is re-laid: times, scores, ghosts and finds on the old one no longer count
+    std::string book() const { return edition ? id + "~" + std::to_string(edition) : id; } // its page of the record book
     // the survey
     float nx0 = 0, nz0 = 0, ncell = 0, flo = 0;
     int nnx = 0, nnz = 0;
@@ -214,6 +240,30 @@ struct Course {
     std::vector<Plant> trees, stones;
     bool real() const { return nnx > 0; }
     bool longRun() const { return finish > 1560; } // the original's sizes hold up to here
+    // Halden comes in two lengths: as first written, which only the pinned self-test rides, and twice that, which everyone else does.
+    float sink = 0; // how far the made-up range is set down, so that the longer run still finishes well above the valley
+    bool haldenLong() const { return !real() && edition > 0; }
+    static Course halden() {
+        Course c;
+        c.edition = 2;
+        c.finish = 2848;
+        c.end = c.finish + 76;
+        c.sink = 450;
+        c.river -= c.sink;
+        c.treeline -= c.sink * .5f;
+        c.drops.push_back({1715, -.14f, 2.2f, 3.5f, .50f, 60, "GULLY GAP"});
+        c.drops.push_back({2130, -.13f, 2.6f, 3.5f, .52f, 66, "TIMBER LINE"});
+        c.drops.push_back({2610, -.10f, 3.0f, 4.0f, .53f, 80, "LAST LEDGE"});
+        for (const Kick& k : {Kick{1540, 0, 1.8f, 13, 3.4f}, {1880, 5.0f, 1.6f, 12, 3.0f}, {1880, -5.6f, 2.4f, 14, 2.6f}, {2290, 0, 2.0f, 13, 3.2f},
+                              {2490, 0, 2.2f, 14, 3.0f}, {2730, 0, 1.9f, 13, 3.4f}})
+            c.kicks.push_back(k);
+        c.gates.resize(c.gates.size() - 2); // the two that led to the old finish
+        for (const GateK& g : {GateK{1322, -3}, {1376, 3}, {1436, -4}, {1490, 0}, {1615, 4}, {1665, -4}, {1790, 3}, {1850, 0}, {1955, -5},
+                               {2010, 4}, {2070, -3}, {2205, 4}, {2260, 0}, {2365, -4}, {2420, 3}, {2468, 0}, {2565, -3}, {2678, 4},
+                               {2712, 0}, {2800, -3}, {2830, 1}})
+            c.gates.push_back(g);
+        return c;
+    }
 
     // The text alone, for the list of courses.
     template <class P> bool describe(const P& path) {
@@ -258,6 +308,8 @@ struct Course {
                 in >> sunFar[0] >> sunFar[1];
             else if (k == "river")
                 in >> river;
+            else if (k == "edition")
+                in >> edition;
             else if (k == "crowd")
                 in >> crowd;
             else if (k == "treeline")
@@ -306,7 +358,7 @@ struct Course {
         end = finish + 76;
         if (fork >= (int)gates.size())
             fork = -1;
-        return gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 3050;
+        return gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 7100;
     }
     // And the mountain.
     template <class P> bool survey(const P& path) {
@@ -350,7 +402,7 @@ struct Course {
             v /= 255;
         int m = 0;
         num(m);
-        if (!f || m < 5900 || m > 12000)
+        if (!f || m < 5900 || m > 24000)
             return false;
         xc.resize((size_t)m);
         hw.resize((size_t)m);
@@ -448,6 +500,34 @@ static F4 snowToday(F4 s) { // loose, ice, groomed, depth
     return s;
 }
 
+// The weather over the run. All of it is looks: nothing the physics, the rivals' times or the random numbers read.
+enum Weather { SKY_CLEAR, SKY_CLOUD, SKY_SNOWFALL, SKY_STORM, NWEATHER };
+static int WEATHER = SKY_CLEAR;
+static int WEATHER_TURN = 0; // 0 holds all the way; 1 clearing on the way down; -1 closing in
+static const char* const WEATHER_NAMES[NWEATHER] = {"Clear", "High cloud", "Snowfall", "Storm"};
+static const char* const WEATHER_NOTES[NWEATHER] = {"Sharp sun and long shadows", "Flat light and soft shadows", "Steady snow and a shorter view",
+                                                    "Driven snow and gusts, gates show late"};
+struct SkyNow {
+    float cloud, fall, storm; // each 0..1: sun hidden, snow falling, gale
+};
+static SkyNow skyAt(float z) { // what it is like z metres down the course
+    float k = (float)WEATHER;
+    if (WEATHER_TURN)
+        k = lrp(k, mx(0.f, k - 2), WEATHER_TURN > 0 ? ss(.15f, .8f, z / Z_FINISH) : 1 - ss(.15f, .8f, z / Z_FINISH));
+    return {sat(k), sat(k - 1), sat(k - 2)};
+}
+static float gustAt(double t) { // 0..1, slow
+    return sat(.5f + .28f * (float)std::sin(t * .37) + .24f * (float)std::sin(t * .91 + 1.7 * std::sin(t * .13)));
+}
+static float windAt(float z, double t) { // 0 still air .. 1 the worst gust of a storm; for sound and rivals
+    const SkyNow k = skyAt(z);
+    return sat(.10f + .08f * k.cloud + .17f * k.fall + k.storm * (.25f + .40f * gustAt(t)));
+}
+static float visibilityAt(float z, double t) { // 1 the whole range .. about 0.1 in the thick of a storm
+    const SkyNow k = skyAt(z);
+    return sat(1 - .06f * k.cloud - .54f * k.fall - k.storm * (.25f + .08f * gustAt(t)));
+}
+
 struct World;
 static void planScenery(World&); // Scenery.h
 struct Mesh;
@@ -458,6 +538,7 @@ struct Tree;
 static void planLift(World&);
 static void planLife(World&);
 static void clearLift(const World&, std::vector<Tree>&);
+#include "Rough.h"
 struct World {
     struct Net { // safety netting along the outside of a bend: its posts, and which side of the line (+1: +x)
         std::vector<V3> p;
@@ -475,12 +556,70 @@ struct World {
     std::vector<F4> men; // snowmen to find: where, and which way each looks
     Geo G;
     std::vector<float> T, MAP, C, AO, DYE;
+    Rough rough; // worn line, ruts and bumps, already in C
+    std::vector<float> LEE; // 1 where one of those hides the snow from the sun
     std::vector<Tree> nearT, farT, rocks;
     std::vector<Obst> obst;
     std::vector<std::vector<int>> bins;
     Gate gates[64], alternate;
     std::vector<Gate> poles; // the slalom, laid over the last stretch of the run: the middle of each pair
     float poleZ = 0;         // where it starts
+    // ---- flags that go down when somebody rides over them: gates, slalom panels and the markers at the lips
+    struct Post {
+        V3 p;       // its foot, the middle of the pair of poles
+        float half; // half its width
+        int kind;   // 0 gates, 1 slalom, 2 lips
+    };
+    struct Down {
+        int post;
+        float yaw, fall, at; // which way, how far over it goes for the ground there, and when (Sim::time)
+    };
+    std::vector<Post> posts;              // in order down the run
+    mutable std::vector<Down> down;       // since the start of the ride
+    mutable std::vector<uint8_t> isDown;
+    void standUp() const {
+        down.clear();
+        isDown.assign(posts.size(), 0);
+    }
+    void plantFlags() {
+        posts.clear();
+        auto pair = [&](float x, float z, float half, float wide, int kind) {
+            for (int sd = -1; sd <= 1; sd += 2) {
+                const float x0 = x + sd * half, x1 = x0 + sd * wide;
+                posts.push_back({v3(.5f * (x0 + x1), mx(H(x0, z), H(x1, z)), z), .5f * wide, kind});
+            }
+        };
+        for (int g = 0; g < NGATE; g++)
+            pair(gates[g].x, gates[g].z, GATE_HALF, 1.f, 0);
+        if (FORK_GATE >= 0)
+            pair(alternate.x, alternate.z, GATE_HALF, 1.f, 0);
+        for (auto& q : poles)
+            pair(q.x, q.z, POLE_HALF, .72f, 1);
+        for (auto& k : KICKS)
+            pair(xc(k.z) + k.dx, k.z - .8f, k.hw + .25f, .34f, 2);
+        std::sort(posts.begin(), posts.end(), [](const Post& a, const Post& b) { return a.p.z < b.p.z; });
+        standUp();
+    }
+    // somebody has gone from a to b with his board this far off the snow: what he took with him, or -1
+    int runOver(V3 a, V3 b, float height, bool slalom, float time) const {
+        if (b.z <= a.z || height > 1.5f)
+            return -1;
+        auto it = std::lower_bound(posts.begin(), posts.end(), a.z, [](const Post& q, float z) { return q.p.z < z; });
+        for (; it != posts.end() && it->p.z < b.z; ++it) {
+            const int i = (int)(it - posts.begin());
+            if (isDown[(size_t)i] || (it->kind < 2 && (it->kind == 1) != slalom))
+                continue;
+            const float x = lrp(a.x, b.x, (it->p.z - a.z) / (b.z - a.z));
+            if (std::fabs(x - it->p.x) > it->half + .30f)
+                continue;
+            const float yaw = std::atan2(b.x - a.x, b.z - a.z), dx = std::sin(yaw), dz = std::cos(yaw);
+            const float rise = (H(it->p.x + dx * 1.6f, it->p.z + dz * 1.6f) - H(it->p.x, it->p.z)) / 1.6f;
+            down.push_back({i, yaw, PI * .5f - std::atan(rise) - .02f, time});
+            isDown[(size_t)i] = 1;
+            return i;
+        }
+        return -1;
+    }
     struct Rail {
         V3 a, b;      // ends of the riding edge
         V3 d;         // along it, in plan
@@ -512,7 +651,12 @@ struct World {
 
     // ------------------------------------------------ course and surface
     float xc(float z) const { return tabv(T.data(), G, z, 1); }
-    F4 snowAt(float x, float z) const { return snowToday(haldenSnow(x, z, x - xc(z))); }
+    F4 snowAt(float x, float z) const {
+        const float d = x - xc(z);
+        F4 s = snowToday(haldenSnow(x, z, d));
+        rough.wear(s, x, z, d);
+        return s;
+    }
     float zRun() const { return CO.longRun() ? Z_FINISH + 150 : 1575.f; } // ground looked after for the rider
     float hw(float z) const { return tabv(T.data(), G, z, 2); }
     float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
@@ -521,6 +665,23 @@ struct World {
         if (!C.empty() && u > 3 && v > 3 && u < G.cnx - 4 && v < G.cnz - 4)
             return bsp(C.data(), G.cnx, G.cnz, u, v);
         return nearH(x, z, .5f, T.data(), G);
+    }
+    // how much of H(x, z) is what Rough laid: the same nine grid points and weights, so that the rest is the hill as it was
+    float fineH(float x, float z) const {
+        const float u = (x - G.cx0) / G.ccell, v = (z - G.cz0) / G.ccell;
+        if (!rough.on() || !(u > 3 && v > 3 && u < G.cnx - 4 && v < G.cnz - 4))
+            return 0;
+        const int i = (int)std::floor(u + .5f), j = (int)std::floor(v + .5f);
+        const float fx = u - (float)i, fy = v - (float)j,
+                    wx[3] = {.5f * (.5f - fx) * (.5f - fx), 0, .5f * (.5f + fx) * (.5f + fx)},
+                    wy[3] = {.5f * (.5f - fy) * (.5f - fy), 0, .5f * (.5f + fy) * (.5f + fy)};
+        float y = 0;
+        for (int b = 0; b < 3; b++)
+            for (int a = 0; a < 3; a++) {
+                const float px = G.cx0 + (float)(i + a - 1) * G.ccell, pz = G.cz0 + (float)(j + b - 1) * G.ccell;
+                y += (a == 1 ? 1 - wx[0] - wx[2] : wx[a]) * (b == 1 ? 1 - wy[0] - wy[2] : wy[b]) * rough.height(px, pz, px - xc(pz));
+            }
+        return y;
     }
     void grad(float x, float z, float e, float& gx, float& gz) const {
         gx = (H(x + e, z) - H(x - e, z)) / (2 * e);
@@ -565,14 +726,14 @@ struct World {
         memset(&G, 0, sizeof G);
         G.z0 = -160;
         G.dz = .5f;
-        G.nz = CO.real() ? (int)CO.xc.size() : 5900;
+        G.nz = CO.real() ? (int)CO.xc.size() : mx(5900, (int)(Z_FINISH + 1340) * 2);
         G.zEnd = Z_END;
         T.assign((size_t)G.nz * NC, 0);
         std::vector<double> y(G.nz);
         double acc = 0;
         int i0 = (int)((0 - G.z0) / G.dz);
         for (int i = 0; i < G.nz; i++) {
-            float z = G.z0 + i * G.dz, s = keys(K_SLOPE, z), step = 0;
+            float z = G.z0 + i * G.dz, s = CO.haldenLong() ? keys(K_SLOPE2, z) : keys(K_SLOPE, z), step = 0;
             for (auto& d : DROPS) {
                 if (z <= d.z)
                     s = lrp(s, d.lip, ss(d.z - 19, d.z - 1.5f, z));
@@ -586,16 +747,17 @@ struct World {
         for (int i = 0; i < G.nz; i++) {
             float z = G.z0 + i * G.dz, *r = &T[(size_t)i * NC];
             r[0] = (float)(y[i] - y[i0]);
-            r[1] = keys(K_X, z);
-            r[2] = keys(K_HW, z);
-            r[3] = keys(K_BL, z);
-            r[4] = keys(K_BR, z);
+            const bool two = CO.haldenLong();
+            r[1] = two ? keys(K_X2, z) : keys(K_X, z);
+            r[2] = two ? keys(K_HW2, z) : keys(K_HW, z);
+            r[3] = two ? keys(K_BL2, z) : keys(K_BL, z);
+            r[4] = two ? keys(K_BR2, z) : keys(K_BR, z);
             if (CO.real()) {
                 r[1] = CO.xc[(size_t)i];
                 r[2] = CO.hw[(size_t)i];
             }
         }
-        G.lo = -1100;
+        G.lo = -1100 - CO.sink;
         G.span = 4000;
         if (CO.real()) { // room for the lowest valley and the highest summit in sight
             const auto [a, b] = std::minmax_element(CO.range.begin(), CO.range.end());
@@ -624,11 +786,13 @@ struct World {
         G.ccell = .5f;
         G.cnx = CO.real() ? 960 : 640;
         G.cnz = CO.longRun() ? (int)(Z_FINISH + 396) * 2 : 3640;
-        G.wx0 = -2048;
-        G.wz0 = CO.longRun() ? -1350 + .55f * (Z_FINISH - 1450) : -1350.f;
-        G.wcell = 2;
+        // the wide grid is 4 km square; a run past 3 km takes it at half the grain so that both ends stay on it
+        const bool vast = Z_FINISH > 3000;
+        G.wcell = vast ? 4.f : 2.f;
         G.wn = 2048;
-        G.zFar = CO.longRun() ? mn(Z_FINISH + 1200, G.wz0 + 4000) : 2650.f;
+        G.wx0 = -1024 * G.wcell;
+        G.wz0 = vast ? .5f * Z_FINISH - 4096 : CO.longRun() ? -1350 + .55f * (Z_FINISH - 1450) : -1350.f;
+        G.zFar = CO.longRun() ? mn(Z_FINISH + 1200, G.wz0 + G.wn * G.wcell - 96) : 2650.f;
         G.pcz = CO.longRun() ? 450 + .5f * (Z_FINISH - 1450) : 450.f;
         for (int i = 0; i < NGATE; i++)
             gates[i] = {xc(GATES[(size_t)i].z) + GATES[i].dx, 0, GATES[i].z};
@@ -638,13 +802,15 @@ struct World {
     void buildSurface() {
         size_t n = (size_t)G.cnx * G.cnz;
         std::vector<float> c(n);
+        rough.build(*this);
         AO.assign(n, 1.f);
         DYE.assign(n, 0.f);
+        LEE.assign(n, 0.f);
         par(G.cnz, [&, this](int j) {
             float z = G.cz0 + j * G.ccell;
             for (int i = 0; i < G.cnx; i++) {
                 float x = G.cx0 + i * G.ccell, dye = 0;
-                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z);
+                c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z) + rough.height(x, z, x - xc(z));
                 for (
                     auto& k :
                     KICKS) { // dyed lip and side rails, and the shade that gathers along the cut flanks: paint only, the shape is untouched
@@ -666,6 +832,7 @@ struct World {
             }
         });
         C.swap(c);
+        shadeRough();
         rails.clear();
         for (auto& k : CO.rails) {
             Rail r;
@@ -685,6 +852,38 @@ struct World {
             gates[i].y = H(gates[i].x, gates[i].z);
         alternate.y = H(alternate.x, alternate.z);
         layPoles();
+        plantFlags();
+    }
+
+    // Low sun over bumps and ruts: the troughs are a little darker, and what a top hides from the sun is marked for the snow
+    // shader to take out of the direct light. Only where something was laid.
+    void shadeRough() {
+        if (!rough.on())
+            return;
+        const float el = CO.sun[0] * PI / 180, az = CO.sun[1] * PI / 180, hx = std::sin(az), hz = std::cos(az), te = std::tan(el);
+        auto box = [&](float z0, float z1, float x0, float x1) {
+            const int j0 = std::max(0, (int)((z0 - G.cz0) / G.ccell)), j1 = std::min(G.cnz - 1, (int)((z1 - G.cz0) / G.ccell));
+            for (int j = j0; j <= j1; j++) {
+                const float z = G.cz0 + j * G.ccell, mid = xc(z);
+                const int i0 = std::max(0, (int)((mid + x0 - G.cx0) / G.ccell)), i1 = std::min(G.cnx - 1, (int)((mid + x1 - G.cx0) / G.ccell));
+                for (int i = i0; i <= i1; i++) {
+                    const float x = G.cx0 + i * G.ccell, h = H(x, z), made = rough.height(x, z, x - mid);
+                    float over = 0; // how far the ground toward the sun stands above the ray
+                    for (float t = .5f; t <= 3.5f; t += .5f)
+                        over = mx(over, H(x + hx * t, z + hz * t) - h - te * t);
+                    const size_t k = (size_t)j * G.cnx + i;
+                    AO[k] = mn(AO[k], 1 - .28f * sat(-made / .14f));
+                    LEE[k] = mx(LEE[k], sat(over / .05f) * sat(std::fabs(made) / .03f + (over > .1f ? 1.f : 0.f)));
+                }
+            }
+        };
+        for (auto& p : rough.patches)
+            box(p.z0, p.z1, p.d0 - 1, p.d1 + 1);
+        for (auto& r : rough.ruts)
+            for (float z = r.z0; z < r.z1; z += 5) {
+                const float d = rough.lineAt(z) - xc(z) + r.off;
+                box(z, mn(r.z1, z + 4.9f), d - 1.6f, d + 1.6f);
+            }
     }
 
     // Pairs of poles, a turn to each side, down the last half kilometre and into the finish. Kickers, rails and drops are left room.
@@ -755,16 +954,20 @@ struct World {
                                        {667, -8.4f, 0, .8f},   {826, 5.6f, 3, .8f},    {830, -8.4f, 1, .85f},
                                        {866, -5.0f, 4, .85f},  {1012, 3.8f, 0, .85f},  {1017, -9.8f, 2, .8f},
                                        {1022, 6.6f, 5, .8f},   {1160, 5.0f, 1, .8f},   {1164, -7.2f, 0, .85f},
-                                       {1208, -5.6f, 4, 1.0f}, {1384, -8.6f, 3, .85f}, {1386, 8.8f, 0, .9f}};
+                                       {1208, -5.6f, 4, 1.0f}, {1384, -8.6f, 3, .85f}, {1386, 8.8f, 0, .9f},
+                                       // the longer Halden's
+                                       {1500, 8.4f, 4, .9f},   {1650, -9.0f, 0, .8f},  {1960, 6.6f, 4, 1.0f},  {2040, -6.0f, 1, .8f},
+                                       {2180, 5.4f, 0, .85f},  {2190, -6.8f, 3, .8f},  {2340, -5.2f, 1, .85f}, {2405, 6.0f, 0, .9f},
+                                       {2545, -5.8f, 3, .8f},  {2550, 6.2f, 4, 1.0f},  {2690, -6.6f, 2, .8f},  {2770, 6.0f, 0, .85f}};
         for (auto& q : ISL) {
-            if (CO.real())
+            if (CO.real() || q[0] > Z_FINISH)
                 break;
             float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
             if (std::fabs(d) < 4.2f)
                 x = l + (d < 0 ? -4.2f : 4.2f);
             addTree(placed, R, x, q[0], (int)q[2], q[3]);
         }
-        for (float z = -34; z < 1580 && !CO.real(); z += 4.1f)
+        for (float z = -34; z < Z_FINISH + 156 && !CO.real(); z += 4.1f)
             for (float dx = -98; dx < 98; dx += 4.1f) {
                 float zz = z + R.r(-1.8f, 1.8f), x = xc(zz) + dx + R.r(-1.8f, 1.8f), a = std::fabs(x - xc(zz)),
                       h = hw(zz), k = R();
@@ -778,8 +981,12 @@ struct World {
                     den *= a > h + 20 ? .42f : .62f; // the valley side stays open
                 if (zz < 24)
                     den *= x < 5 ? 0.f : .8f; // nothing between the start and the view
-                if (zz > 1236)
+                if (zz > Z_FINISH - 188)
                     den *= dx < 0 ? .35f : .7f;
+                if (CO.haldenLong()) { // the gully and the rib stand open; below them the timber closes in
+                    den *= 1 - .85f * ss(1430, 1520, zz) * (1 - ss(1990, 2110, zz));
+                    den *= 1 + .7f * ss(2070, 2200, zz) * (1 - ss(Z_FINISH - 220, Z_FINISH - 150, zz));
+                }
                 if (k < den)
                     addTree(placed, R, x, zz, var, s);
             }
@@ -792,9 +999,10 @@ struct World {
                 rock(xc(z) + dx, z, R.r(1.2f, 2.6f), k % 3, .45f);
             }
         static const float RK[][3] = {{238, 7.6f, 1.1f},  {436, 1.2f, .9f},   {655, 7.6f, 1.2f},
-                                      {838, -5.6f, 1.0f}, {1000, 7.4f, 1.2f}, {1176, -4.4f, 1.0f}};
+                                      {838, -5.6f, 1.0f}, {1000, 7.4f, 1.2f}, {1176, -4.4f, 1.0f}, {1470, -6.0f, 1.0f},
+                                      {1760, 7.8f, 1.2f},  {1940, -5.0f, 1.1f}, {2030, 8.0f, 1.3f},  {2395, -7.0f, 1.0f}};
         for (auto& q : RK) {
-            if (CO.real())
+            if (CO.real() || q[0] > Z_FINISH)
                 break;
             float x = xc(q[0]) + q[1], l = lineX(q[0]), d = x - l;
             if (std::fabs(d) < 4.0f)
@@ -805,7 +1013,7 @@ struct World {
             for (auto& t : CO.stones)
                 if (std::fabs(t.x - xc(t.z)) < 97 && std::fabs(t.x - xc(t.z)) > hw(t.z) + 1 && t.z > 10 && t.z < zRun() - 15)
                     rock(t.x, t.z, t.h, (int)(R() * 2.99f), R.r(.25f, .5f));
-        for (int i = 0; i < (CO.real() ? (int)(Z_END / 38) : 170); i++) {
+        for (int i = 0; i < (CO.real() ? (int)(Z_END / 38) : (int)(170 * mx(1.f, Z_FINISH / 1424))); i++) {
             float z = R.r(20, CO.longRun() ? Z_END : 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
             rock(xc(z) + dx, z, s, i % 3, R.r(.25f, .55f));
             for (int k = 0; k < 2; k++)
@@ -813,7 +1021,7 @@ struct World {
         }
         // tall framing timber beyond the recovery boundary: never in the way, but its shade reaches the run
         Rng Q{977};
-        for (float z = 70; z < 1400 && !CO.real(); z += 31) {
+        for (float z = 70; z < Z_FINISH - 24 && !CO.real(); z += 31) {
             float zz = z + Q.r(-9, 9), k = Q(), sd = Q() < .62f ? -1.f : 1.f,
                   x = xc(zz) + sd * (hw(zz) + Q.r(40.5f, 47)), s = Q.r(1.12f, 1.38f);
             int var = Q() < .6f ? 0 : 2;
@@ -826,6 +1034,16 @@ struct World {
         }
         planLift(*this); // no timber under the chairlift
         clearLift(*this, nearT);
+        // nothing to hit in the way round a patch of bumps (Rough.h)
+        for (auto* v : {&nearT, &rocks})
+            v->erase(std::remove_if(v->begin(), v->end(),
+                                    [this](const Tree& t) {
+                                        for (auto& q : rough.patches)
+                                            if (t.z > q.z0 - 12 && t.z < q.z1 + 8 && std::fabs(t.x - xc(t.z) - q.clean) < 2.2f + .9f * t.s)
+                                                return true;
+                                        return false;
+                                    }),
+                     v->end());
         // colliders
         for (auto& t : nearT)
             obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
@@ -921,7 +1139,7 @@ struct World {
         // the wood behind the wood: tall firs, saplings and buried bushes, all past the line where a rider is brought back, so none needs a collider
         Rng R{8181};
         std::vector<Tree> deep;
-        for (float z = -34; z < 1572; z += 3.5f)
+        for (float z = -34; z < Z_FINISH + 148; z += 3.5f)
             for (float dx = -96; dx < 96; dx += 3.5f) {
                 float zz = z + R.r(-1.6f, 1.6f), x = xc(zz) + dx + R.r(-1.6f, 1.6f), a = std::fabs(x - xc(zz)), k = R(),
                       q = R(), s = R.r(.62f, 1.22f), yaw = R.r(0, 6.283f), sm = R();
@@ -930,7 +1148,7 @@ struct World {
                 float den = (dx > 0 ? .60f : .30f) * ss(-.60f, .10f, gn(x * .030f, zz * .030f, 321u));
                 if (zz < 24 && x < 5)
                     den = 0;
-                if (zz > 1236 && dx < 0)
+                if (zz > Z_FINISH - 188 && dx < 0)
                     den *= .5f;
                 if (k > den)
                     continue;
@@ -1173,7 +1391,7 @@ struct World {
         par(n, [&, this](int j) {
             for (int i = 0; i < n; i++) {
                 size_t k = (size_t)j * n + i;
-                MAP[k] = h[k] - 1000;
+                MAP[k] = h[k] - 1000 - CO.sink;
                 MAP[N2 + k] = ss(th - .17f, th + .17f, m[k]);
             }
         });

@@ -35,12 +35,15 @@ struct SonyPad {
         auto stick = [](uint8_t v) { return std::max(-1.f, (v - 127.5f) / 127.5f); };
         out.x = stick(axis[0]);
         out.y = -stick(axis[1]);
+        out.rx = stick(axis[2]);
+        out.ry = -stick(axis[3]);
         out.brake = l2 / 255.f;
         out.tuck = r2 / 255.f;
         static const unsigned HAT[9] = {K::Up, K::Up | K::Right, K::Right, K::Right | K::Down, K::Down, K::Down | K::Left, K::Left, K::Left | K::Up, 0};
         out.keys = HAT[std::min<int>(press[0] & 15, 8)] | (press[0] & 0x10 ? K::Watch : 0u) | (press[0] & 0x20 ? K::Jump : 0u) |
                    (press[0] & 0x40 ? K::Back : 0u) | (press[0] & 0x80 ? K::Save : 0u) | (press[1] & 0x01 ? K::Backflip : 0u) |
-                   (press[1] & 0x02 ? K::Frontflip : 0u) | (press[1] & 0x20 ? K::Menu : 0u) | (press[1] & 0x10 ? K::View : 0u);
+                   (press[1] & 0x02 ? K::Frontflip : 0u) | (press[1] & 0x20 ? K::Menu : 0u) | (press[1] & 0x10 ? K::View : 0u) |
+                   (press[1] & 0x80 ? K::Stick : 0u);
         return true;
     }
 };
@@ -76,7 +79,8 @@ struct Pads {
                 on(XINPUT_GAMEPAD_X, K::Watch) | on(XINPUT_GAMEPAD_Y, K::Save) | on(XINPUT_GAMEPAD_A, K::Jump) | on(XINPUT_GAMEPAD_B, K::Back) |
                     on(XINPUT_GAMEPAD_START, K::Menu) | on(XINPUT_GAMEPAD_LEFT_SHOULDER, K::Backflip) | on(XINPUT_GAMEPAD_RIGHT_SHOULDER, K::Frontflip) |
                     on(XINPUT_GAMEPAD_DPAD_LEFT, K::Left) | on(XINPUT_GAMEPAD_DPAD_RIGHT, K::Right) | on(XINPUT_GAMEPAD_DPAD_UP, K::Up) |
-                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down) | on(XINPUT_GAMEPAD_BACK, K::View)};
+                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down) | on(XINPUT_GAMEPAD_BACK, K::View) | on(XINPUT_GAMEPAD_RIGHT_THUMB, K::Stick),
+                std::max(-1.f, p.sThumbRX / 32767.f), std::max(-1.f, p.sThumbRY / 32767.f)};
     }
     enum Change { SAME, LOST, FOUND };
     Change poll(double t) {
@@ -112,9 +116,37 @@ struct Pads {
         set((DWORD)slot, &v);
         still = low > 0 || high > 0 ? until : 0;
     }
+    struct Pulse_ {
+        float low = 0, high = 0;
+        double until = 0;
+    };
+    Pulse_ pulses[4];
+    void pulse(float low, float high, double t, double secs) {
+        Pulse_* p = &pulses[0];
+        for (auto& q : pulses)
+            if (q.until < p->until)
+                p = &q;
+        *p = {low, high, t + secs};
+    }
     void impact(float landing, bool collision, double t) {
         const float k = collision ? .82f : .16f + .46f * landing;
-        rumble(k * (collision ? .8f : 1.f), collision ? k : k * .25f, t + (collision ? .17 : .08 + .06 * landing));
+        pulse(k * (collision ? .8f : 1.f), collision ? k : k * .25f, t, collision ? .17 : .08 + .06 * landing);
+    }
+    // Once a frame: the steady feel of what the board is on, and over it whatever pulses are still running.
+    void buzz(float low, float high, double t) {
+        for (auto& p : pulses)
+            if (t < p.until)
+                low = mx(low, p.low), high = mx(high, p.high);
+        if (low > 0 || high > 0)
+            rumble(low, high, t + .1);
+        else if (still)
+            rumble(0, 0, 0);
+    }
+    void quiet() {
+        for (auto& p : pulses)
+            p = {};
+        if (still)
+            rumble(0, 0, 0);
     }
     // true when a Sony pad reported
     bool input(HRAWINPUT h, Change& c) {

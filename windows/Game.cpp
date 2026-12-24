@@ -5,7 +5,9 @@
 //   Downhill --highlight FILE.mp4 [--vertical]   render the winning trick from a deterministic descent
 //   Downhill --proof DIR     offscreen frames of the real game as PNGs, then GPU timings for the whole run on stderr
 //   Downhill --test-modes    the same for rivals, slalom, practice and snow, on the mountain asked for
+//   Downhill --test-bots     riders who try to win by doing next to nothing, pressing for ever or never letting go of a grab
 //   Downhill --proof-modes DIR  pictures of every mode and its screens
+//   Downhill --proof-voice FILE.wav  every line of the announcer in turn over the game's sound, with its length and level
 //   Downhill --proof-options DIR  pictures of every page of the options, at three shapes of screen
 //   Downhill --proof-life DIR  pictures of the chairlift, animals, people, machines and weather (Life.h)
 //   Downhill --bench         360 live-paced ticks down the course, no window. --bench-hd for 1920x1080, --bench-4k for 3840x2160.
@@ -30,8 +32,10 @@
 #include "Gpu.h"
 #include "../src/SnowAudio.h" // Include before the abbreviated macros in Shared.metal.
 #include "Music.h"
+#include "Voice.h"
 #include "Renderer.h"
 #include "../src/Field.h"
+#include "Bots.h"
 #include "../src/Goals.h"
 #include "Photo.h"
 #include "UI.h"
@@ -42,6 +46,24 @@
 #include "third_party/stb_image_write.h"
 
 // ================================================================ the game, independent of window and GPU
+static std::vector<Course> gCourses; // Halden and the surveys, filled by listCourses
+// Every mountain's page of the record book, and what they add up to
+static RecordsView gatherRecords(const ReadInt& read, const std::string& here) {
+    RecordsView v;
+    for (const Course& c : gCourses) {
+        BookRow r;
+        r.name = c.name;
+        r.rec.load(read, c.id, c.book());
+        r.can[PLAY_RACE] = c.mode == MODE_RACE || c.mode == MODE_PARK;
+        r.can[PLAY_SLALOM] = c.mode == MODE_RACE;
+        r.snowmen = c.mode != MODE_PIPE && c.mode != MODE_AIR;
+        r.here = c.id == here;
+        v.tally.add(r.rec);
+        v.rows.push_back(r);
+    }
+    return v;
+}
+static bool gPadShown = false; // the proofs show a controller's buttons
 struct Game {
     World* W;
     Sim sim;
@@ -86,9 +108,28 @@ struct Game {
     struct {
         float trial = 0, slalom = 0;
         int race = 0;
+        float raceTime = 0;
+        int raceLevel = 0; // the rival strength, from 1, that the best place was won against; 0 not known
         bool fresh = false;
         int medal = 0; // won by the run just ended, 0 if it was held already
+        long wasScore = 0; // what there was to beat before that run
+        float wasTime = 0;
     } rec;
+    // ---- the record book, as much of it as a ride touches
+    MountainRecord book; // this mountain's page
+    Totals totals;
+    Tally tally; // over every mountain
+    uint goals0 = 0, men0 = 0, jackets0 = 0; // what was done, and which jackets open, as the run began
+    int falls0 = 0, jacket = 0;
+    bool cameHome = false; // the results came up on this tick
+    bool showBook = false; // the records screen
+    float bookA = 0;
+    uint jacketsOpen() const {
+        uint m = 0;
+        for (int j = 0; j < NJACKET; j++)
+            m |= (uint)tally.open(j) << j;
+        return m;
+    }
     std::vector<Standing> result; // as it stood when the results came up
     bool marked = false, home = false; // home: the tour event just ridden has been counted
     V3 mark{};
@@ -100,6 +141,7 @@ struct Game {
         playback = replay::Player{};
         field.clear();
         photo.on = false;
+        showBook = false;
         event = PLAY_SCORE;
         sim.play = PLAY_SCORE;
         sim.reset(W);
@@ -147,6 +189,50 @@ struct Game {
             home = true;
         }
     }
+    // the run is over: put what it did in the book
+    void keepRun() {
+        totals.runs++;
+        rec.fresh = best.fresh = false;
+        rec.medal = 0;
+        if (event > PLAY_SLALOM)
+            return;
+        int won = 0;
+        if (event == PLAY_TRIAL || event == PLAY_SLALOM) {
+            float& was = event == PLAY_TRIAL ? rec.trial : rec.slalom;
+            const float t = ridden();
+            rec.wasTime = was;
+            won = par.medal(event, t, 0);
+            if (was <= 0 || t < was) {
+                was = t;
+                rec.fresh = true;
+                ghost.keep(t);
+            }
+        } else if (event == PLAY_RACE) {
+            const int place = field.place;
+            won = place <= 3 ? place : 0;
+            rec.wasTime = rec.raceTime;
+            // a better place, or the same one against stronger riders
+            if (!rec.race || place < rec.race || (place == rec.race && level + 1 > rec.raceLevel))
+                rec.race = place, rec.raceLevel = level + 1;
+            if (rec.raceTime <= 0 || sim.clock < rec.raceTime)
+                rec.raceTime = sim.clock, rec.fresh = true;
+        } else {
+            rec.wasScore = best.score;
+            won = par.medal(event, 0, sim.score);
+            if (sim.score > best.score) {
+                best = {sim.score, sim.clock, true};
+                rec.fresh = true;
+            }
+        }
+        int& held = book.medal[event];
+        if (won && (!held || won < held)) {
+            tally.golds += (won == 1) - (held == 1);
+            tally.silvers += (won == 2) - (held == 2);
+            tally.bronzes += (won == 3) - (held == 3);
+            held = rec.medal = won;
+        }
+        book.ridden[event] = true;
+    }
     int placed() const {
         for (size_t i = 0; i < result.size(); i++)
             if (result[i].who < 0)
@@ -178,8 +264,13 @@ struct Game {
         m.snow = SNOW_NAMES[SNOWDAY];
         m.snowNote = SNOW_NOTES[SNOWDAY];
         m.rivals = play == PLAY_RACE || play == PLAY_SLALOM || play == NPLAY ? LEVEL_NAMES[level] : "";
-        m.best = m.goal = m.event = m.goals = "";
+        m.best = m.goal = m.event = m.goals = m.bestNote = m.tourBest = "";
+        m.tourOver = false;
+        m.tour.clear();
+        m.jacket = jacket;
         static const char* const HOUR[4] = {"Daylight", "Golden hour", "Dusk", "Moonlight"};
+        m.weather = WEATHER_TURN > 0 ? "Clearing" : WEATHER_TURN < 0 ? "Closing in" : WEATHER_NAMES[WEATHER];
+        m.weatherNote = WEATHER_TURN > 0 ? "A storm that blows itself out" : WEATHER_TURN < 0 ? "Clear at the top, wild at the bottom" : WEATHER_NOTES[WEATHER];
         m.hour = HOUR[std::clamp(CO.light, 0, 3)];
         m.hourNote = CO.asMade < 0 || CO.light == CO.asMade ? "As this mountain was made" : "";
         if (play == PLAY_SCORE || play == PLAY_PRACTICE || play == PLAY_FREE) {
@@ -190,17 +281,31 @@ struct Game {
         }
         m.medal = 0;
         if (touring()) {
-            m.medal = 0;
-            if (tour.over()) {
-                m.event = "Tour finished. You came " + ordinal((int)(std::find(tourTable.begin(), tourTable.end(), -1) - tourTable.begin()) + 1) + ". Start again?";
-            } else {
-                const TourStop& t = TOUR[tour.at];
-                std::string where = t.course;
+            auto where = [&](const TourStop& t) {
                 for (auto& n : *courseNames)
                     if (n.first == t.course)
-                        where = n.second;
-                m.event = "Event " + std::to_string(tour.at + 1) + " of " + std::to_string(NTOUR) + ":  " + PLAY_NAMES[t.play] + ", " + where + ", " + SNOW_NAMES[t.snow];
+                        return n.second;
+                return std::string(t.course);
+            };
+            m.tourOver = tour.over();
+            if (tour.over()) {
+                m.event = "Tour finished. You came " + ordinal(tour.finish());
+            } else {
+                const TourStop& t = TOUR[tour.at];
+                m.event = "Event " + std::to_string(tour.at + 1) + " of " + std::to_string(NTOUR) + ":  " + PLAY_NAMES[t.play] + ", " + where(t) + ", " + SNOW_NAMES[t.snow];
             }
+            for (int i = 0; i < NTOUR; i++) {
+                Row r;
+                r.place = std::to_string(i + 1);
+                r.name = std::string(PLAY_NAMES[TOUR[i].play]) + ", " + where(TOUR[i]);
+                r.value = i < tour.at ? (tour.place[i] ? ordinal(tour.place[i]) : "Ridden") : i == tour.at ? "Next" : "";
+                r.me = i == tour.at;
+                m.tour.push_back(r);
+            }
+            if (tour.at > 0 && !tour.over())
+                m.tourBest = "On points you are " + ordinal(tour.finish());
+            if (tour.best)
+                m.tourBest += (m.tourBest.empty() ? "" : "   ·   ") + std::string("Best tour finish ") + ordinal(tour.best);
             return;
         }
         if (play == PLAY_SCORE) {
@@ -219,42 +324,98 @@ struct Game {
         } else if (play == PLAY_RACE && rec.race > 0) {
             m.best = ordinal(rec.race);
             m.medal = rec.race <= 3 ? rec.race : 0;
+            if (rec.raceLevel >= 1 && rec.raceLevel <= NLEVELS) {
+                std::string who = LEVEL_NAMES[rec.raceLevel - 1];
+                who[0] = (char)(who[0] - 'A' + 'a');
+                m.bestNote = "against " + who;
+            }
+            if (rec.raceTime > 0)
+                m.bestNote += (m.bestNote.empty() ? "" : ", ") + clockOf(rec.raceTime);
         }
     }
-    std::vector<int> tourTable;
     const std::vector<std::pair<std::string, std::string>>* courseNames = nullptr;
     void fill(Board& b) const { // the results screen
         b = Board();
         b.more = true;
         b.next = touring() ? (tour.over() ? "Tour results" : "Next event") : "Ride again";
-        b.kicker = touring() ? "World Tour, event " + std::to_string(tour.at) + " of " + std::to_string(NTOUR) : std::string(PLAY_NAMES[event]) + ", " + CO.name;
+        b.kicker = std::string(PLAY_NAMES[event]) + ", " + CO.name;
+        if (touring())
+            b.kicker = "World Tour, event " + std::to_string(tour.at) + " of " + std::to_string(NTOUR) + "   ·   " + b.kicker;
         const std::string snow = SNOW_NAMES[SNOWDAY];
         auto fact = [&](const std::string& k, const std::string& v) { b.facts.push_back({k, v}); };
+        auto line = [&](const std::string& t, Col c) { b.lines.push_back({t, c}); };
+        auto secs = [](float t) {
+            char q[32];
+            snprintf(q, sizeof q, "%.2f s", t);
+            return std::string(q);
+        };
+        auto margin = [&](float t, float was) { // against the best as it stood
+            if (was <= 0)
+                return std::string(rec.fresh ? "Personal best" : "");
+            return t < was ? "Personal best by " + secs(was - t) : secs(t - was) + " off your best of " + clockOf(was);
+        };
         const int me = placed();
+        const char* const down = sim.crashes ? "Down the mountain" : "Down in one piece";
         if (event == PLAY_RACE) {
             b.head = me == 1 ? "First down the mountain" : me <= 3 ? "On the podium" : "In the pack";
             b.big = ordinal(me);
             b.note = clockOf(sim.clock);
+            if (rec.wasTime > 0)
+                b.note += sim.clock < rec.wasTime ? "   " + secs(rec.wasTime - sim.clock) + " inside your best" : "   " + secs(sim.clock - rec.wasTime) + " off your best";
             b.medal = me <= 3 ? me : 0;
-        } else if (event == PLAY_SLALOM) {
-            b.head = sim.missed == 0 ? "Every gate" : sim.missed == 1 ? "One gate missed" : std::to_string(sim.missed) + " gates missed";
-            b.big = clockOf(ridden());
-            b.note = rec.fresh ? "Personal best" : rec.slalom > 0 ? "Best " + clockOf(rec.slalom) : "";
-            b.medal = par.medal(event, ridden(), 0);
-        } else if (event == PLAY_TRIAL) {
-            b.head = rec.fresh ? "Fastest yet" : "Against the clock";
-            b.big = clockOf(sim.clock);
-            b.note = rec.fresh ? "Personal best" : rec.trial > 0 ? "Best " + clockOf(rec.trial) : "";
-            b.medal = par.medal(event, sim.clock, 0);
+            if (me > 1 && me <= (int)result.size()) {
+                const int n = me > 3 ? 3 : me - 1;
+                line(std::string(MEDALS[n]) + " was " + ordinal(n) + " place: " + secs(mx(.01f, result[(size_t)me - 1].time - result[(size_t)n - 1].time)) + " ahead of you", ICE);
+            }
+        } else if (event == PLAY_SLALOM || event == PLAY_TRIAL) {
+            const float t = ridden(), held = event == PLAY_TRIAL ? rec.trial : rec.slalom;
+            b.head = event == PLAY_TRIAL ? (rec.fresh ? "Fastest yet" : "Against the clock")
+                     : sim.missed == 0 ? "Every gate" : sim.missed == 1 ? "One gate missed" : std::to_string(sim.missed) + " gates missed";
+            b.big = clockOf(t);
+            b.note = margin(t, rec.wasTime);
+            b.medal = par.medal(event, t, 0);
+            const int got = par.medal(event, held, 0), n = got ? got - 1 : 3;
+            if (got != 1 && par.limit(event, n) > 0)
+                line(std::string(MEDALS[n]) + " at " + clockOf(par.limit(event, n)) + ": " + secs(mx(.01f, t - par.limit(event, n))) + " to find", ICE);
         } else if (event == PLAY_SCORE) {
-            b.head = sim.score > 52000 ? "First descent" : sim.score > 34000 ? "The line of the day" : sim.score > 18000 ? "Clean lines" : sim.score > 8000 ? "Finding the flow" : "Down in one piece";
+            b.head = par.verdict(sim.score);
+            if (b.head == "First descent")
+                b.head = "A run to remember";
+            else if (b.head == "Down in one piece")
+                b.head = down;
             b.big = Sim::commas(sim.score);
-            b.note = best.fresh ? "Personal best" : best.score > 0 ? "Best " + Sim::commas(best.score) : "";
+            const long was = rec.wasScore;
+            b.note = rec.fresh ? (was > 0 ? "Personal best by " + Sim::commas(sim.score - was) : "Personal best")
+                     : was <= 0 ? "" : sim.score == was ? "Level with your best" : Sim::commas(was - sim.score) + " short of your best of " + Sim::commas(was);
             b.medal = par.medal(event, 0, sim.score);
+            const int got = par.medal(event, 0, best.score), n = got ? got - 1 : 3;
+            if (got != 1 && par.score > 0)
+                line(std::string(MEDALS[n]) + " at " + Sim::commas(par.target(n)) + ": " + Sim::commas(mx(0L, par.target(n) - sim.score)) + " more needed", ICE);
         } else {
-            b.head = "Down in one piece";
+            b.head = down;
             b.big = clockOf(sim.clock);
         }
+        b.medalNew = rec.medal && rec.medal == b.medal;
+        if (goaling()) { // what this run got done
+            std::string did;
+            for (size_t i = 0; i < goals.list.size(); i++)
+                if (((goals.done & ~goals0) >> i) & 1u)
+                    did += (did.empty() ? "Goal done: " : ", ") + goals.list[i].text;
+            const int men = countBits(goals.found & ~men0, goals.men.size());
+            if (men)
+                did += (did.empty() ? "" : "   ·   ") + std::to_string(men) + (men == 1 ? " snowman found" : " snowmen found");
+            if (!did.empty())
+                line(did, MINT);
+            else if (!goals.list.empty())
+                line("Goals " + std::to_string(countBits(goals.done, goals.list.size())) + " of " + std::to_string(goals.list.size()) +
+                         (goals.men.empty() ? "" : "   ·   Snowmen " + std::to_string(countBits(goals.found, goals.men.size())) + " of " + std::to_string(goals.men.size())),
+                     WHITE);
+        }
+        for (int j = 0; j < NJACKET; j++)
+            if (((jacketsOpen() & ~jackets0) >> j) & 1u) {
+                line(std::string("New jacket: ") + JACKETS[j].name, WARM);
+                break;
+            }
         if (!result.empty()) {
             b.rowsTitle = "Result";
             for (size_t i = 0; i < result.size(); i++) {
@@ -286,7 +447,7 @@ struct Game {
                 b.tour.push_back(standing((int)i + 1, t[i], std::to_string(tour.pts[t[i] + 1]), ""));
         }
     }
-    bool showHUD = true, muted = false, firstRun = true, spaceBlock = true, scored = false;
+    bool showHUD = true, muted = false, spaceBlock = true, scored = false;
     Input in;
     double acc = 0, wall = 0;
     float alpha = 1, modeT = 0, hudA = 0, pauseA = 0, titleA = 1, resA = 0, open = 0, optA = 0;
@@ -328,7 +489,10 @@ struct Game {
         result.clear();
         rec.fresh = false;
         rec.medal = 0;
-        marked = home = false;
+        marked = home = showBook = false;
+        goals0 = goals.done, men0 = goals.found;
+        jackets0 = jacketsOpen();
+        falls0 = 0;
         beep = -1;
         if (!field.holding())
             sim.start();
@@ -341,13 +505,14 @@ struct Game {
             body = sim.cur;
             cam.update(*W, sim, body, .016f, (float)wall, true);
         }
+        W->standUp();
+        sim.topples = deep;
     }
     void restart() {
         sim.reset(W);
         go(true);
         open = 0;
         pauseA = resA = 0;
-        firstRun = false;
     }
     void act(Act a) {
         if (a == A_WATCH)
@@ -375,8 +540,14 @@ struct Game {
                 menuHome();
         } else if (a == A_MARK)
             setMark();
-        else if (a == A_RETURN)
-            toMark();
+        else if (a == A_RETURN) {
+            if (mode != M_RIDE)
+                return;
+            if (marked && (event == PLAY_PRACTICE || event == PLAY_FREE))
+                toMark();
+            else if (sim.respawn())
+                sim.respawns = std::max(1, sim.respawns);
+        }
         else if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY && mode == M_TITLE) {
             if (a == A_PLAY0 + NPLAY || canPlay(a - A_PLAY0, *W))
                 play = a - A_PLAY0;
@@ -415,6 +586,7 @@ struct Game {
         }
         bool done = false;
         beep = goalWon = manWon = -1;
+        cameHome = false;
         heard = Pulse();
         modeT += dt;
         open = mn(1, open + dt * 2.4f);
@@ -447,11 +619,21 @@ struct Game {
                         sim.say(goals.list[(size_t)won].text, "Goal done", 1);
                     } else if (goals.found != had) {
                         manWon = goals.foundNow;
+                        tally.snowmen++;
                         int n = 0;
                         for (size_t k = 0; k < goals.men.size(); k++)
                             n += (goals.found >> k) & 1u;
                         sim.say("Snowman found", std::to_string(n) + " of " + std::to_string(goals.men.size()), 1);
                     }
+                }
+                if (mode == M_RIDE) { // all told
+                    if (sim.phase == RIDE)
+                        totals.metres += sim.spd * Sim::DT;
+                    totals.falls += std::max(0, sim.crashes - falls0);
+                    falls0 = sim.crashes;
+                    totals.air = mx(totals.air, sim.longestAir);
+                    if (sim.bestTrick > totals.trick)
+                        totals.trick = sim.bestTrick, totals.trickName = sim.bestName;
                 }
                 acc -= Sim::DT;
             }
@@ -462,12 +644,20 @@ struct Game {
                        sim.trailReset && sim.phase == RIDE && sim.respawns > 0 && sim.fade > .8f);
             heard = sim.pulse;
             sim.pulse = Pulse();
-            if (sim.phase == DONE && !scored)
+            if (sim.phase == DONE && !scored) {
                 scored = done = true;
+                keepRun();
+            }
             if (mode == M_RIDE && sim.phase == DONE && sim.doneT > 2.1f) {
                 mode = M_RESULTS;
+                cameHome = true;
                 modeT = 0;
                 settle();
+                if (W->life && event != PLAY_RACE) { // confetti for a medal; a race has set its own
+                    Board b;
+                    fill(b);
+                    W->life->medal = b.medal;
+                }
                 if (autoReplay && reel.best && event == PLAY_SCORE)
                     watch();
             }
@@ -478,11 +668,14 @@ struct Game {
         to(pauseA, mode == M_PAUSE, 14);
         to(resA, mode == M_RESULTS, 5);
         to(optA, options, 14);
+        to(bookA, showBook, 14);
         return done;
     }
     double simT() const { return sim.time - (1 - alpha) * Sim::DT; }
     float fade() const { return ss(0, 1, open) * (1 - .92f * ss(0, 1, sim.fade)); }
     void draw(UI& ui, int w, int h, float mx_, float my_) {
+        if (gPadShown)
+            ui.pad = &xbox;
         ui.begin(w, h, mx_, my_);
         if (mode == M_REPLAY) {
             ui.playing(playback.clip->title, modeT, playback.clip->duration());
@@ -496,11 +689,30 @@ struct Game {
         ui.goals.clear();
         for (size_t i = 0; goaling() && i < goals.list.size(); i++)
             ui.goals.push_back({goals.list[i].text, ((goals.done >> i) & 1u) != 0});
+        ui.snowmen.clear();
+        if (goaling() && !goals.men.empty())
+            ui.snowmen = "Snowmen found: " + std::to_string(countBits(goals.found, goals.men.size())) + " of " + std::to_string(goals.men.size());
+        // the next medal, for the HUD
+        ui.target.clear();
+        ui.targetPassed = false;
+        if (event == PLAY_SCORE && par.score > 0) {
+            const int got = par.medal(event, 0, std::max(best.score, sim.score)), n = got ? got - 1 : 3;
+            if (got != 1)
+                ui.target = std::string(MEDALS[n]) + " " + Sim::commas(par.target(n));
+        } else if (event == PLAY_TRIAL || event == PLAY_SLALOM) {
+            const int got = par.medal(event, event == PLAY_TRIAL ? rec.trial : rec.slalom, 0), n = got ? got - 1 : 3;
+            if (got != 1 && par.limit(event, n) > 0) {
+                ui.target = std::string(MEDALS[n]) + " " + clockOf(par.limit(event, n));
+                ui.targetPassed = ridden() > par.limit(event, n);
+            }
+        }
         const float under = 1 - optA; // the menus make way for the options
-        if (titleA * under > .01f)
-            describe(ui.menu), ui.title(titleA * under, mode == M_TITLE ? modeT : 9);
+        if (titleA * under * (1 - bookA) > .01f)
+            describe(ui.menu), ui.title(titleA * under * (1 - bookA), mode == M_TITLE ? modeT : 9);
+        if (bookA > .01f && titleA > .01f)
+            ui.records(bookA * titleA);
         if (showHUD && hudA > .01f)
-            ui.hud(sim, field, event == PLAY_TRIAL || event == PLAY_SLALOM ? &ghost : nullptr, hudA, firstRun, cam.out, marked);
+            ui.hud(sim, field, event == PLAY_TRIAL || event == PLAY_SLALOM ? &ghost : nullptr, hudA, cam.out, marked);
         if (resA * under > .01f)
             fill(ui.board), ui.results(resA * under, mode == M_RESULTS ? modeT : 9);
         if (pauseA * under > .01f)
@@ -511,6 +723,7 @@ struct Game {
             ui.options(optA);
     }
     void render(Renderer& r, MTLCommandBuffer cb, MTLTexture target, const UIBatch& ui) {
+        r.suit = JACKETS[std::clamp(jacket, 0, NJACKET - 1)].suit;
         if (mode == M_REPLAY)
             playback.draw(r, cb, target, ui);
         else {
@@ -649,9 +862,8 @@ static bool roomFor(const Renderer& R) {
 }
 
 // ================================================================ the mountains
-static std::vector<Course> gCourses;
 static void listCourses() { // Halden, then whatever surveys lie in the courses folder
-    gCourses = {Course()};
+    gCourses = {Course::halden()};
     WIN32_FIND_DATAW d;
     HANDLE h = FindFirstFileW((exeFolder() + L"courses\\*.course").c_str(), &d);
     if (h == INVALID_HANDLE_VALUE)
@@ -759,7 +971,7 @@ static int courseTest() {
         s.reset(&W);
         s.start();
         int n = 0;
-        while (s.phase == RIDE && n++ < 120 * 240) {
+        while (s.phase == RIDE && n++ < 120 * 700) {
             const int c = s.crashes, g = s.nextGate, k = s.gatesHit, q = s.respawns, h = s.grinds;
             const bool air = s.air;
             const float t = s.airT;
@@ -783,7 +995,7 @@ static int courseTest() {
     run(c, false, true);
     d.reset(&W);
     d.start();
-    for (int i = 0; d.phase == RIDE && i < 120 * 260; i++)
+    for (int i = 0; d.phase == RIDE && i < 120 * 700; i++)
         d.step(none);
     check(a.phase == DONE && a.clock > Z_FINISH * .031f && a.clock < Z_FINISH * (CO.mode == MODE_RACE ? .076f : CO.mode == MODE_PIPE ? .17f : .11f), "full run, tricks", "%.1f s, top %.0f km/h", a.clock, a.maxSpeed * 3.6f);
     check(a.crashes + a.respawns <= (CO.mode == MODE_RACE ? 1 : 2) && a.gatesHit >= NGATE - 3, "line is rideable", "%d falls, %d rescues, %d of %d gates", a.crashes, a.respawns, a.gatesHit, NGATE);
@@ -869,18 +1081,19 @@ static int modesTest() {
         n.play = PLAY_SLALOM;
         n.reset(&W);
         n.start();
-        for (int i = 0; n.phase == RIDE && i < 120 * 200; i++)
+        for (int i = 0; n.phase == RIDE && i < 120 * 700; i++)
             n.step(Input());
         check(n.phase == DONE && n.missed > (int)W.poles.size() / 4, "gates have to be turned for", "%d missed going straight", n.missed);
     }
     auto race = [&](int level, uint seed, Sim& me, Field& f, int& hits) {
         me = Sim();
+        me.deep = true; // as the window rides it
         me.play = PLAY_RACE;
         me.reset(&W);
         f.R.s = seed;
         f.begin(&W, me, PLAY_RACE, level);
         float lead = 0;
-        for (int i = 0; i < 120 * 300 && (me.phase != DONE || me.doneT < 12); i++) {
+        for (int i = 0; i < 120 * 700 && (me.phase != DONE || me.doneT < 12); i++) {
             me.step(me.phase == RIDE ? autopilot(me, false, .5f) : Input());
             f.step(me, Sim::DT);
             hits += f.bumped >= 0;
@@ -920,7 +1133,7 @@ static int modesTest() {
         f.begin(&W, me, PLAY_PRACTICE, 1);
         me.start();
         double seen = 0, ticks = 0;
-        for (int i = 0; i < 120 * 260 && me.phase == RIDE; i++) {
+        for (int i = 0; i < 120 * 700 && me.phase == RIDE; i++) {
             me.step(autopilot(me, true));
             f.step(me, Sim::DT);
             ticks++;
@@ -953,7 +1166,7 @@ static int modesTest() {
         s.reset(&W);
         s.start();
         g.begin(s);
-        for (int i = 0; s.phase == RIDE && i < 120 * 260; i++) {
+        for (int i = 0; s.phase == RIDE && i < 120 * 700; i++) {
             s.step(autopilot(s, true));
             s.stamps.clear();
             g.step(s);
@@ -1021,7 +1234,19 @@ static void tricksTest(World& W) {
     check(b.tricks == 1 && b.crashes == 0 && b.bestName.find("butter") != std::string::npos, "butter", "%s, %ld points", b.bestName.c_str(), b.trickScore);
     check(c.crashes == 0 || c.call.a.find("rail") != std::string::npos, "a press held too long", "%s", c.call.a.c_str());
 }
+// The lazy and the greedy riders, on the course asked for: fails if one of them gets something for nothing.
+static int botsTest() {
+    static World W;
+    W.buildCourse();
+    W.buildRange();
+    W.buildSurface();
+    W.plantNear();
+    const int fail = bots::test(W);
+    printf("%s\n", fail ? "FAILED" : "all passed");
+    return fail ? 1 : 0;
+}
 static int selfTest() {
+    CO = Course(); // the numbers below are pinned to Halden as first written, which is half the length of the one played
     static World W;
     double t0 = nowS();
     W.buildCourse();
@@ -1284,7 +1509,7 @@ static int selfTest() {
         Sim s;
         fresh(s);
         int n = 0;
-        while (s.phase == RIDE && n++ < 120 * 260)
+        while (s.phase == RIDE && n++ < 120 * 700)
             s.step(none);
         check(s.phase == DONE, "hands off still finishes", "%.1f s, %d falls, score %ld", s.clock, s.crashes, s.score);
     }
@@ -1293,7 +1518,7 @@ static int selfTest() {
         int n = 0;
         bool air = false;
         float top = 0;
-        while (s.phase == RIDE && n++ < 120 * 200) {
+        while (s.phase == RIDE && n++ < 120 * 700) {
             int c = s.crashes, g = s.nextGate, k = s.gatesHit;
             s.step(autopilot(s, tricks));
             if (s.air)
@@ -1349,7 +1574,7 @@ static int selfTest() {
         check(g.mode == M_RIDE && g.sim.p.z > z && g.sim.clock > clock, "resume restores run", "%.2f s", g.sim.clock);
         g.act(A_MUTE);
         g.best.score = 5150;
-        for (int i = 0; i < 60 * 260 && g.mode == M_RIDE; ++i)
+        for (int i = 0; i < 60 * 700 && g.mode == M_RIDE; ++i)
             g.tick(1.f / 60, none);
         check(g.mode == M_RESULTS, "run reaches results", "%.2f s", g.sim.clock);
         check(g.reel.best && g.reel.best->duration() > 2, "auto replay disabled",
@@ -1659,7 +1884,7 @@ static int proof(const char* dir) {
     double cpu = 0;
     int cn = 0;
     int movieShots = 0;
-    while (g.mode != M_RESULTS && f < 60 * 260)
+    while (g.mode != M_RESULTS && f < 60 * 700)
         {
             g.tick(dt, demoInput(g.sim));
             f++;
@@ -2010,6 +2235,41 @@ static int proofLife(const char* dir) {
         frame(name, rider, speed);
     };
     auto rest = [&](float z) { return mid(mx(5.f, z - 90)); }; // the rider well up the hill: nothing disturbed
+    { // the run as others have left it: from where a rider would first see it, and from beside it
+        const Rough& Q = W.rough;
+        auto behind = [&](float x, float z, float back, float up, float tan, const char* name, int n) {
+            const V3 at = ground(x, z), eye = ground(W.xc(z - back) + (x - W.xc(z)) * .6f, z - back) + UP * up;
+            look(eye, at + UP * .2f, tan);
+            shoot(name, ground(eye.x, z - back + 3), 10, 20);
+            (void)n;
+        };
+        int m = 0, w = 0, r = 0;
+        for (auto& p : Q.patches) {
+            int& c = p.wash ? w : m;
+            if (c++ >= 2)
+                continue;
+            const float z = .5f * (p.z0 + p.z1), x = W.xc(p.z0 + 5) + .5f * (p.d0 + p.d1);
+            char b[64];
+            snprintf(b, sizeof b, "2%d_%s_ahead", c + (p.wash ? 4 : 0), p.wash ? "washboard" : "moguls");
+            behind(x, p.z0 + 6, 26, 1.9f, .75f, b, 0);
+            snprintf(b, sizeof b, "2%d_%s_close", c + (p.wash ? 4 : 0), p.wash ? "washboard" : "moguls");
+            look(ground(W.xc(z) + p.clean, z - 7) + UP * 1.6f, ground(W.xc(z) + .5f * (p.d0 + p.d1), z + 1), .7f);
+            shoot(b, ground(W.xc(z) + p.clean, z - 4), 10, 20);
+        }
+        for (auto& p : Q.ruts)
+            if (r++ < 2)
+                behind(Q.lineAt(p.z0 + 10) + p.off, p.z0 + 10, 15, 1.7f, .7f, r == 1 ? "31_rut" : "32_rut", 0);
+        float best = 0, bz = 200;
+        for (float z = 150; z < Z_FINISH - 100; z += 5)
+            if (Q.wornAt(z) > best)
+                best = Q.wornAt(z), bz = z;
+        behind(Q.lineAt(bz), bz, 16, 1.9f, .75f, "35_worn_line", 0);
+        behind(Q.lineAt(bz) , bz + 6, 40, 9, .6f, "36_worn_line_above", 0);
+        fprintf(stderr, "rough: %zu patches, %zu ruts\n", Q.patches.size(), Q.ruts.size());
+        if (gSnap)
+            return ok ? 0 : 1;
+    }
+
     if (!L.towers.empty()) {
         const V3 t = L.towers[L.towers.size() / 3];
         look(ground(t.x - L.liftSide * 5, t.z + 24) + UP * 1.7f, t + UP * 7.5f, .7f);
@@ -2194,8 +2454,26 @@ static int proofModes(const char* dir) {
         shoot(name);
     };
     static const char* const WORDS[NPLAY] = {"score", "race", "trial", "slalom", "practice", "freeride"};
+    { // the records, with a book part filled
+        const ReadInt made = [](const std::string& k, int d) {
+            const uint h = hashu((uint)std::hash<std::string>{}(k));
+            if (!k.compare(0, 5, "medal"))
+                return (int)(h % 6 < 4 ? h % 6 : 0);
+            if (!k.compare(0, 6, "goals_") || !k.compare(0, 8, "snowmen_"))
+                return (int)(h & 31u);
+            return !k.compare(0, 9, "bestScore") && h % 2 ? 12000 : d;
+        };
+        ui.book = gatherRecords(made, CO.id);
+        ui.book.tot.runs = 64, ui.book.tot.falls = 37, ui.book.tot.metres = 81234, ui.book.tot.air = 3.4f, ui.book.tot.trick = 12480, ui.book.tot.trickName = "Backside 1080 boned stalefish";
+        run(.5f, "00_menu");
+        g.showBook = true;
+        run(.8f, "00_records");
+        g.showBook = false;
+    }
     g.play = NPLAY;
+    g.tour.place[0] = 2, g.tour.place[1] = 1, g.tour.place[2] = 4, g.tour.at = 3, g.tour.best = 2;
     run(1.5f, "00_menu_tour");
+    g.tour = Tour();
     for (int p : {PLAY_RACE, PLAY_SLALOM, PLAY_TRIAL, PLAY_PRACTICE, PLAY_FREE}) {
         if (!canPlay(p, W) || (gPlay >= 0 && gPlay != p))
             continue;
@@ -2249,6 +2527,71 @@ static int proofModes(const char* dir) {
             g.photo.move(W, g.body.p, v3(2, .5f, 5), .9f, -.05f, 0, 0, 1);
             run(.5f, a + "q_photo");
             g.act(A_RESUME);
+            g.cam.lookX = .5f;
+            run(.7f, a + "r_look_right");
+            g.cam.lookX = 1, g.cam.lookY = .1f;
+            run(.7f, a + "r_look_back");
+            g.cam.lookX = g.cam.lookY = 0;
+            run(.6f, a + "r_look_ahead");
+            run(1.5f, "");
+            if (!g.field.r.empty()) { // an elbow for whoever is alongside
+                g.sim.dropIn(W.xc(260), 260, W.spineYaw(260), 15);
+                Sim& him = g.field.r[0].s;
+                him.dropIn(W.xc(260), 260, W.spineYaw(260), 15);
+                const V3 rt = rightOf(g.sim.dir);
+                him.p = him.p + rt * 1.4f;
+                g.sim.invuln = him.invuln = 0;
+                for (int i = 0; i < 60; i++) {
+                    Input in = autopilot(g.sim, false);
+                    in.jump = false;
+                    in.flip = i == 14 ? 1.f : 0.f;
+                    g.tick(dt, in);
+                    shoot(i == 12 ? a + "s_shove_before" : i == 20 ? a + "s_shove_hit" : i == 34 ? a + "s_shove_after" : "");
+                }
+            }
+            { // straight at a flag
+                int at = -1;
+                for (size_t i = 0; i < W.posts.size() && at < 0; i++)
+                    if (W.posts[i].kind == 0 && W.posts[i].p.z > g.sim.p.z + 40)
+                        at = (int)i;
+                if (at >= 0) {
+                    const V3 q = W.posts[(size_t)at].p;
+                    g.sim.dropIn(q.x, q.z - 9, 0, 17);
+                    for (int i = 0; i < 90; i++) {
+                        Input in = autopilot(g.sim, false);
+                        in.steer = std::clamp((q.x - g.sim.p.x) * .5f - g.sim.dir, -1.f, 1.f) * (g.sim.p.z < q.z ? 1.f : 0.f);
+                        g.cam.lookX = g.sim.p.z > q.z ? 1.f : 0.f;
+                        g.tick(dt, in);
+                        shoot(i == 20 ? a + "s_flag_before" : i == 36 ? a + "s_flag_hit" : i == 48 ? a + "s_flag_falling" : i == 89 ? a + "s_flag_down" : "");
+                    }
+                    fprintf(stderr, "flags down: %zu\n", W.down.size());
+                    g.cam.lookX = 0;
+                }
+            }
+            Input swap = autopilot(g.sim, false);
+            swap.stance = true;
+            g.tick(dt, swap);
+            shoot("");
+            run(.12f, a + "s_stance_turning");
+            run(1.2f, a + "s_stance_switch");
+            g.sim.chain = 2, g.sim.chainT = 2.4f, g.sim.trickScore += 4200;
+            shoot("");
+            g.sim.chain = 3, g.sim.chainT = 2.4f, g.sim.trickScore += 7350;
+            run(.8f, a + "s_combo");
+            g.cam.lookX = -.5f;
+            run(.6f, a + "s_stance_side");
+            g.cam.lookX = 0;
+            for (float l : {1.f, -1.f}) { // weight on the nose, then the tail
+                for (int i = 0; i < 40; i++) {
+                    Input w = autopilot(g.sim, false);
+                    w.lean = l * .8f;
+                    g.cam.lookX = -.5f;
+                    g.tick(dt, w);
+                    shoot("");
+                }
+                shoot(a + (l > 0 ? "s_weight_nose" : "s_weight_tail"));
+            }
+            g.cam.lookX = 0;
         }
         until([&] { return g.sim.p.z > Z_FINISH - 70; }, a + "g_run_in");
         until([&] { return g.sim.phase == DONE && g.sim.doneT > .5f; }, a + "h_finish");
@@ -2256,6 +2599,66 @@ static int proofModes(const char* dir) {
     }
     fprintf(stderr, "%d frames, mean %.2f ms, worst %.2f ms\n", n, sum / n, worst);
     return ok ? 0 : 1;
+}
+
+// The record book: old settings read into it, what is earned written out and read back.
+static void bookTest() {
+    std::map<std::string, int> ints = {{"bestScore", 83130}, {"racePlace_bruson_powder", 2}, {"trialMs_bruson", 70000}, {"goals_halden", 5}, {"snowmen_halden", 31}};
+    std::map<std::string, std::string> words;
+    const ReadInt read = [&](const std::string& k, int d) { auto i = ints.find(k); return i == ints.end() ? d : i->second; };
+    const WriteInt write = [&](const std::string& k, int v) { ints[k] = v; };
+    check(recordKey("bestScore", "halden", 0) == "bestScore" && recordKey("trialMs", "bruson", 1) == "trialMs_bruson_powder", "old names for bests", "%s", recordKey("trialMs", "bruson", 1).c_str());
+    MountainRecord h, q;
+    h.load(read, "halden");
+    q.load(read, "bruson");
+    check(h.ridden[PLAY_SCORE] && !h.medal[PLAY_SCORE] && h.goals == 5 && h.men == 31 && q.medal[PLAY_RACE] == 2 && q.ridden[PLAY_TRIAL], "records made before the book", "race medal %d", q.medal[PLAY_RACE]);
+    Totals t;
+    t.runs = 3, t.falls = 2, t.metres = 4321, t.air = 2.75f, t.trick = 9000, t.trickName = "Backside 720 mute";
+    t.save(write, [&](const std::string& k, const std::string& v) { words[k] = v; });
+    Totals u;
+    u.load(read, [&](const std::string& k) { return words[k]; });
+    check(u.runs == 3 && u.falls == 2 && u.metres == 4321 && u.air == 2.75f && u.trick == 9000 && u.trickName == t.trickName, "totals survive the file", "%d runs", u.runs);
+    // a run that wins a medal, kept and read again
+    static Game g;
+    g.book = h;
+    g.tally.add(h);
+    g.tally.add(q);
+    g.jackets0 = g.jacketsOpen();
+    g.event = g.sim.play = PLAY_SCORE;
+    g.par.score = 40000;
+    g.best = {20000, 80, false};
+    g.sim.score = 31000;
+    g.keepRun();
+    check(g.rec.medal == 2 && g.book.medal[PLAY_SCORE] == 2 && g.best.score == 31000 && g.tally.silvers == 2, "a new medal", "%d", g.rec.medal);
+    Board b;
+    g.fill(b);
+    check(b.medalNew && b.note == "Personal best by 11,000" && !b.lines.empty() && b.lines[0].first == "Gold at " + Sim::commas(g.par.target(1)) + ": " + Sim::commas(g.par.target(1) - 31000) + " more needed", "results point on", "%s",
+          b.lines.empty() ? "" : b.lines[0].first.c_str());
+    write(medalKey(PLAY_SCORE, "halden"), g.book.medal[PLAY_SCORE]);
+    h.load(read, "halden");
+    g.keepRun();
+    check(h.medal[PLAY_SCORE] == 2 && !g.rec.medal && g.tally.silvers == 2, "a medal is won once", "%d", h.medal[PLAY_SCORE]);
+    g.event = g.sim.play = PLAY_RACE;
+    g.field.place = 2, g.level = 0, g.sim.clock = 70;
+    g.keepRun();
+    g.level = 2, g.sim.clock = 72;
+    g.keepRun();
+    check(g.rec.race == 2 && g.rec.raceLevel == 3 && g.rec.raceTime == 70, "a race keeps its time and its rivals", "level %d, %.1f s", g.rec.raceLevel, g.rec.raceTime);
+    Tour a, c;
+    std::vector<Standing> order{{0, 1, true}, {-1, 2, true}, {1, 3, true}};
+    for (int i = 0; i < NTOUR; i++)
+        a.award(order);
+    a.save(write);
+    c.load(read);
+    check(c.over() && c.place[0] == 2 && c.place[NTOUR - 1] == 2 && c.best == 2, "a tour survives the file", "best %d", c.best);
+    c.restart();
+    check(c.at == 0 && !c.place[0] && c.best == 2, "the best finish outlasts the tour", "best %d", c.best);
+    Tally y;
+    int open = 0;
+    for (int j = 0; j < NJACKET; j++)
+        open += y.open(j);
+    y.golds = 3;
+    check(open == 6 && y.open(6) && y.open(9) && !y.open(11) && jacketNeeds(9) == "3 golds" && !JACKETS[0].suit.jacket.w, "jackets are earned", "%d open at the start", open);
 }
 
 // ================================================================ --test-options
@@ -2319,6 +2722,7 @@ static int optionsTest() {
     check(pad.steer == 0 && pad.tuck == 1 && pad.brake == 0, "dead zone and swapped triggers", "tuck %g", pad.tuck);
     Sim a, b;
     check(a.landHelp == 0 && !b.railHelp, "no assists unless asked", "%g", a.landHelp);
+    bookTest();
     printf(gFail ? "%d FAILED\n" : "options: all passed\n", gFail);
     return gFail ? 1 : 0;
 }
@@ -2376,6 +2780,177 @@ static int proofMusic(const char* wav) {
     }
     fclose(f);
     return ok && music.count() > 0 ? 0 : 1;
+}
+// ================================================================ --proof-voice
+// Every line of the announcer in turn, through the game's own sound with a ride under it, and a few checks of who may speak when.
+static int proofVoice(const char* wav) {
+    gFail = 0;
+    Voice voice; // outlives the engine
+    SnowAudio audio;
+    voice.load(exeFolder() + L"voice");
+    while (!voice.ready())
+        Sleep(10);
+    audio.announcer(&voice);
+    audio.volumes(1, 1, .7f, 1);
+    // a stand-in for the soundtrack: three notes and a beat, as loud as Music.h makes a song (0.27 rms at unit volume)
+    struct Band : SnowMusic {
+        bool on = false;
+        float duck = 1, g = 0;
+        uint n = 0;
+        void control(float d) noexcept override { duck = d; }
+        void tick(float& l, float& r) noexcept override {
+            const float t = n++ / 48000.f, beat = std::exp(-std::fmod(t, .34f) * 6);
+            g += ((on ? duck : 0.f) - g) * .002f;
+            const float x = std::sin(6.2831853f * 110 * t) + std::sin(6.2831853f * 277 * t) + std::sin(6.2831853f * 659 * t);
+            l = r = .27f * g * x * (.55f + 1.1f * beat) / 1.34f;
+        }
+    } band;
+    audio.soundtrack(&band);
+    std::vector<float> all, buf(480 * 2);
+    float peak = 0;
+    auto run = [&](float secs, double* rms = nullptr) {
+        double sum = 0;
+        const int n = (int)(secs * 100 + .5f);
+        for (int i = 0; i < n; i++) {
+            audio.snow(.6f, .1f);
+            audio.update(17, .3f * std::sin(all.size() * 2e-5f), 0, false, 0, 0, false, false, false, 1, false);
+            audio.renderOffline(buf.data(), 480);
+            voice.step(.01f);
+            for (float v : buf)
+                sum += v * v, peak = mx(peak, std::fabs(v));
+            all.insert(all.end(), buf.begin(), buf.end());
+        }
+        if (rms)
+            *rms = n ? 10 * std::log10(sum / (n * 960.) + 1e-12) : -120;
+    };
+    // the list of lines that should be there
+    int listed = 0;
+    std::string missing;
+    if (FILE* f = _wfopen((exeFolder() + L"voice\\lines.txt").c_str(), L"rb")) {
+        char line[200];
+        while (fgets(line, sizeof line, f))
+            if (char* bar = strchr(line, '|'); bar && line[0] != '#') {
+                const std::string name = music_detail::trimmed(std::string(line, bar));
+                bool there = false;
+                for (const auto& c : voice.clips())
+                    there |= c.name == name;
+                listed++;
+                if (!there)
+                    missing += name + " ";
+            }
+        fclose(f);
+    }
+    check(listed > 100 && missing.empty(), "no line is missing", "%d listed %s", listed, missing.c_str());
+    for (const Course& c : gCourses) {
+        bool there = false;
+        for (const auto& k : voice.clips())
+            there |= k.group == "mountain_" + c.id;
+        if (!there)
+            printf("      no name is spoken for the mountain %s\n", c.id.c_str());
+    }
+    double bed = 0, song = 0, both = 0;
+    run(2, &bed);
+    band.on = true;
+    run(.5f);
+    run(2, &both);
+    song = 10 * std::log10(std::max(1e-12, std::pow(10, both / 10) - std::pow(10, bed / 10)));
+    // as he is heard in a ride: six calls over the bed and the song
+    const size_t from = all.size();
+    float loudest = 0;
+    for (const char* name : {"go_1", "stomp_1", "huge_1", "fall_1", "combo_1", "gold_1"}) {
+        peak = 0;
+        voice.say(name, Voice::START);
+        float secs = 1;
+        for (const auto& c : voice.clips())
+            if (c.name == name)
+                secs = c.seconds();
+        run(secs + .9f);
+        loudest = mx(loudest, peak);
+    }
+    if (FILE* f = _wfopen((std::filesystem::path(wide(wav)).wstring() + L".ride.raw").c_str(), L"wb")) {
+        fwrite(all.data() + from, sizeof(float), all.size() - from, f);
+        fclose(f);
+    }
+    // the level of each line while it speaks, against what it has to be heard over
+    std::vector<double> level;
+    for (const auto& c : voice.clips()) {
+        std::vector<double> blocks;
+        double top = 0;
+        for (size_t i = 0; i + 2400 <= c.pcm.size(); i += 2400) {
+            double sum = 0;
+            for (size_t k = i; k < i + 2400; k++)
+                sum += c.pcm[k] * c.pcm[k];
+            blocks.push_back(sum / 2400);
+            top = std::max(top, blocks.back());
+        }
+        double sum = 0;
+        int n = 0;
+        for (double b : blocks)
+            if (b > top * .1)
+                sum += b, n++;
+        level.push_back(10 * std::log10(sum / std::max(1, n) + 1e-12));
+    }
+    std::sort(level.begin(), level.end());
+    const double low = level.empty() ? -120 : level[0], mid = level.empty() ? -120 : level[level.size() / 2];
+    printf("      ride bed %.1f dB, song %.1f dB (rms %.3f), lines %.1f dB (quietest %.1f)\n", bed, song, std::pow(10, song / 20), mid, low);
+    printf("      over the bed %+.1f dB, over the song %+.1f dB, before either is ducked; ducked, 5 and 7 dB more\n", mid - bed, mid - song);
+    check(low - bed >= 6 && low - song >= 3, "every line stands over the ride and the music", "%+.1f and %+.1f dB at the least", low - bed, low - song);
+    check(loudest < .95f, "the mix stays under 0.95", "peak %.2f", loudest);
+    band.on = false;
+    run(1);
+    band.on = true;
+    float worst = 0, total = 0;
+    int unsaid = 0;
+    for (const auto& c : voice.clips()) {
+        float top = 0;
+        double sum = 0;
+        for (float v : c.pcm)
+            top = mx(top, std::fabs(v)), sum += v * v;
+        worst = mx(worst, top), total += c.seconds();
+        peak = 0;
+        unsaid += !voice.say(c.name, Voice::START);
+        run(c.seconds() + .3f);
+        printf("%-24s %4.2f s   level %6.1f dB   peak %.2f   in the mix %.2f\n", c.name.c_str(), c.seconds(),
+               10 * std::log10(sum / std::max<size_t>(1, c.pcm.size()) + 1e-12), top, peak);
+        if (peak >= .95f || top >= .9f)
+            check(false, "nothing clips", "%s: %.2f, %.2f in the mix", c.name.c_str(), top, peak);
+    }
+    check(!unsaid && worst < .99f, "every line plays, and none clips", "%zu lines, %.0f s, loudest %.2f", voice.clips().size(), total, worst);
+    band.on = false;
+    run(30);
+    check(voice.say("landed", Voice::CHAT), "a line in play", "%s", "");
+    check(!voice.say("landed", Voice::CHAT) && !voice.say("grab", Voice::PLAY), "one voice at a time, and a gap after", "%s", "");
+    check(voice.say("fall", Voice::BIG), "a fall cuts in", "%s", "");
+    run(3);
+    check(!voice.say("grab", Voice::PLAY) && voice.say("finish", Voice::BIG), "only the big things come within five seconds", "%s", "");
+    run(3);
+    run(25);
+    const bool once = voice.say("fall_1", Voice::BIG);
+    run(10);
+    check(once && !voice.say("fall_1", Voice::BIG), "the same line not again within twenty seconds", "%s", "");
+    run(15);
+    voice.chattiness(Voice::SOMETIMES);
+    check(!voice.say("landed", Voice::CHAT) && voice.say("grab", Voice::PLAY), "sometimes says less", "%s", "");
+    voice.chattiness(Voice::OFF);
+    run(.1f);
+    double quiet = 0;
+    check(!voice.say("fall", Voice::BIG), "off is off", "%s", "");
+    run(2, &quiet);
+    check(std::fabs(quiet - bed) < 3, "and the sound comes back", "bed %.1f dB before, %.1f after", bed, quiet);
+    FILE* f = fopen(wav, "wb");
+    if (!f)
+        return 1;
+    const uint32_t bytes = (uint32_t)all.size() * 2, rate = 48000, byteRate = rate * 4, riff = bytes + 36, sixteen = 16;
+    const uint16_t pcm = 1, two = 2, four = 4, bits = 16;
+    fwrite("RIFF", 1, 4, f), fwrite(&riff, 4, 1, f), fwrite("WAVEfmt ", 1, 8, f), fwrite(&sixteen, 4, 1, f), fwrite(&pcm, 2, 1, f), fwrite(&two, 2, 1, f);
+    fwrite(&rate, 4, 1, f), fwrite(&byteRate, 4, 1, f), fwrite(&four, 2, 1, f), fwrite(&bits, 2, 1, f), fwrite("data", 1, 4, f), fwrite(&bytes, 4, 1, f);
+    for (float v : all) {
+        const int16_t s = (int16_t)(std::clamp(v, -1.f, 1.f) * 32767);
+        fwrite(&s, 2, 1, f);
+    }
+    fclose(f);
+    printf(gFail ? "%d FAILED\n" : "voice: all passed\n", gFail);
+    return gFail ? 1 : 0;
 }
 // ================================================================ --proof-options
 static int proofOptions(const char* dir) {
@@ -2460,7 +3035,7 @@ static int proofOptions(const char* dir) {
             g.tick(dt, autopilot(g.sim, true, 0));
         g.hudA = 1;
         o.hudSize = 140, o.gateArrow = 1, o.mph = 1, o.bigTips = 1, g.sim.boost = 2;
-        g.firstRun = true;
+        ui.learned = 0;
         shoot("hud_large");
         o.hudSize = 80, o.hudParts = 1;
         shoot("hud_minimal");
@@ -2594,7 +3169,12 @@ struct App {
     UI ui;
     Game g;
     Music music; // before the engine that plays it
+    Voice voice; // likewise
     SnowAudio audio;
+    // what the sound and the pad remember from one frame to the next
+    Soundscape scape;
+    bool aheadWas[8] = {}, feltAir = false;
+    float bumpWas = 0;
     int hour = -1; // light asked for on every mountain; -1 as each was made
     bool shoot = false, lookDrag = false;
     float songT = 99, wheelZoom = 0, lookX = 0, lookY = 0;
@@ -2605,6 +3185,7 @@ struct App {
     int dragging = -1;      // the options row whose slider the mouse has hold of
     unsigned dirs = 0;      // pad directions held in the options, for repeating
     double repeatAt = 0;
+    bool squeezed = false; // the right trigger, as a button on the title
     bool latched = false, tuckWas = false; // tuck as a switch
     std::shared_ptr<replay::Job> job;
     std::thread worker;
@@ -2641,12 +3222,19 @@ struct App {
         SNOWDAY = gSnow >= 0 ? gSnow : gRideSeconds ? 0 : std::clamp(read(L"snow", 0), 0, NSNOW - 1);
         g.level = gRideSeconds ? 1 : std::clamp(read(L"rivals", 1), 0, NLEVELS - 1);
         g.play = gPlay >= 0 ? gPlay : gRideSeconds ? PLAY_SCORE : std::clamp(read(L"mode", PLAY_RACE), 0, (int)NPLAY);
-        g.tour.at = gRideSeconds ? 0 : std::clamp(read(L"tourEvent", 0), 0, NTOUR);
-        for (int i = 0; i <= NRIVAL && !gRideSeconds; i++)
-            g.tour.pts[i] = read((L"tourPoints" + std::to_wstring(i)).c_str(), 0);
+        if (!gRideSeconds) {
+            g.tour.load(readInt());
+            g.totals.load(readInt(), readStr());
+            ui.learned = tipsSaved = (uint)read(L"tipsSeen", 0);
+        }
         for (auto& c : gCourses)
             names.push_back({c.id, c.name});
         g.courseNames = &names;
+        if (!gRideSeconds) {
+            g.tally = gatherRecords(readInt(), "").tally;
+            const int j = std::clamp(read(L"jacket", 0), 0, NJACKET - 1);
+            g.jacket = g.tally.open(j) ? j : 0;
+        }
         g.deep = true;
         g.muted = read(L"muted", 0) || gRideSeconds;
         opt.keyName = keyName;
@@ -2674,14 +3262,59 @@ struct App {
         return us;
     }
 
+    // ---- the record book in the settings file
+    ReadInt readInt() const {
+        return [this](const std::string& k, int d) { return read(wide(k).c_str(), d); };
+    }
+    ReadStr readStr() const {
+        return [this](const std::string& k) { return readText(wide(k).c_str()); };
+    }
+    WriteInt writeInt() const {
+        return [this](const std::string& k, int v) { write(wide(k).c_str(), v); };
+    }
+    void saveMedals() const {
+        for (int p = 0; p < 4; p++)
+            if (g.book.medal[p])
+                write(wide(medalKey(p, CO.id)).c_str(), g.book.medal[p]);
+    }
+    void saveTotals() {
+        if (gRideSeconds)
+            return;
+        g.totals.save(writeInt(), [this](const std::string& k, const std::string& v) { WritePrivateProfileStringW(L"Downhill", wide(k).c_str(), wide(v).c_str(), ini.c_str()); });
+    }
+    uint tipsSaved = 0;
+    void openBook() {
+        saveTotals();
+        ui.book = gatherRecords(readInt(), CO.id);
+        ui.book.tot = g.totals;
+        ui.book.jacket = g.jacket;
+        g.tally = ui.book.tally;
+        g.showBook = true;
+    }
+    void wear(int j) { // only what has been earned
+        if (j < 0 || j >= NJACKET || !g.tally.open(j))
+            return;
+        g.jacket = ui.book.jacket = j;
+        write(L"jacket", j);
+    }
+    void nextJacket(int d) {
+        for (int i = 1; i <= NJACKET; i++) {
+            const int j = (g.jacket + d * i + NJACKET * i) % NJACKET;
+            if (g.tally.open(j))
+                return wear(j);
+        }
+    }
+
     // ---- the options
     void applyOptions() { // everything that can simply be set again
         g.cam.lens = opt.lens();
         audio.volumes(opt.master / 100.f, opt.effects / 100.f, opt.music / 100.f, opt.crowd / 100.f);
         music.on(opt.musicOn != 0);
+        voice.volume(opt.announcerVol / 100.f);
+        voice.chattiness(opt.announcer);
         g.cam.back = opt.camBack();
         g.cam.lift = opt.camLift();
-        g.cam.steady = opt.camShake();
+        g.cam.steady = opt.camShake(), g.cam.rush = opt.calm ? .4f : 1.f;
         r.gain = opt.gain();
         r.vignette = opt.vignette / 50.f;
         r.shutter = opt.blur / 50.f;
@@ -2739,7 +3372,7 @@ struct App {
         syncOptions();
     }
     void openOptions() {
-        if (!ready || g.options || (g.mode != M_TITLE && g.mode != M_PAUSE && g.mode != M_RESULTS))
+        if (!ready || g.options || g.showBook || (g.mode != M_TITLE && g.mode != M_PAUSE && g.mode != M_RESULTS))
             return;
         syncOptions();
         ui.os.show();
@@ -2759,6 +3392,11 @@ struct App {
         const Options was = opt;
         const int what = ui.os.choose(opt);
         optionsChanged(was);
+        if (what == DO_TIPS) {
+            ui.learned = tipsSaved = 0;
+            write(L"tipsSeen", 0);
+            ui.os.note = "Every tip will be shown again";
+        }
         if (what == DO_NEXT_TRACK)
             opt.nextTrack = true;
         else if (what == DO_MUSIC_FOLDER || what == DO_REPLAYS) {
@@ -2956,7 +3594,12 @@ struct App {
         syncOptions();
         music.setFolder(exeFolder() + L"music"); // silent in a measurement, but still at work
         audio.soundtrack(&music);
+        voice.load(exeFolder() + L"voice");
+        audio.announcer(&voice);
+        voice.log = gRideSeconds > 0;
         hour = std::clamp(read(L"hour", -1), -1, 3);
+        if (!gRideSeconds)
+            setWeather(std::clamp(read(L"weather", 0), 0, 5));
         audio.start();
         audioOn = true;
         pads.open(win);
@@ -3005,7 +3648,7 @@ struct App {
     // ---- mountains
     std::wstring key(const wchar_t* k) const {
         static const wchar_t* const DAY[NSNOW] = {L"", L"_powder", L"_icy", L"_slush"};
-        return (CO.id == "halden" ? k : k + std::wstring(L"_") + wide(CO.id)) + DAY[SNOWDAY];
+        return (CO.book() == "halden" ? k : k + std::wstring(L"_") + wide(CO.book())) + DAY[SNOWDAY];
     }
     std::vector<std::pair<std::string, std::string>> names; // of every mountain, by id
     std::wstring ghostFile() const {
@@ -3032,11 +3675,8 @@ struct App {
         }
     }
     void saveTour() const {
-        if (gRideSeconds)
-            return;
-        write(L"tourEvent", g.tour.at);
-        for (int i = 0; i <= NRIVAL; i++)
-            write((L"tourPoints" + std::to_wstring(i)).c_str(), g.tour.pts[i]);
+        if (!gRideSeconds)
+            g.tour.save(writeInt());
     }
     void light() { // the hour asked for, or the one the map was made with. On tour every map keeps its own
         if (CO.asMade < 0)
@@ -3070,10 +3710,243 @@ struct App {
             turn += (key(PadReport::Right) - key(PadReport::Left)) * dt;
             tilt += (key(PadReport::Up) - key(PadReport::Down)) * dt;
             close += key(PadReport::Frontflip) - key(PadReport::Backflip);
+            turn += dead(q.rx) * dt * 1.6f;
+            tilt += dead(q.ry) * dt * 1.2f;
         }
         g.photo.move(*world, g.body.p, go * k, turn, tilt, held('X') - held('Z'), close, dt);
     }
+    // a tick for every change in a menu, whichever of keys, mouse or pad made it
+    int menuWas[5] = {-1, 0, 0, 0, 0};
+    void menuSounds() {
+        int value = 0;
+        for (auto& it : optItems())
+            if (it.v)
+                value = value * 31 + opt.*it.v;
+        for (auto& b : opt.bind)
+            value = value * 31 + b[0] * 7 + b[1];
+        const int up = g.options ? 1 : g.showBook ? 2 : g.photo.on ? 3 : 0, mode = (int)g.mode;
+        const int spot = g.options ? ui.os.tab * 100 + ui.os.row : mode == M_TITLE ? g.play * 64 + wantCourse : ui.pad && (mode == M_PAUSE || mode == M_RESULTS) ? (int)ui.focus : 0;
+        const int pick = g.options ? value : mode == M_TITLE ? SNOWDAY + 8 * CO.light + 64 * g.level + 512 * g.jacket : 0;
+        const int now[5] = {mode, up, spot, pick, 0};
+        if (menuWas[0] >= 0) {
+            if (now[1] != menuWas[1])
+                audio.ui(now[1] ? SnowAudio::UI_CHOOSE : SnowAudio::UI_BACK);
+            else if (now[0] != menuWas[0]) {
+                if (now[0] == M_PAUSE)
+                    audio.ui(SnowAudio::UI_BACK);
+                else if (menuWas[0] == M_PAUSE || menuWas[0] == M_TITLE || (menuWas[0] == M_RESULTS && now[0] == M_TITLE))
+                    audio.ui(SnowAudio::UI_CHOOSE);
+            } else if (now[2] != menuWas[2] || now[3] != menuWas[3])
+                audio.ui(SnowAudio::UI_MOVE);
+        }
+        std::copy(now, now + 5, menuWas);
+    }
+    // ---- the announcer: what has changed since the last frame, said aloud
+    struct {
+        int mode = -1, play = -1, course = -1, jacket = 0, up = 0, named = -1, placed = -1, sound = -1;
+        int place = 0, settled = 0, crashes = 0, missed = 0, falls[NRIVAL] = {};
+        long score = 0;
+        float modeT = 0, still = 0, idle = 0, placeT = 0;
+        bool grind = false, longGrind = false, sw = false, boosting = false, last = false, home = false;
+    } told;
+    std::deque<std::string> after; // lines waiting their turn on the results
+    void announce(float dt) {
+        voice.step(dt);
+        if (!voice.ready())
+            return;
+        const int mode = (int)g.mode, up = g.options ? 1 : g.showBook ? 2 : 0;
+        if (told.mode < 0) { // the first that is heard of him
+            voice.say("title", Voice::MENU);
+            told.play = told.named = g.play, told.course = told.placed = wantCourse, told.jacket = g.jacket;
+            told.sound = opt.announcer * 1000 + opt.announcerVol;
+            told.mode = mode;
+        }
+        if (up != told.up && up)
+            voice.say(up == 1 ? "options" : "records", Voice::MENU);
+        if (g.jacket != told.jacket)
+            voice.say("jacket", Voice::MENU);
+        const int sound = opt.announcer * 1000 + opt.announcerVol;
+        if (up == 1 && sound != told.sound && !voice.speaking())
+            voice.say("title", Voice::MENU); // so that the volume can be set by ear
+        told.sound = sound;
+        if (mode == M_TITLE)
+            announceTitle(dt, up);
+        else if (told.mode == M_TITLE)
+            voice.hush();
+        const bool began = mode == M_RIDE && ((told.mode != M_RIDE && told.mode != M_PAUSE) || g.modeT < told.modeT);
+        if (mode == M_TITLE || began)
+            after.clear();
+        if (g.cameHome && !told.home) // it stays set all through a replay that follows at once
+            announceResults();
+        told.home = g.cameHome;
+        if (!after.empty() && !voice.speaking()) {
+            voice.say(after.front(), Voice::BIG);
+            after.pop_front();
+        }
+        if (mode == M_RIDE)
+            announceRide(dt, began);
+        told.mode = mode, told.up = up, told.jacket = g.jacket, told.modeT = g.modeT;
+    }
+    // the mode, then the mountain if that changed, once the list has stopped moving
+    void announceTitle(float dt, int up) {
+        static const char* const MODES[NPLAY + 1] = {"mode_score", "mode_race", "mode_trial", "mode_slalom", "mode_practice", "mode_free", "mode_tour"};
+        if (told.mode != M_TITLE && !g.touring()) {
+            voice.say("choose", Voice::MENU);
+            told.named = g.play, told.placed = wantCourse, told.still = told.idle = 0;
+        }
+        if (g.play != told.play || wantCourse != told.course)
+            told.still = told.idle = 0;
+        told.play = g.play, told.course = wantCourse;
+        told.still += dt, told.idle += dt;
+        if (!up && told.still >= .25f) {
+            if (g.play != told.named) {
+                voice.say(MODES[std::clamp(g.play, 0, (int)NPLAY)], Voice::MENU);
+                told.named = g.play;
+            } else if (wantCourse != told.placed && !voice.speaking()) {
+                voice.say("mountain_" + gCourses[(size_t)wantCourse].id, Voice::MENU);
+                told.placed = wantCourse;
+            }
+        }
+        if (up)
+            told.idle = 0;
+        else if (told.idle > 30) {
+            voice.say("idle", Voice::IDLE);
+            told.idle = -15;
+        }
+    }
+    void announceResults() {
+        const int place = g.event == PLAY_RACE || g.touring() ? g.placed() : 0;
+        static const char* const MEDALS[4] = {"", "gold", "silver", "bronze"};
+        after.clear();
+        if (g.event > PLAY_SLALOM)
+            return;
+        if (g.rec.fresh && g.event == PLAY_SCORE)
+            after.push_back("amazing");
+        if (g.rec.fresh && g.event != PLAY_RACE)
+            after.push_back("record");
+        if (place == 1)
+            after.push_back("winner");
+        else if (place == 2 || place == 3)
+            after.push_back(MEDALS[place]);
+        else if (g.rec.medal)
+            after.push_back(MEDALS[std::clamp(g.rec.medal, 0, 3)]);
+        if (after.empty())
+            after.push_back(place || !g.par.medal(g.event, g.ridden(), g.sim.score) ? "unlucky" : "amazing");
+        while (after.size() > 2) // the record and the place are enough
+            after.pop_front();
+    }
+    void announceRide(float dt, bool began) {
+        const Sim& s = g.sim;
+        const Pulse& p = g.heard;
+        const bool race = g.event == PLAY_RACE, holding = g.field.holding();
+        if (began) {
+            told.crashes = s.crashes, told.missed = s.missed, told.score = s.score;
+            told.place = told.settled = 0, told.placeT = 0;
+            told.grind = told.longGrind = told.sw = told.boosting = told.last = false;
+            for (size_t i = 0; i < NRIVAL; i++)
+                told.falls[i] = i < g.field.r.size() ? g.field.r[i].s.crashes : 0;
+            if (!holding)
+                voice.say("dropin", Voice::START);
+        }
+        if (g.beep >= 0 && g.beep <= 3) {
+            static const char* const COUNT[4] = {"go", "three", "two", "one"};
+            voice.say(COUNT[g.beep ? 4 - g.beep : 0], Voice::START);
+        }
+        const bool fell = s.crashes > told.crashes;
+        const bool tree = p.hit && p.knock == KNOCK_TREE, net = p.hit && p.knock == KNOCK_NET;
+        if (fell)
+            voice.say(net ? "net" : tree && (g.wall - std::floor(g.wall)) < .5 ? "tree" : "fall", Voice::BIG);
+        else if (tree || net)
+            voice.say(net ? "net" : "tree", Voice::PLAY);
+        if (p.miss || s.missed > told.missed)
+            voice.say("gate", Voice::PLAY);
+        if (p.trick && !fell)
+            announceTrick(s, p.trick, s.score - told.score);
+        else if (s.sw && !told.sw)
+            voice.say("switch", Voice::CHAT);
+        const bool grind = s.grind >= 0;
+        if (grind && !told.grind)
+            voice.say("grind", Voice::CHAT), told.longGrind = false;
+        if (grind && s.grindT > 2.5f && !told.longGrind)
+            voice.say("grind_long", Voice::PLAY), told.longGrind = true;
+        if (s.boosting && !told.boosting)
+            voice.say("boost", Voice::CHAT);
+        if (g.goalWon >= 0 || g.manWon >= 0)
+            voice.say(g.goalWon >= 0 ? "goal" : "snowman", Voice::BIG);
+        for (size_t i = 0; i < g.field.r.size() && i < NRIVAL; i++) {
+            const auto& q = g.field.r[i];
+            if (q.s.crashes > told.falls[i] && !holding && len(q.s.p - s.p) < 25)
+                voice.say("rider_down", Voice::PLAY);
+            told.falls[i] = q.s.crashes;
+        }
+        if (race && !holding && s.phase == RIDE) { // a place has to be held a moment before it is one
+            const int place = g.field.place;
+            told.placeT = place == told.place ? told.placeT + dt : 0;
+            told.place = place;
+            if (told.placeT > .6f && place != told.settled) {
+                if (told.settled && place < told.settled)
+                    voice.say(place == 1 ? "first" : "pass", Voice::PLAY);
+                told.settled = place;
+            }
+            if (told.settled == (int)g.field.r.size() + 1 && s.clock > 12)
+                voice.say("last", Voice::CHAT);
+        }
+        if ((race || g.event == PLAY_TRIAL) && s.phase == RIDE && !told.last && s.p.z > Z_FINISH - 220)
+            told.last = voice.say("final", Voice::PLAY);
+        if (p.finish) {
+            bool close = false;
+            for (const auto& q : g.field.r)
+                close |= race && (q.finish >= 0 ? s.clock - q.finish < .4f : std::fabs(q.s.p.z - s.p.z) < 5);
+            voice.say(close ? "photo" : race && g.field.place == 1 ? "first" : "finish", Voice::BIG);
+        }
+        told.crashes = s.crashes, told.missed = s.missed, told.score = s.score;
+        told.grind = grind, told.sw = s.sw, told.boosting = s.boosting;
+    }
+    // what was just paid for, from its name on the screen
+    void announceTrick(const Sim& s, int link, long points) {
+        if (link < 0) {
+            voice.say("sketchy", Voice::PLAY);
+            return;
+        }
+        const std::string name = music_detail::lower(s.call.a);
+        auto has = [&](const char* w) { return name.find(w) != std::string::npos; };
+        const size_t digit = name.find_first_of("0123456789");
+        const int turn = digit == std::string::npos ? 0 : atoi(name.c_str() + digit);
+        const std::string spin = "spin_" + std::to_string(turn);
+        const bool odd = ((int)(g.wall * 10) & 1) != 0;
+        const char* grab = nullptr;
+        for (int h = 0; h < Sim::NHOLD; h++) {
+            static const char* const LINE[Sim::NHOLD] = {"grab_melon", "grab_indy", "grab_method", "grab_stalefish", "grab_nose", "grab_tail", "grab_mute"};
+            if (has(Sim::holdName(h)) && !has("press"))
+                grab = LINE[h];
+        }
+        if (has("double") || has("triple"))
+            voice.say(has("triple") ? "triple" : has("front") ? "double_frontflip" : "double_backflip", Voice::BIG);
+        else if (turn >= 900)
+            voice.say(spin, Voice::BIG);
+        else if (points > 6000)
+            voice.say("unbelievable", Voice::BIG);
+        else if (link >= 6)
+            voice.say("combo_max", Voice::BIG);
+        else if (link >= 3 && odd)
+            voice.say(link >= 4 ? (((int)(g.wall * 3) & 1) ? "combo_mega" : "combo_long") : "combo", Voice::PLAY);
+        else if (has("switch") && odd)
+            voice.say("switch", Voice::PLAY);
+        else if (has("flip"))
+            voice.say(has("front") ? "frontflip" : "backflip", Voice::PLAY);
+        else if (turn >= 720)
+            voice.say(spin, Voice::PLAY);
+        else if (grab)
+            voice.say(odd ? grab : points > 2000 ? "stomp" : "grab", Voice::PLAY);
+        else if (turn >= 180 && !has("press"))
+            voice.say(spin, Voice::CHAT);
+        else if (has("huge"))
+            voice.say("huge", Voice::PLAY);
+        else if (!has("grind") && !has("slide") && !has("press"))
+            voice.say(points > 2500 ? "stomp" : "landed", Voice::CHAT);
+    }
     void savePhoto() { // drawn again off screen, without letters, until it has settled
+        audio.ui(SnowAudio::UI_SHUTTER);
         waitForGpu();
         dlss.run(false);
         r.gen = false;
@@ -3099,6 +3972,13 @@ struct App {
         notice(ok ? L"Saved in Pictures \\ Downhill" : L"The picture could not be saved", 2.5);
         last = nowS();
     }
+    int weather = 0; // 0 to 3 steady, 4 clearing, 5 closing in
+    void setWeather(int n) {
+        weather = ((n % 6) + 6) % 6;
+        WEATHER = weather < 4 ? weather : SKY_STORM;
+        WEATHER_TURN = weather == 4 ? 1 : weather == 5 ? -1 : 0;
+        r.weatherChanged();
+    }
     void setSnow(int n) { // on the title, or between events
         if (n == SNOWDAY)
             return;
@@ -3117,11 +3997,13 @@ struct App {
     // the next event of the tour: its mountain, its snow, and away
     void tourEvent() {
         if (g.tour.over())
-            g.tour = Tour();
+            g.tour.restart();
         while (!g.tour.over() && findCourse(TOUR[g.tour.at].course) < 0)
             g.tour.at++; // that mountain was taken out of the folder
         if (g.tour.over())
             return;
+        static const int SKY[NTOUR] = {0, 1, 2, 0, 0, 1, 2, 4}; // the last race starts in a storm that blows itself out
+        setWeather(SKY[g.tour.at]);
         const TourStop& t = TOUR[g.tour.at];
         const int c = findCourse(t.course);
         if (g.mode != M_TITLE)
@@ -3152,9 +4034,20 @@ struct App {
         g.rec.trial = read(key(L"trialMs").c_str(), 0) / 1000.f;
         g.rec.slalom = read(key(L"slalomMs").c_str(), 0) / 1000.f;
         g.rec.race = read(key(L"racePlace").c_str(), 0);
-        g.tourTable = g.tour.table();
-        g.goals.done = (uint)read((L"goals_" + wide(CO.id)).c_str(), 0) & 31u;
-        g.goals.found = (uint)read((L"snowmen_" + wide(CO.id)).c_str(), 0) & 31u;
+        g.rec.raceTime = read(key(L"raceTimeMs").c_str(), 0) / 1000.f;
+        g.rec.raceLevel = read(key(L"raceLevel").c_str(), 0);
+        g.book.load(readInt(), CO.id, CO.book());
+        // bests from before medals were kept: this mountain's marks are measured now, so what they won is known
+        for (int p : {PLAY_SCORE, PLAY_TRIAL, PLAY_SLALOM}) {
+            const int m = betterMedal(g.book.medal[p], g.par.medal(p, p == PLAY_TRIAL ? g.rec.trial : g.rec.slalom, g.best.score));
+            if (m != g.book.medal[p] && !gRideSeconds) {
+                g.book.medal[p] = m;
+                saveMedals();
+                g.tally = gatherRecords(readInt(), "").tally;
+            }
+        }
+        g.goals.done = (uint)read((L"goals_" + wide(CO.book())).c_str(), 0) & 31u;
+        g.goals.found = (uint)read((L"snowmen_" + wide(CO.book())).c_str(), 0) & 31u;
         light();
     }
     void shift(int d) { // on the title screen
@@ -3172,7 +4065,7 @@ struct App {
         while (p < NPLAY && !canPlay(p, *world));
         perform(Act(A_PLAY0 + p));
         if (!g.touring()) // the tour may have left other snow lying
-            setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1));
+            setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1)), setWeather(std::clamp(read(L"weather", 0), 0, 5));
     }
     void raise() {
         switchAt = 0;
@@ -3286,6 +4179,18 @@ struct App {
             return (void)PostMessageW(win, WM_CLOSE, 0, 0);
         if (a == A_OPTIONS)
             return openOptions();
+        if (a == A_BOOK) {
+            if (g.showBook)
+                g.showBook = false;
+            else if (g.mode == M_TITLE && !g.options)
+                openBook();
+            return;
+        }
+        if (a == A_JACKET || a >= A_SWATCH) {
+            if (g.mode != M_TITLE)
+                return;
+            return a == A_JACKET ? nextJacket(1) : wear(a - A_SWATCH);
+        }
         if (wantCourse == course)
             switchAt = 0;
         if (a == A_START && switchAt > 0) // the mountain just chosen, not the one still on screen
@@ -3306,6 +4211,13 @@ struct App {
                 while (hour == CO.asMade); // that one is "as made" already
                 write(L"hour", hour);
                 light();
+            }
+            return;
+        }
+        if (a == A_WEATHER) {
+            if (g.mode == M_TITLE && !g.touring()) {
+                setWeather(weather + 1);
+                write(L"weather", weather);
             }
             return;
         }
@@ -3349,7 +4261,7 @@ struct App {
             light();
         if (a == A_MENU) {
             if (!g.touring())
-                setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1));
+                setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1)), setWeather(std::clamp(read(L"weather", 0), 0, 5));
             describe();
         }
         if (pads.connected() && (old != g.mode || a == A_RESTART))
@@ -3415,12 +4327,22 @@ struct App {
             return perform(A_DLSS), notice(wide(ui.upscaling), 1.6);
         if (vk == VK_F3)
             return perform(A_GENERATE), dlss.canGenerate ? notice(wide(ui.generation), 1.6) : void();
+        if (g.showBook) {
+            ui.pad = nullptr;
+            if (vk == VK_ESCAPE || vk == VK_TAB || vk == VK_RETURN || vk == VK_BACK)
+                perform(A_BOOK);
+            else if (vk == VK_LEFT || vk == VK_RIGHT)
+                nextJacket(vk == VK_RIGHT ? 1 : -1);
+            return;
+        }
+        if (g.mode == M_TITLE && (vk == VK_TAB || vk == 'J'))
+            return perform(vk == VK_TAB ? A_BOOK : A_JACKET);
         if (g.mode == M_TITLE && (vk == VK_LEFT || vk == VK_RIGHT))
             return shift(vk == VK_RIGHT ? 1 : -1);
         if (g.mode == M_TITLE && (vk == VK_UP || vk == VK_DOWN))
             return choose(vk == VK_DOWN ? 1 : -1);
-        if (g.mode == M_TITLE && (vk == 'C' || vk == 'V' || vk == 'B'))
-            return perform(vk == 'C' ? A_SNOW : vk == 'B' ? A_HOUR : A_RIVALS);
+        if (g.mode == M_TITLE && (vk == 'C' || vk == 'V' || vk == 'B' || vk == 'G'))
+            return perform(vk == 'G' ? A_WEATHER : vk == 'C' ? A_SNOW : vk == 'B' ? A_HOUR : A_RIVALS);
         if ((g.mode == M_TITLE || g.mode == M_PAUSE) && vk == 'O')
             return openOptions();
         if (vk == VK_HOME && (g.mode == M_PAUSE || g.mode == M_RESULTS))
@@ -3632,6 +4554,8 @@ struct App {
         in.brake = on(B_BRAKE);
         in.jump = on(B_JUMP);
         in.flip = float(on(B_FRONTFLIP)) - float(on(B_BACKFLIP));
+        in.boost = on(B_BOOST);
+        in.stance = on(B_STANCE);
         if (g.photo.on) {
             runPhoto(dt);
             in = Input();
@@ -3647,6 +4571,16 @@ struct App {
             in = Input();
             if (!gRideSeconds && pads.connected() && front())
                 optionPad(t);
+        } else if (g.showBook) {
+            in = Input();
+            if (pads.connected() && front()) {
+                if (pad.taps & (PadReport::Back | PadReport::Menu | PadReport::Frontflip))
+                    perform(A_BOOK);
+                else if (pad.taps & (PadReport::Left | PadReport::Right))
+                    nextJacket(pad.taps & PadReport::Right ? 1 : -1);
+                pad.taps = 0;
+                pad.reset(pads.last);
+            }
         } else if (!gRideSeconds && pads.connected() && front()) {
             if ((g.mode == M_TITLE || g.mode == M_PAUSE) && (pad.taps & PadReport::View))
                 openOptions();
@@ -3658,10 +4592,19 @@ struct App {
                 perform(pad.taps & PadReport::Save ? A_SNOW : A_RIVALS);
             else if (g.mode == M_TITLE && (pad.taps & PadReport::Backflip))
                 perform(A_HOUR);
-            else if (g.mode == M_RIDE && (pad.taps & (PadReport::Save | PadReport::Back)))
-                perform(pad.taps & PadReport::Save ? A_RETURN : A_MARK);
+            else if (g.mode == M_TITLE && (pad.taps & (PadReport::Frontflip | PadReport::Back)))
+                perform(pad.taps & PadReport::Frontflip ? A_BOOK : A_JACKET);
+            else if (g.mode == M_TITLE && pad.tuck > .5f && !squeezed)
+                perform(A_WEATHER);
+            else if (g.mode == M_RIDE && (pad.taps & PadReport::View))
+                perform(A_RETURN);
+            else if (g.mode == M_RIDE && (g.event == PLAY_PRACTICE || g.event == PLAY_FREE) && (pad.taps & PadReport::Save))
+                perform(A_MARK);
             else if (g.mode == M_RESULTS && (pad.taps & PadReport::Back))
                 return perform(A_MENU);
+            squeezed = pad.tuck > .3f;
+            in.boost |= g.mode == M_RIDE && (pad.held & PadReport::Back) != 0;
+            in.stance |= g.mode == M_RIDE && (pad.held & PadReport::Watch) != 0;
             const Act a = g.options ? A_NONE : pad.frame(g.mode, g.modeT, in);
             if (a != A_NONE)
                 perform(a);
@@ -3682,6 +4625,10 @@ struct App {
             if (opt.tuckToggle)
                 in.up = latched;
         }
+        g.cam.lookX = g.mode == M_RIDE && pads.connected() && front() && !gRideSeconds ? pad.lookX : 0;
+        g.cam.lookY = g.cam.lookX || g.mode == M_RIDE ? (pads.connected() && front() && !gRideSeconds ? pad.lookY : 0) : 0;
+        g.sim.guide = opt.lineHelp;
+        g.sim.goofy = opt.goofy;
         g.sim.landHelp = opt.landHelp();
         g.sim.railHelp = opt.balanceHelp;
         const Mode was = g.mode;
@@ -3689,86 +4636,84 @@ struct App {
         if (was != g.mode)
             letGo();
         memset(tap, 0, sizeof tap);
-        if (fin && !gRideSeconds) {
-            const Sim& s = g.sim;
-            g.best.fresh = false;
+        if (fin && !gRideSeconds) { // Game::keepRun has put it in the book; this writes the page
             if (g.event == PLAY_TRIAL || g.event == PLAY_SLALOM) {
-                float& was = g.event == PLAY_TRIAL ? g.rec.trial : g.rec.slalom;
-                const float t = g.ridden();
-                if (was <= 0 || t < was) {
-                    const int before = g.par.medal(g.event, was, 0), now = g.par.medal(g.event, t, 0);
-                    g.rec.medal = now && (!before || now < before) ? now : 0;
-                    was = t;
-                    g.rec.fresh = true;
-                    g.ghost.keep(t);
+                if (g.rec.fresh) {
                     saveGhost();
-                    write(key(g.event == PLAY_TRIAL ? L"trialMs" : L"slalomMs").c_str(), (int)std::lround(t * 1000));
+                    write(key(g.event == PLAY_TRIAL ? L"trialMs" : L"slalomMs").c_str(), (int)std::lround(g.ridden() * 1000));
                 }
             } else if (g.event == PLAY_RACE) {
-                if (!g.rec.race || g.field.place < g.rec.race)
-                    write(key(L"racePlace").c_str(), g.rec.race = g.field.place);
-            } else if (g.event == PLAY_SCORE && s.score > g.best.score) {
-                const int before = g.par.medal(g.event, 0, g.best.score), now = g.par.medal(g.event, 0, s.score);
-                g.rec.medal = now && (!before || now < before) ? now : 0;
-                g.best = {s.score, s.clock, true};
-                write(key(L"bestScore").c_str(), (int)s.score);
-                write(key(L"bestTimeMs").c_str(), (int)std::lround(s.clock * 1000));
+                write(key(L"racePlace").c_str(), g.rec.race);
+                write(key(L"raceLevel").c_str(), g.rec.raceLevel);
+                write(key(L"raceTimeMs").c_str(), (int)std::lround(g.rec.raceTime * 1000));
+            } else if (g.event == PLAY_SCORE && g.best.fresh) {
+                write(key(L"bestScore").c_str(), (int)g.best.score);
+                write(key(L"bestTimeMs").c_str(), (int)std::lround(g.best.time * 1000));
             }
+            saveMedals();
         }
+        if (fin || (was == M_RIDE && g.mode != M_RIDE))
+            saveTotals();
+        // the medal's chime, whether the results are up or the replay has already taken the screen
+        if (g.cameHome && !g.muted && (g.rec.medal || (g.event == PLAY_RACE && g.placed() <= 3 && g.placed() > 0)))
+            audio.chime(g.event == PLAY_RACE ? g.placed() : g.rec.medal);
         if (g.home && !counted)
             saveTour();
         counted = g.home;
         if ((g.goalWon >= 0 || g.manWon >= 0) && !gRideSeconds) {
-            write((L"goals_" + wide(CO.id)).c_str(), (int)g.goals.done);
-            write((L"snowmen_" + wide(CO.id)).c_str(), (int)g.goals.found);
+            write((L"goals_" + wide(CO.book())).c_str(), (int)g.goals.done);
+            write((L"snowmen_" + wide(CO.book())).c_str(), (int)g.goals.found);
         }
-        if (g.goalWon >= 0 || g.manWon >= 0)
-            audio.chime(g.goalWon >= 0 ? 2 : 3);
+        if (g.goalWon >= 0)
+            audio.goal();
+        else if (g.manWon >= 0)
+            audio.snowman();
         const Sim& s = g.sim;
         const Pulse& p = g.heard;
-        if (!gRideSeconds && (p.hit || p.landing > 0) && g.mode == M_RIDE && s.phase == RIDE && ui.pad && opt.vibration && front())
-            pads.impact(p.landing, p.hit, t);
+        feel(s, p, t);
         const bool quiet = g.muted || (opt.muteAway && !front());
-        if (g.mode == M_REPLAY)
+        if (g.mode == M_REPLAY) {
+            audio.others(0, 0, 0);
             replay::sound(audio, g.playback, quiet);
-        else {
-            audio.snow(s.snow.x, s.snow.y);
-            const int rt = s.grind >= 0 ? world->rails[(size_t)s.grind].type : -1;
-            audio.rail(rt < 0 ? 0 : rt == RAIL_STEEL ? 1 : rt == RAIL_PIPE ? 3 : 2);
-            float near_ = 0, pan = 0, dist = 1e9f;
-            for (auto& c : world->crowdAt) {
-                const V3 d = c - g.cam.out.p;
-                if (len(d) < dist)
-                    dist = len(d), pan = dot(d, g.cam.out.r) / mx(1.f, dist);
-            }
-            near_ = sat(1 - (dist - 12) / 170) * mn(1.f, world->crowdN / 60.f);
-            audio.crowd(g.mode == M_RIDE || g.mode == M_RESULTS ? near_ : 0, pan);
+        } else {
+            const bool riding = g.mode == M_RIDE;
+            audio.snow(s.snow.x, s.snow.y, SNOWDAY == SNOW_SLUSH);
+            audio.rail(railSound(s));
+            const float wz = g.mode == M_TITLE ? 0 : s.p.z;
+            audio.weather(windAt(wz, g.wall), .8f * skyAt(wz).fall);
+            scape.frame(audio, *world, g.cam.out.p, g.cam.out.r, g.body.p, riding ? s.spd : 0, p, riding && s.air ? std::fabs(s.spinRate) + std::fabs(s.flipRate) : 0,
+                        riding && s.air ? g.body.grab : 0, riding || g.mode == M_RESULTS);
             if (p.finish)
                 audio.cheer(g.event == PLAY_RACE && g.field.place > 3 ? .6f : 1.f);
-            else if (near_ > .35f && p.landing > 0 && s.call.t < .1f && s.call.tone == 1)
+            else if (scape.crowd > .35f && p.landing > 0 && s.call.t < .1f && s.call.tone == 1)
                 audio.cheer(.7f);
             float other = 0, side = 0, cut = 0;
-            for (auto& q : g.field.r) {
+            for (size_t i = 0; i < g.field.r.size(); i++) {
+                const auto& q = g.field.r[i];
                 const V3 d = q.body.p - g.body.p;
                 const float l = sat(1 - len(d) / 16) * (q.s.air ? 0 : 1) * sat(q.s.spd / 14);
                 if (l > other)
                     other = l, side = dot(d, g.cam.out.r) / mx(1.f, len(d)), cut = sat(std::fabs(q.s.lean) / .8f);
+                // going by, one way or the other
+                const bool ahead = q.s.p.z > s.p.z;
+                if (i < 8) {
+                    if (riding && s.phase == RIDE && ahead != aheadWas[i] && len(d) < 7 && std::fabs(q.s.p.z - s.p.z) < 2)
+                        audio.passed(dot(d, g.cam.out.r) < 0 ? -1.f : 1.f);
+                    aheadWas[i] = ahead;
+                }
             }
-            audio.others(g.mode == M_RIDE ? other : 0, side, cut);
-            if (world && world->life) {
-                const LifeSounds& n = world->life->lifeSounds();
-                auto near = [](const LifeSound& q, float far) { const float k = sat(1 - q.dist / far); return k * k; };
-                const float heli = near(n.heli, 420), plough = near(n.groomer, 170);
-                audio.ambience(near(n.lift, 130), n.lift.pan, near(n.birds, 110), n.birds.pan, mx(heli, plough), heli > plough ? n.heli.pan : n.groomer.pan);
-            }
+            if (riding && s.phase == RIDE && s.bumpT < bumpWas)
+                audio.bump(side);
+            bumpWas = s.bumpT;
+            audio.others(riding ? other : 0, side, cut);
             if (g.beep >= 0)
                 audio.beep(g.beep);
-            if (was == M_RIDE && g.mode == M_RESULTS && (g.rec.medal || (g.event == PLAY_RACE && g.placed() <= 3 && g.placed() > 0)))
-                audio.chime(g.event == PLAY_RACE ? g.placed() : g.rec.medal);
             audio.update(s.phase == READY ? 0 : s.spd, s.air ? 0 : mx(-1, mn(1, g.body.lean / .92f)), g.body.brake, s.air, s.air ? mx(0, s.height) : 0, p.landing, p.hit, p.gate, p.finish, (int)g.mode, quiet);
         }
         {
             const Sim& q = g.mode == M_REPLAY ? g.playback.scene : g.sim;
+            menuSounds();
+            announce(dt);
             music.scene((int)g.mode, q.air && q.airT > .45f && (g.mode == M_REPLAY || q.est > 1.1f), p.landing, q.spd, dt);
             if (opt.nextTrack)
                 music.next(), opt.nextTrack = false;
@@ -3784,6 +4729,40 @@ struct App {
         }
         dlss.mark(sl::PCLMarker::eSimulationEnd);
         draw(t);
+        if (ui.learned != tipsSaved && !gRideSeconds) // a tip has been read
+            write(L"tipsSeen", (int)(tipsSaved = ui.learned));
+    }
+    // Vibration: a buzz for what is under the board, and a tap for what happens to it.
+    void feel(const Sim& s, const Pulse& p, double t) {
+        const bool on = !gRideSeconds && g.mode == M_RIDE && ui.pad && opt.vibration && front() && s.phase != READY;
+        const bool airWas = feltAir;
+        feltAir = s.air;
+        if (!on) {
+            pads.quiet();
+            return;
+        }
+        if ((p.hit || p.landing > 0) && s.phase == RIDE)
+            pads.impact(p.landing, p.hit, t);
+        if (p.gate)
+            pads.pulse(0, .3f, t, .07);
+        if (p.finish)
+            pads.pulse(.4f, .5f, t, .35);
+        if (s.air && !airWas && s.popped)
+            pads.pulse(.12f, .34f, t, .06);
+        float low = 0, high = 0;
+        const float pace = sat(s.spd / 16);
+        const int rail = railSound(s);
+        if (rail == 1) // steel sings, wood knocks plank by plank, a pipe drums
+            low = .05f, high = .24f * (.5f + .5f * pace);
+        else if (rail == 2)
+            low = std::fmod(s.grindS, .5f) < .18f ? .3f : .08f, high = .06f;
+        else if (rail == 3)
+            low = .28f * (.5f + .5f * pace), high = .05f;
+        else if (!s.air && s.phase == RIDE) {
+            low = .2f * sat(g.body.brake) * pace;
+            high = .2f * sat((s.snow.y - .3f) / .4f) * sat(std::fabs(g.body.lean) / .7f + g.body.brake) * pace;
+        }
+        pads.buzz(low, high, t);
     }
     void draw(double t) {
         if (swapDirty) { // generation comes and goes with the swapchain
@@ -3890,7 +4869,9 @@ struct App {
         if (g.options) {
             if (!right)
                 optionClick(x, y);
-        } else if (right)
+        } else if (g.showBook)
+            perform(right ? A_BOOK : ui.hitAt((float)x, (float)y));
+        else if (right)
             openOptions();
         else
             perform(ui.hitAt((float)x, (float)y));
@@ -3899,6 +4880,8 @@ struct App {
         ready = false;
         if (g.options)
             saveOptions();
+        if (!ini.empty())
+            saveTotals();
         pads.rumble(0, 0, 0);
         ShowWindow(win, SW_HIDE);
         ShowWindow(note, SW_HIDE);
@@ -4254,6 +5237,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         if (s == "--snap") // with --ride-bench: stop part way for photo mode, save a picture, change the options, ride on
             gSnap = true;
+        if (s == "--pad") // the proofs show a controller's buttons
+            gPadShown = true;
         if (s == "--stats")
             gStats = true;
         if (s == "--tier")
@@ -4262,6 +5247,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             gCourse = argv[i + 1];
         if (s == "--snow")
             gSnow = num(i + 1, 0, NSNOW - 1);
+        if (s == "--weather")
+            WEATHER = num(i + 1, 0, NWEATHER - 1);
         if (s == "--mode" && i + 1 < argc) {
             static const char* const WORDS[NPLAY] = {"score", "race", "trial", "slalom", "practice", "freeride"};
             for (int m = 0; m < NPLAY; m++)
@@ -4276,11 +5263,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             gGenerate = num(i + 1, 0, 1);
     }
     listCourses();
-    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--test-modes" || s == "--test-options" || s == "--proof-life" || s == "--proof-tricks" || s == "--proof-options" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
+    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--test-modes" || s == "--test-options" || s == "--test-bots" || s == "--proof-life" || s == "--proof-tricks" || s == "--proof-options" || s == "--proof-voice" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
     if (offline && !gCourse.empty() && (findCourse(gCourse) < 0 || !pickCourse(findCourse(gCourse)))) {
         fprintf(stderr, "No course called %s\n", gCourse.c_str());
         return 2;
     }
+    if (offline && gCourse.empty())
+        pickCourse(0); // Halden at its played length; --test alone goes back to the first
     int code = -1;
     for (int i = 1; i < argc && code < 0; i++) {
         const std::string& s = argv[i];
@@ -4298,8 +5287,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = modesTest();
         else if (s == "--test-options")
             code = optionsTest();
+        else if (s == "--test-bots")
+            code = botsTest();
         else if (s == "--proof-music" && i + 1 < argc)
             code = proofMusic(argv[i + 1].c_str());
+        else if (s == "--proof-voice" && i + 1 < argc)
+            code = proofVoice(argv[i + 1].c_str());
         else if (s == "--proof-options" && i + 1 < argc)
             code = proofOptions(argv[i + 1].c_str());
         else if (s == "--proof-modes" && i + 1 < argc)
