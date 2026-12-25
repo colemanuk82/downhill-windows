@@ -1079,7 +1079,7 @@ struct Game {
         if (sim.phase != READY || sim.play != next || next != PLAY_SCORE || sim.deep != deep) {
             const bool same = sim.phase == READY && next != PLAY_SLALOM;
             sim.play = event = next;
-            sim.deep = deep;
+            sim.deep = sim.meets = deep;
             sim.reset(W);
             if (!same)
                 open = 0;
@@ -1934,6 +1934,7 @@ static bool grindOne(World& W, Goals& g, size_t i) {
         }
     return false;
 }
+static void openGoalsTest();
 static void goalsTest(World& W) {
     const double t1 = nowS();
     Goals g;
@@ -2005,8 +2006,10 @@ static void goalsTest(World& W) {
             for (size_t k = 0; k < t.men.size(); k++) {
                 const V3 at = t.men[k].p;
                 bool hit = false;
-                for (float speed : {14.f, 20.f})
-                    hit = hit || rideAt(W, t, at, 22, speed, [&] { return (t.found >> k) & 1u; });
+                // from higher up first: a shallower line across the slope to a man off the piste edge
+                for (float back : {22.f, 40.f})
+                    for (float speed : {14.f, 20.f})
+                        hit = hit || rideAt(W, t, at, back, speed, [&] { return (t.found >> k) & 1u; });
                 if (!hit)
                     how += " man " + std::to_string(k);
             }
@@ -2231,7 +2234,7 @@ static int modesTest() {
         f.R.s = seed;
         f.begin(&W, me, PLAY_RACE, level);
         float lead = 0;
-        for (int i = 0; i < 120 * 700 && (me.phase != DONE || me.doneT < 12); i++) {
+        for (int i = 0; i < 120 * 700 && (me.phase != DONE || me.doneT < mx(12.f, par.race * .07f)); i++) { // a longer race spreads them further
             me.step(me.phase == RIDE ? autopilot(me, false, .5f) : Input());
             f.step(me, Sim::DT);
             hits += f.bumped >= 0;
@@ -2290,7 +2293,12 @@ static int modesTest() {
     tricksTest(W);
     clockTest(W, par);
     knockoutTest(W, par);
-    goalsTest(W);
+    if (CO.open) { // its own kind of list, and with stages one that no single one can finish
+        const std::string here = CO.id;
+        openGoalsTest();
+        pickCourse(findCourse(here));
+    } else
+        goalsTest(W);
     const int day = SNOWDAY;
     for (int d = 0; d < NSNOW; d++) {
         SNOWDAY = d;
@@ -3859,6 +3867,7 @@ static int proofOpen(const char* dir) {
         }
     };
     const std::string only = getenv("OPEN_ONLY") ? getenv("OPEN_ONLY") : ""; // "ice" or "places": just those pictures
+    int seeFrames = 3; // the sun map of an open mountain is drawn a little each frame: more of them, where shadows are looked for
     auto see = [&](const std::string& name, V3 eye, V3 at, float tanH) {
         Cam c = g.cam.out;
         c.p = eye;
@@ -3866,7 +3875,7 @@ static int proofOpen(const char* dir) {
         c.r = norm(cross(UP, c.f));
         c.u = cross(c.f, c.r);
         c.tanH = tanH;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < seeFrames; i++) {
             MTLCommandBuffer cb = R.queue.commandBuffer();
             R.frame(cb, tgt, g.sim, g.body, c, g.sim.time, g.wall, 1, UIBatch{});
             cb.commit();
@@ -3883,6 +3892,8 @@ static int proofOpen(const char* dir) {
             std::string n;
             for (char c : f.name)
                 n += std::isalnum((unsigned char)c) ? (char)std::tolower((unsigned char)c) : '_';
+            if (only.size() > 7 && n.find(only.substr(7)) == std::string::npos) // "places:ship": that one alone
+                continue;
             const float back = 95;
             float gx, gz;
             W.grad(f.x, f.z, 25, gx, gz);
@@ -3902,13 +3913,291 @@ static int proofOpen(const char* dir) {
             V3 eye = at - v3(std::sin(way), 0, std::cos(way)) * 80.f;
             eye.y = mx(at.y + 30, W.H(eye.x, eye.z) + 28);
             see("b_" + n + "_high", eye, at, .75f);
+            bool fall = false; // a frozen fall: also from forty-five metres below it, back up at the ice, to see it hang in front of the rock
+            for (auto& k : CO.marks)
+                fall |= k.kind == MK_FALL && k.x == f.x && k.z == f.z;
+            if (fall) {
+                const V3 mid = v3(f.x, W.H(f.x, f.z) + 10.f, f.z);
+                V3 below = mid + v3(std::sin(way), 0, std::cos(way)) * 45.f;
+                below.y = W.H(below.x, below.z) + 3.f;
+                see("b_" + n + "_below", below, mid, .75f);
+            }
         }
     };
-    if (only == "places") {
+    // the drones and machines (src/Air.h), each pictured from where it is at that moment. "air:heli": only the pictures so named
+    if (only.compare(0, 3, "air") == 0) {
+        g.play = PLAY_SCORE;
+        g.act(A_START);
+        ride(60, 1);
+        AirPlan& A = *W.life->air;
+        seeFrames = 24;
+        const std::string want = only.size() > 4 ? only.substr(4) : "";
+        auto wanted = [&](const std::string& n) { return n.find(want) != std::string::npos; };
+        auto clear = [&](V3 eye) { // never under 1.8 m above the highest ground within 5 m of the camera
+            float top = -1e9f;
+            for (float dx = -5; dx <= 5; dx += 1.f)
+                for (float dz = -5; dz <= 5; dz += 1.f)
+                    if (dx * dx + dz * dz <= 25.5f)
+                        top = mx(top, W.H(eye.x + dx, eye.z + dz));
+            eye.y = mx(eye.y, top + 1.8f);
+            return eye;
+        };
+        auto park = [&](V3 eye, V3 at) { // the rider put far up behind the camera, out of the picture and out of the drones' way
+            V3 back = eye - at;
+            back.y = 0;
+            back = norm(back);
+            const V3 q = W.safeSpot(eye.x + back.x * 45, mx(8.f, eye.z + back.z * 45));
+            g.sim.dropIn(q.x, q.z, 0, 0);
+        };
+        auto frame = [&](const std::string& name, V3 eye, V3 at, float tanH) {
+            eye = clear(eye);
+            park(eye, at);
+            see(name, eye, at, tanH);
+            fprintf(stderr, "   eye %.1f %.1f %.1f  at %.1f %.1f %.1f  %.1f m\n", eye.x, eye.y, eye.z, at.x, at.y, at.z, len(eye - at));
+        };
+        auto side = [](float yaw) { return v3(std::cos(yaw), 0, -std::sin(yaw)); };
+        // the patrol, a few seconds into a leg, from 7 m to the side of the run
+        for (const AirSnow& m : A.snow)
+            if (m.patrol && wanted("patrol")) {
+                const double C = 2.0 * ((m.zb - m.za) / m.v + 8.0);
+                g.wall = 1000 + std::fmod(14.0 - m.seed * C - 1000, C) + C; // 14 s into the cycle: on its way up
+                const AirPose a = airPatrolAt(W, m, g.wall);
+                V3 sd = side(a.yaw);
+                if (W.H(a.p.x - sd.x * 7, a.p.z - sd.z * 7) > W.H(a.p.x + sd.x * 7, a.p.z + sd.z * 7))
+                    sd = sd * -1.f; // from the higher side, so that the snow is behind it
+                const V3 at = a.p + UP * .8f;
+                frame("b_air_patrol", a.p + sd * 7.f + UP * 2.f, at, .42f);
+                frame("b_air_patrol_wide", a.p + sd * 9.f + UP * 5.f, at, .65f);
+            }
+        // every pair of parked snowmobiles (the camps, the finish, the harbour, the mine)
+        g.wall = 1000;
+        std::vector<const AirSnow*> parked;
+        for (const AirSnow& m : A.snow)
+            if (!m.patrol)
+                parked.push_back(&m);
+        for (size_t i = 0; i + 1 < parked.size(); i += 2) {
+            const std::string n = "b_air_parked" + std::to_string(i / 2);
+            if (!wanted(n))
+                continue;
+            const V3 a = parked[i]->p, b = parked[i + 1]->p, mid = (a + b) * .5f;
+            V3 across = norm(v3(-(b.z - a.z), 0, b.x - a.x));
+            if (W.H(mid.x + across.x * 6, mid.z + across.z * 6) > W.H(mid.x - across.x * 6, mid.z - across.z * 6))
+                across = across * -1.f; // from the lower side, so that the snow does not hide them
+            fprintf(stderr, "%s: %.1f m apart\n", n.c_str(), len(b - a));
+            frame(n, mid + across * 6.f + UP * 2.2f, mid + UP * .5f, mx(.62f, len(b - a) * .11f));
+            if (i == 0)
+                frame(n + "_one", a + side(parked[i]->yaw) * 4.2f + UP * 1.6f, a + UP * .6f, .45f);
+        }
+        for (const AirCopter& h : A.copt) {
+            if (!h.fly) { // at rest, and wound up with the snow blowing
+                for (int up = 0; up < 2; up++) {
+                    const std::string n = up ? "b_air_heli_wound" : "b_air_heli_rest";
+                    if (!wanted(n))
+                        continue;
+                    const double cyc = h.cycle * std::ceil((1000 + h.cycleOff) / h.cycle);
+                    g.wall = cyc - h.cycleOff + (up ? 26.3 : 5.0);
+                    const V3 sd = side(h.yaw), f = v3(std::sin(h.yaw), 0, std::cos(h.yaw));
+                    frame(n, h.p + norm(sd + f * .35f) * 16.f + UP * 2.f, h.p, .5f);
+                }
+            } else if (wanted("b_air_heli_fly")) { // from below and to one side, 40 m off
+                const double t0 = airFlyStart(20);
+                g.wall = t0 + 9;
+                const AirPose a = airFlyAt(W, h, 9);
+                const V3 sd = side(a.yaw), f = v3(std::sin(a.yaw), 0, std::cos(a.yaw));
+                const V3 off = norm(sd + f * .4f - UP * .45f);
+                frame("b_air_heli_fly", a.p + off * 40.f, a.p, .2f);
+                frame("b_air_heli_fly_close", a.p + off * 14.f, a.p - UP * .3f, .42f);
+            }
+        }
+        // the hovering drones, from 5 m
+        for (size_t h = 0; h < A.d.size() && A.d[h].hover; h++) {
+            const bool gorge = h == 0 && !CO.gorges.empty();
+            const std::string n = gorge ? "b_air_drone_gorge" : "b_air_drone_village";
+            if (!wanted(n))
+                continue;
+            g.wall = 1000;
+            V3 eye = A.d[h].base + v3(-2.5f, 1.2f, -4.2f);
+            for (int k = 0; k < 2; k++) { // one look to find it, then the picture from 5 m of where it then is
+                park(eye, A.d[h].base);
+                see(n, eye, A.d[h].p, .2f);
+                eye = A.d[h].p + v3(-2.6f, 1.1f, -4.1f);
+            }
+            frame(n, eye, A.d[h].p, .2f);
+        }
+        return ok ? 0 : 1;
+    }
+    if (only.compare(0, 4, "folk") == 0) { // the people (Company.h). "folk:ship" or "folk:5_": only the pictures with that in the name
+        const std::string pick = only.size() > 5 ? only.substr(5) : "";
+        auto want = [&](const std::string& n) { return pick.empty() || n.find(pick) != std::string::npos; };
+        g.play = PLAY_SCORE;
+        g.act(A_START);
+        if (W.open.runs > 0 && (pick.empty() || pick.find("4_") != std::string::npos)) { // the other riders, from the riding camera and from above
+            const float z0 = Z_FINISH * .12f;
+            const V3 q = W.safeSpot(W.open.x(0, z0), z0);
+            g.sim.way = 0;
+            g.sim.dropIn(q.x, q.z, W.open.yaw(0, z0), 16);
+            for (int j = 0; j < 4; j++) {
+                ride(240, 2);
+                char n[40];
+                snprintf(n, sizeof n, "4_folk_ride%d", j);
+                shoot(n);
+                const V3 p = g.sim.p;
+                see("4_folk_high" + std::to_string(j), v3(p.x - 30, p.y + 45, p.z - 70), v3(p.x, p.y, p.z + 40), .75f);
+            }
+        } else
+            ride(30, 1);
+        // the people, gathered into their groups
+        struct Bunch {
+            V3 c;
+            float yaw;
+            int n, mesh;
+        };
+        std::vector<Bunch> groups;
+        const auto& all = W.life->people;
+        std::vector<char> done(all.size(), 0);
+        for (size_t i = std::min(W.life->folkFrom, all.size()); i < all.size(); i++) {
+            if (done[i])
+                continue;
+            std::vector<size_t> in{i};
+            done[i] = 1;
+            for (size_t k = 0; k < in.size(); k++)
+                for (size_t j = i + 1; j < all.size(); j++)
+                    if (!done[j] && std::hypot(all[j].p.x - all[in[k]].p.x, all[j].p.z - all[in[k]].p.z) < 5)
+                        done[j] = 1, in.push_back(j);
+            Bunch b{{}, 0, (int)in.size(), all[i].mesh};
+            float sx = 0, sz = 0;
+            for (size_t j : in)
+                b.c = b.c + all[j].p * (1.f / (float)in.size()), sx += std::sin(all[j].yaw), sz += std::cos(all[j].yaw);
+            for (size_t j : in)
+                if (all[j].mesh == LM_PATROL)
+                    b.mesh = LM_PATROL;
+            b.yaw = std::atan2(sx, sz);
+            groups.push_back(b);
+        }
+        auto ground = [&](float x, float z, float r) { // the highest within r of there
+            float top = -1e9f;
+            for (float ex = -r; ex <= r; ex += 1.f)
+                for (float ez = -r; ez <= r; ez += 1.f)
+                    if (ex * ex + ez * ez <= r * r)
+                        top = mx(top, W.H(x + ex, z + ez));
+            return top;
+        };
+        // an eye `back` metres out from a group, as near in front of it (a) as nothing stands in the way
+        auto eyeAt = [&](const Bunch& b, float a, float back, float up, V3& aim) {
+            aim = v3(b.c.x, W.H(b.c.x, b.c.z) + 1.1f, b.c.z);
+            V3 eye = aim;
+            for (float off : {0.f, .5f, -.5f, 1.f, -1.f, 1.6f, -1.6f, 2.4f, -2.4f}) {
+                const V3 d = headOf(a + off);
+                eye = v3(b.c.x + d.x * back, 0, b.c.z + d.z * back);
+                eye.y = ground(eye.x, eye.z, 6) + up;
+                bool clear = true;
+                for (float u = .25f; u <= 1.01f && clear; u += .05f) {
+                    const V3 p = aim + (eye - aim) * u;
+                    clear = p.y > W.H(p.x, p.z) + .3f;
+                    clear &= u < .7f || !W.onMark(p.x, p.z, 0); // not inside the ship
+                    for (auto& t : W.nearT)
+                        clear &= std::hypot(t.x - p.x, t.z - p.z) > 2.6f * t.s + .5f;
+                    for (auto& h : CO.houses)
+                        clear &= std::hypot(W.xc(h.z) + h.dx - p.x, h.z - p.z) > .5f * mn(h.w, h.d) + .5f;
+                }
+                if (clear)
+                    break;
+            }
+            return eye;
+        };
+        int k = 0, kickers = 0;
+        for (const Bunch& b : groups) {
+            std::string what = b.mesh == LM_PATROL ? "patrol" : b.mesh == LM_SKIER ? "tour" : "crowd";
+            for (auto& q : CO.marks)
+                if (q.kind == MK_SHIP && std::hypot(q.x - b.c.x, q.z - b.c.z) < 45)
+                    what = "ship";
+            for (auto& q : CO.gorges)
+                if (b.mesh != LM_PATROL && std::fabs(q.z + q.gap + 20 - b.c.z) < 45)
+                    what = "stride";
+            if (CO.houses.size() >= 8 && CO.id != "larkface" && std::fabs(b.c.x - W.xc(b.c.z)) < 30 && b.c.z > 4450 && b.c.z < 4800)
+                what = "hamlet";
+            if (CO.wild() && b.c.z > Z_FINISH - 60)
+                what = "harbour";
+            for (auto& q : CO.kicks)
+                if (what == "crowd" && std::hypot(W.xc(q.z) + q.dx - b.c.x, q.z - b.c.z) < 45)
+                    what = "kicker";
+            if (b.n < 2 && (what == "crowd" || what == "kicker"))
+                continue;
+            // the first group by a kicker is 5_folk_kicker and 6_folk_pass, the rest are numbered
+            const std::string id = what == "kicker" && !kickers++ ? "" : std::to_string(k++);
+            const std::string near_ = "5_folk_" + what + id, far_ = what == "kicker" && id.empty() ? "6_folk_pass" : "6_folk_pass_" + what + id;
+            V3 aim;
+            if (want(near_)) { // from 11 m, in front of them
+                const V3 eye = eyeAt(b, b.yaw, 11, 1.8f, aim);
+                see(near_, eye, aim, .6f);
+            }
+            if (want(far_)) { // as it comes to the rider: from up the hill, 30 m short
+                const V3 eye = eyeAt(b, PI, 30, 2.4f, aim);
+                see(far_, eye, aim, .7f);
+            }
+        }
+        return ok ? 0 : 1;
+    }
+    if (only.compare(0, 6, "places") == 0) {
         g.play = PLAY_SCORE;
         g.act(A_START);
         ride(60, 1);
         places();
+        return ok ? 0 : 1;
+    }
+    if (only == "signs") { // what stands still (src/Safety.h): each as a rider comes to it, and from 10 m behind and 4 m up
+        g.play = PLAY_SCORE;
+        g.act(A_START);
+        ride(60, 1);
+        // `from`: the level way out from the thing toward whoever should see it
+        auto look = [&](const std::string& n, V3 at, V3 from) {
+            from = norm(v3(from.x, 0, from.z));
+            const V3 aim = v3(at.x, W.H(at.x, at.z) + 1.2f, at.z);
+            V3 q = at + from * 16.f;
+            g.sim.dropIn(q.x, q.z, std::atan2(-from.x, -from.z), 5);
+            g.sim.way = W.open.nearest(q.x, q.z);
+            for (int k = 0; k < 20; k++)
+                g.tick(dt, Input()), shoot("");
+            shoot("b_" + n + "_ride");
+            V3 eye = at + from * 10.f;
+            eye.y = mx(W.H(eye.x, eye.z), W.H(at.x, at.z)) + 4.f;
+            see("b_" + n + "_back", eye, aim, .55f);
+        };
+        const std::string want = getenv("SIGNS") ? getenv("SIGNS") : ""; // one kind alone: closure, net, diamond, gorge, finish, start
+        auto wanted = [&](const char* k) { return want.empty() || want == k; };
+        if (wanted("closure")) {
+            const std::vector<SafetyLine> cl = planClosures(W);
+            for (size_t i = 0; i < cl.size() && i < 3; i++)
+                look("closure" + std::to_string(i), cl[i].p[cl[i].p.size() / 2], cl[i].easy);
+        }
+        if (wanted("net"))
+            for (size_t i = 0, got = 0; i < W.nets.size() && got < 2; i += 3, got++) {
+                const World::Net& n = W.nets[i];
+                const size_t m = n.p.size() / 2;
+                look("net" + std::to_string(got), n.p[m], v3(-n.side, 0, -1.2f));
+            }
+        const std::vector<WarnSpot> ws = planWarnings(W);
+        for (auto& w : ws)
+            if (w.kind == 0 && wanted("diamond")) {
+                look("diamond", v3(w.x, W.H(w.x, w.z), w.z), v3(0, 0, -1));
+                break;
+            }
+        for (auto& w : ws)
+            if (w.kind == 1 && wanted("gorge")) {
+                look("gorge", v3(w.x, W.H(w.x, w.z), w.z), v3(0, 0, -1));
+                break;
+            }
+        if (wanted("finish") && !CO.goesOn()) {
+            const float z = Z_FINISH - 70, x = W.xc(z);
+            look("finish", v3(x, W.H(x, z), z), v3(0, 0, -1));
+        }
+        const std::vector<Stand> st = planStands(W);
+        for (int kind : {ST_NAME, ST_AVALANCHE, ST_FEATHER, ST_NATION, ST_MARKER})
+            for (auto& s : st)
+                if (s.kind == kind && wanted(kind == ST_NAME ? "start" : kind == ST_AVALANCHE ? "avalanche" : kind == ST_FEATHER ? "feather" : kind == ST_NATION ? "nation" : "marker")) {
+                    look(kind == ST_NAME ? "start" : kind == ST_AVALANCHE ? "avalanche" : kind == ST_FEATHER ? "feather" : kind == ST_NATION ? "nation" : "marker", s.p, v3(0, 0, -1));
+                    break;
+                }
         return ok ? 0 : 1;
     }
     if (only == "ice") { // the ice and nothing else: icicles over a gorge and at a tunnel's mouth, and the tunnel itself
@@ -4769,6 +5058,95 @@ static int lessonsTest() {
     return gFail ? 1 : 0;
 }
 
+// The camera drone and the snowmobile, rendered offline under a ride. Each render is the same ride with and without the one sound, so
+// the difference is that sound alone (the mix is linear here, bar the limiter, which only acts near full scale).
+struct SoundRun {
+    std::vector<float> out;
+};
+static SoundRun soundRun(const float drone[3], const float snow[3], float effects, int seconds = 2) {
+    SoundRun r;
+    SnowAudio a; // never started: rendered by hand
+    a.volumes(1, effects, .7f, 1);
+    std::vector<float> buf(480 * 2);
+    const int blocks = seconds * 100;
+    for (int b = 0; b < blocks; b++) {
+        const int k = b < blocks / 3 ? 0 : b < 2 * blocks / 3 ? 1 : 2;
+        a.update(12.f, 0.f, 0.f, false, 0.f, 0.f, false, false, false, 1, false);
+        a.drone(drone[k], 0.f);
+        a.snowmobile(snow[k], 0.f);
+        a.renderOffline(buf.data(), 480);
+        r.out.insert(r.out.end(), buf.begin(), buf.end());
+    }
+    return r;
+}
+static double rmsOf(const std::vector<float>& x) {
+    double s = 0;
+    for (float v : x)
+        s += (double)v * v;
+    return std::sqrt(s / std::max<size_t>(1, x.size()));
+}
+static float peakOf(const std::vector<float>& x) {
+    float p = 0;
+    for (float v : x)
+        p = std::max(p, std::fabs(v));
+    return p;
+}
+static std::vector<float> minus(const std::vector<float>& a, const std::vector<float>& b) {
+    std::vector<float> d(a.size());
+    for (size_t i = 0; i < a.size(); i++)
+        d[i] = a[i] - b[i];
+    return d;
+}
+// Amplitude of one tone in a left-channel signal (Goertzel), for a look at the spectrum.
+static double toneAt(const std::vector<float>& x, double hz) {
+    const double w = 2. * 3.14159265358979 * hz / 48000., c = 2. * std::cos(w);
+    double s1 = 0, s2 = 0;
+    for (size_t i = 0; i < x.size(); i += 2) {
+        const double s0 = x[i] + c * s1 - s2;
+        s2 = s1, s1 = s0;
+    }
+    return 2. * std::sqrt(std::max(0., s1 * s1 + s2 * s2 - c * s1 * s2)) / (x.size() / 2.);
+}
+static void soundTest() {
+    const float none[3] = {0, 0, 0}, drone10[3] = {soundLevel(LifeSound{10.f, 0.f}, 90), soundLevel(LifeSound{10.f, 0.f}, 90), soundLevel(LifeSound{10.f, 0.f}, 90)};
+    const float snow100[3] = {soundLevel(LifeSound{100.f, 0.f}, 220), soundLevel(LifeSound{100.f, 0.f}, 220), soundLevel(LifeSound{100.f, 0.f}, 220)};
+    const float snow230[3] = {soundLevel(LifeSound{230.f, 0.f}, 220), soundLevel(LifeSound{230.f, 0.f}, 220), soundLevel(LifeSound{230.f, 0.f}, 220)};
+    const float snowFull[3] = {1.f, 1.f, 1.f}, snowSome[3] = {.3f, .3f, .3f};
+    const SoundRun wind = soundRun(none, none, 1.f);
+    const SoundRun d10 = soundRun(drone10, none, 1.f);
+    const auto dr = minus(d10.out, wind.out);
+    const double rDrone = rmsOf(dr), rWind = rmsOf(wind.out);
+    bool finite = true;
+    for (float v : d10.out)
+        finite &= std::isfinite(v);
+    check(rDrone > .001 && rDrone < .03 && peakOf(dr) < .2f, "drone at 10 m, sane level", "rms %.4f, peak %.3f", rDrone, peakOf(dr));
+    check(rDrone < .5 * rWind, "drone under the wind of riding", "drone rms %.4f, wind rms %.4f", rDrone, rWind);
+    check(soundLevel(LifeSound{90.f, 0.f}, 90) == 0 && soundLevel(LifeSound{}, 90) == 0, "drone gone by 90 m, and unset is silent", "level at 90 m %.3f", soundLevel(LifeSound{90.f, 0.f}, 90));
+    const SoundRun dOff = soundRun(none, none, 1.f);
+    check(peakOf(minus(dOff.out, wind.out)) == 0.f, "nothing set, nothing heard", "peak %.6f", peakOf(minus(dOff.out, wind.out)));
+    // Clicks: the drone comes on for the middle third and goes off again.
+    const float onOff[3] = {0, drone10[0], 0};
+    const SoundRun click = soundRun(onOff, none, 1.f);
+    const auto cd = minus(click.out, wind.out);
+    float jump = 0;
+    for (size_t i = 2; i < cd.size(); i += 2) // the left ear
+        jump = std::max(jump, std::fabs(cd[i] - cd[i - 2]));
+    check(jump < .2f, "no click switching on or off", "largest step %.4f", jump);
+    // The effects slider takes it, as it takes every effect.
+    const SoundRun quiet = soundRun(drone10, none, 0.f), quietWind = soundRun(none, none, 0.f);
+    check(peakOf(minus(quiet.out, quietWind.out)) < 1e-6f, "the effects slider takes the drone", "peak %.2g", peakOf(minus(quiet.out, quietWind.out)));
+    // Snowmobile: heard at 100 m, silent from 220 m, louder under power.
+    const SoundRun s100 = soundRun(none, snow100, 1.f), sFull = soundRun(none, snowFull, 1.f), sSome = soundRun(none, snowSome, 1.f), s230 = soundRun(none, snow230, 1.f);
+    const double rs100 = rmsOf(minus(s100.out, wind.out)), rFull = rmsOf(minus(sFull.out, wind.out)), rSome = rmsOf(minus(sSome.out, wind.out));
+    check(rs100 > .0005 && peakOf(minus(s100.out, wind.out)) < .3f, "snowmobile at 100 m, sane level", "rms %.4f", rs100);
+    check(rFull > 1.5 * rSome, "snowmobile louder under power", "full %.4f, part %.4f", rFull, rSome);
+    check(peakOf(minus(s230.out, wind.out)) == 0.f, "snowmobile silent from 220 m", "peak %.6f", peakOf(minus(s230.out, wind.out)));
+    // A look at the spectrum of the drone at 10 m: the buzz sits near 200 Hz with its harmonics above.
+    const double f200 = toneAt(dr, 200.6), f60 = toneAt(dr, 60), f2k = toneAt(dr, 2010), f3k = toneAt(dr, 3000);
+    check(f200 > 3 * f60 && f200 > 3 * f3k && f2k > 0, "drone spectrum: 200 Hz buzz, harmonics to 2 kHz", "200 Hz %.5f, 60 Hz %.5f, 2 kHz %.5f, 3 kHz %.5f", f200, f60, f2k, f3k);
+    check(finite, "no NaN in the drone render", "%zu samples", d10.out.size());
+}
+
 // ================================================================ --test-options
 static int optionsTest() {
     gFail = 0;
@@ -4887,6 +5265,7 @@ static int optionsTest() {
     Sim a, b;
     check(a.landHelp == 0 && !b.railHelp, "no assists unless asked", "%g", a.landHelp);
     bookTest();
+    soundTest();
     printf(gFail ? "%d FAILED\n" : "options: all passed\n", gFail);
     return gFail ? 1 : 0;
 }
@@ -7236,16 +7615,44 @@ struct App {
         auto mode = [this](Mode m) { return std::function<bool()>([this, m] { return ready && g.mode == m; }); };
         static int before = 0;
         static float clock0 = 0;
-        to("front page", [] {}, front, 60);
-        // an open mountain, by pad
+        to("front page", [] {}, front, 120);
+        // an open mountain, by pad. One with several places to start brings up the chooser; one with a single place is left on the
+        // Ride page. Both are walked where there are both
+        const auto open = openMountains();
+        int several = -1, single = -1;
+        for (int i = (int)open.size() - 1; i >= 0; i--)
+            (gCourses[(size_t)open[(size_t)i]].dropAts.size() > 1 ? several : single) = i;
         row("front page: Open mountains row", FR_OPEN, button(PadReport::Down));
-        to("open mountain: chooser", button(PadReport::Jump), [this] { return ready && g.showMap; }, 420);
-        to("chooser: second start", [this] { before = ui.map.at, tapPad(PadReport::Down); }, [this] { return ui.map.at != before; });
-        to("riding from it", button(PadReport::Jump), [this] { return ready && g.mode == M_RIDE && !g.showMap; }, 420);
-        to("ridden 5 s", [this] { clock0 = g.sim.clock; }, [this] { return g.mode == M_RIDE && g.sim.clock >= clock0 + 5; }, 120);
-        to("pause", button(PadReport::Menu), mode(M_PAUSE));
-        steps.push_back({"pause: Main menu picked", button(PadReport::Down), [this] { return g.mode == M_PAUSE && Pad::rows[pad.row] == A_MENU; }, 10, true});
-        to("Main menu: front page", button(PadReport::Jump), front, 420);
+        auto pick = [this, button, open](int i) { // left and right on the row turn the mountains
+            steps.push_back({"front page: mountain picked", button(PadReport::Right),
+                             [this, i, n = (int)open.size()] { return atFront() && n && g.openAt % n == i; }, 10, true});
+        };
+        auto rideLeavePause = [this, to, button, mode, front] {
+            to("ridden 5 s", [this] { clock0 = g.sim.clock; }, [this] { return g.mode == M_RIDE && g.sim.clock >= clock0 + 5; }, 120);
+            to("pause", button(PadReport::Menu), mode(M_PAUSE));
+            steps.push_back({"pause: Main menu picked", button(PadReport::Down), [this] { return g.mode == M_PAUSE && Pad::rows[pad.row] == A_MENU; }, 10, true});
+            to("Main menu: front page", button(PadReport::Jump), front, 120);
+        };
+        auto ridePage = [this](int i, const std::vector<int>& open) {
+            return std::function<bool()>([this, c = open[(size_t)i]] { return ready && g.mode == M_TITLE && !g.front && !g.showMap && course == c; });
+        };
+        if (several >= 0) {
+            pick(several);
+            to("open mountain: chooser", button(PadReport::Jump), [this] { return ready && g.showMap; }, 120);
+            to("chooser: second start", [this] { before = ui.map.at, tapPad(PadReport::Down); }, [this] { return ui.map.at != before; });
+            to("riding from it", button(PadReport::Jump), [this] { return ready && g.mode == M_RIDE && !g.showMap; }, 120);
+            rideLeavePause();
+        }
+        if (single >= 0) {
+            if (several >= 0)
+                row("front page: Open mountains row again", FR_OPEN, button(PadReport::Down));
+            pick(single);
+            to("open mountain with one start: Ride page", button(PadReport::Jump), ridePage(single, open), 120);
+            to("riding it", button(PadReport::Jump), mode(M_RIDE), 120);
+            rideLeavePause();
+        }
+        if (open.empty())
+            to("an open mountain to ride", [] {}, [] { return false; }, 1);
         // the Ride page, by keys
         row("front page: Ride row", FR_RIDE, key(VK_DOWN));
         to("Ride page", key(VK_RETURN), [this] { return ready && g.mode == M_TITLE && !g.front && g.play < PLAY_LESSONS; });
@@ -7255,9 +7662,9 @@ struct App {
         to("Career", key(VK_RETURN), [this] { return g.showCareer; });
         to("Career: back to front", key(VK_ESCAPE), front);
         to("Career again", key(VK_RETURN), [this] { return g.showCareer; });
-        to("career event: riding", key(VK_RETURN), [this] { return ready && g.mode == M_RIDE && g.careerRun; }, 420);
+        to("career event: riding", key(VK_RETURN), [this] { return ready && g.mode == M_RIDE && g.careerRun; }, 120);
         to("career event: pause", key(VK_ESCAPE), mode(M_PAUSE), 30);
-        to("career event: back to front", key(VK_HOME), front, 420);
+        to("career event: back to front", key(VK_HOME), front, 120);
         // rider and board
         row("front page: Rider and board row", FR_KIT, key(VK_DOWN));
         to("Rider and board", key(VK_RETURN), [this] { return g.choosing; });
@@ -7280,7 +7687,27 @@ struct App {
         to("Records: back to front", key(VK_ESCAPE), front);
         to("settings file untouched", [] {}, [this] { return iniNow() == iniWas; }, 3);
     }
+    bool overdue(double t, const Step& s) { // and if so, how things stood
+        if (t - stepFrom <= s.limit || ++looks <= 40)
+            return false;
+        fprintf(stderr,
+                "menu: FAIL  %s: not after %.0f s (ready %d, raising %d, mode %d, front %d, showMap %d, spots %zu, course %s, row %d, open mountain %d of %zu, "
+                "chooser %d, career %d, options %d, records %d)\n",
+                s.name, s.limit, (int)ready, (int)raising, (int)g.mode, (int)g.front, (int)g.showMap, ui.map.spots.size(), ready ? CO.id.c_str() : "?",
+                g.frontRow, g.openAt, openMountains().size(), (int)g.choosing, (int)g.showCareer, (int)g.options, (int)g.showBook);
+        return true;
+    }
+    double born = 0;
     bool walk(double t) { // true when it is over, one way or the other
+        if (!born)
+            born = t;
+        if (!ready) { // loading or raising: nothing is pressed, but time still runs
+            if (steps.empty() && t - born > 600) {
+                fprintf(stderr, "menu: FAIL  not loaded after 10 minutes\n");
+                return true;
+            }
+            return stepAt < steps.size() && stepFrom && overdue(t, steps[stepAt]);
+        }
         if (steps.empty()) {
             iniWas = iniNow();
             plan();
@@ -7314,12 +7741,8 @@ struct App {
             return false;
         }
         okAt = 0;
-        if (t - stepFrom > s.limit && ++looks > 40) {
-            fprintf(stderr, "menu: FAIL  %s: not after %.0f s (mode %d, front %d, row %d, chooser %d, career %d, kit %d, options %d, records %d, ready %d, open mountains %zu, on %s)\n",
-                    s.name, s.limit, (int)g.mode, (int)g.front, g.frontRow, (int)g.showMap, (int)g.showCareer, (int)g.choosing, (int)g.options,
-                    (int)g.showBook, (int)ready, openMountains().size(), CO.id.c_str());
+        if (overdue(t, s))
             return true;
-        }
         if (s.repeat && t - pressed > .6) {
             pressed = t;
             s.act();
@@ -8896,6 +9319,8 @@ static int play() {
         if (a.closing)
             break;
         if (!a.ready) {
+            if (gWalk && a.walk(nowS())) // only a failure ends it here, and the worker may be stuck: no tidying up
+                fflush(nullptr), TerminateProcess(GetCurrentProcess(), 1);
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
             continue;
         }

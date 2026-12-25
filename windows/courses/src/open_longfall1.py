@@ -74,7 +74,7 @@ def shape(f, rng):
 MAP = dict(
     id="longfall", name="The Long Fall", place="Chugach, Alaska", level="Expert", stage="1 of 3|The Crown", next="longfall2", join_out=True,
     # medals of the whole descent: `Downhill.exe --test --course longfall` prints them; measure again after any change to a stage
-    whole=(3.279, 3.296, 1.672, 1.621),
+    whole=(3.304, 3.265, 1.362, 1.645),
     where=dict(lat=61.25, lon=-146.05, heading=240), finish=ZF, side=900, seed=52, relief=.22, crest=-.35,
     grades=[[0, -.14], [70, -.34], [220, -.55], [700, -.52], [900, -.20], [1200, -.22], [1450, -.48], [1800, -.45], [2100, -.17], [2400, -.18],
             [2650, -.50], [2950, -.48], [3200, -.18], [3550, -.20], [3750, -.46], [4100, -.17], [4600, -.18], [4850, -.42], [5200, -.40],

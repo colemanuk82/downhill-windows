@@ -21,12 +21,12 @@
   "drop_m": 1496,
   "length_z": 6400.0,
   "kickers": 13,
-  "rails": 10,
+  "rails": 17,
   "routes": 0,
   "trees": 80000,
-  "rocks": 5067,
-  "hollow_filled_m": 6.51,
-  "share_mended": 0.0075,
+  "rocks": 5040,
+  "hollow_filled_m": 6.72,
+  "share_mended": 0.0061,
   "fails": []
  },
  "attribution": [

@@ -9,6 +9,12 @@ static int railSound(const Sim& s) { // 0 none, 1 steel, 2 wood or a deck, 3 a b
     return type == RAIL_STEEL ? 1 : type == RAIL_PIPE ? 3 : 2;
 }
 
+// How loud something this far off is, 0..1: it dies away by far metres.
+static float soundLevel(const LifeSound& q, float far) {
+    const float k = sat(1 - q.dist / far);
+    return k * k;
+}
+
 struct Soundscape {
     float lastZ = 1e9f;
     bool wasGrab = false;
@@ -59,20 +65,32 @@ struct Soundscape {
         trees(audio, W, rider, right, speed);
         audio.cavern(W.inCave(eye));
 
-        float near_ = 0, pan = 0, dist = 1e9f;
-        for (auto& c : W.crowdAt) {
+        // The crowd round the finish, and the people standing about an open mountain's village or trap: whichever is nearest.
+        float near_ = 0, pan = 0, dist = 1e9f, people = 0;
+        const auto spot = [&](V3 c, float n) {
             const V3 d = c - eye;
-            if (len(d) < dist)
-                dist = len(d), pan = dot(d, right) / mx(1.f, dist);
-        }
-        near_ = sat(1 - (dist - 12) / 170) * mn(1.f, W.crowdN / 60.f);
+            const float L = len(d);
+            if (L < dist)
+                dist = L, pan = dot(d, right) / mx(1.f, L), people = n;
+        };
+        for (auto& c : W.crowdAt)
+            spot(c, (float)W.crowdN);
+        for (auto& g : CO.groups)
+            spot(v3(g.x, W.H(g.x, g.z) + 1.5f, g.z), (float)g.n);
+        near_ = sat(1 - (dist - 12) / 170) * mn(1.f, people / 60.f);
         crowd = crowdOn ? near_ : 0;
         audio.crowd(crowd, pan);
         if (W.life) {
             const LifeSounds& n = W.life->lifeSounds();
-            auto close = [](const LifeSound& q, float far) { const float k = sat(1 - q.dist / far); return k * k; };
-            audio.ambience(close(n.lift, 130), n.lift.pan, close(n.birds, 110), n.birds.pan, close(n.heli, 420), n.heli.pan);
-            audio.groomer(close(n.groomer, 170), n.groomer.pan);
+            audio.ambience(soundLevel(n.lift, 130), n.lift.pan, soundLevel(n.birds, 110), n.birds.pan, soundLevel(n.heli, 420), n.heli.pan);
+            audio.groomer(soundLevel(n.groomer, 170), n.groomer.pan);
+            audio.drone(soundLevel(n.drone, 90), n.drone.pan);
+            audio.snowmobile(soundLevel(n.snowmobile, 220), n.snowmobile.pan);
+        } else {
+            audio.ambience(0, 0, 0, 0, 0, 0);
+            audio.groomer(0, 0);
+            audio.drone(0, 0);
+            audio.snowmobile(0, 0);
         }
     }
     float crowd = 0; // how near the last frame found them

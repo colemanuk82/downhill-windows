@@ -4,7 +4,7 @@
 #pragma once
 
 // ---------------------------------------------------------------- lettering, three dots by five
-static void lettering(LifeB& b, V3 at, V3 right, float cell, const char* text, int col) { // centred on 'at', read from -z
+static void lettering(LifeB& b, V3 at, V3 right, float cell, const char* text, int col, float fat = 0) { // centred on 'at', read from -z; fat: cells spread so that corners join
     static const uint16_t AZ[26] = {025755, 065656, 034443, 065556, 074647, 074644, 034553, 055755, 072227, 011152, 055655, 044447, 057755,
                                     065555, 025552, 065644, 025563, 065655, 034216, 072222, 055557, 055552, 055775, 055255, 055222, 071247};
     static const uint16_t NUM[10] = {075557, 026227, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717};
@@ -12,7 +12,7 @@ static void lettering(LifeB& b, V3 at, V3 right, float cell, const char* text, i
     V3 p = at - right * (cell * (n * 4 - 1) * .5f) + UP * (cell * 2.5f);
     for (int i = 0; i < n; i++, p = p + right * (cell * 4)) {
         const char c = text[i];
-        const uint16_t g = c >= 'A' && c <= 'Z' ? AZ[c - 'A'] : c >= '0' && c <= '9' ? NUM[c - '0'] : c == '&' ? (uint16_t)025253 : (uint16_t)0;
+        const uint16_t g = c >= 'A' && c <= 'Z' ? AZ[c - 'A'] : c >= '0' && c <= '9' ? NUM[c - '0'] : c == '&' ? (uint16_t)025253 : c == '/' ? (uint16_t)011244 : (uint16_t)0;
         for (int row = 0; row < 5; row++)
             for (int x = 0; x < 3;) {
                 auto lit = [&](int k) { return k < 3 && (g >> ((4 - row) * 3 + 2 - k) & 1); };
@@ -23,7 +23,7 @@ static void lettering(LifeB& b, V3 at, V3 right, float cell, const char* text, i
                 int e = x;
                 while (lit(e))
                     e++;
-                const V3 a = p + right * (cell * x) - UP * (cell * row), z = right * (cell * (e - x)), d = UP * -cell;
+                const V3 a = p + right * (cell * (x - fat)) - UP * (cell * (row - fat)), z = right * (cell * (e - x + 2 * fat)), d = UP * -(cell * (1 + 2 * fat));
                 b.tri(a, a + z, a + d, col);
                 b.tri(a + z, a + z + d, a + d, col);
                 x = e;
@@ -305,6 +305,9 @@ static void stageBuild(const World& W, Life& L) {
     }
 }
 
+#include "Landmarks.h"
+#include "Safety.h"
+
 // ---------------------------------------------------------------- an open mountain: where the runs part, and what is hidden
 static int gradeFace(int grade) { return grade == 0 ? (int)PT_BLUE : grade == 1 ? (int)PT_RED : (int)PT_BLACK; }
 static void dressOpen(const World& W, Life& L) {
@@ -317,39 +320,6 @@ static void dressOpen(const World& W, Life& L) {
         if (m.i.size() > from)
             L.chunks.push_back({(uint32_t)from, (uint32_t)(m.i.size() - from), c, rad});
     };
-    std::vector<V3> stood; // no two signs in one place
-    for (auto& f : O.forks) {
-        if (std::max(f.a, f.b) >= O.runs)
-            continue;
-        const bool aLeft = O.x(f.a, f.z + 40) < O.x(f.b, f.z + 40);
-        for (int k = 0; k < 2; k++) {
-            const int way = k ? f.b : f.a;
-            const float side = (k == 0) == aLeft ? -1.f : 1.f;
-            float d, half;
-            const int r = O.run(O.x(way, f.z + 55), f.z + 55, d, half); // whose snow it is, a little way on
-            if (r < 0)
-                continue;
-            for (float z = f.z + 6; z < f.z + 34; z += 6) {
-                const float x = O.x(way, z) + side * (O.half(way, z) + 2.1f) / std::cos(O.yaw(way, z));
-                bool taken = false;
-                for (auto& q : stood)
-                    taken |= std::hypot(q.x - x, q.z - z) < 14;
-                if (taken)
-                    break;
-                if (!sceneryClear(W, x, z, 1.2f))
-                    continue;
-                const Open::Way& v = O.ways[(size_t)r];
-                std::string name;
-                for (char c : v.name)
-                    name += (char)std::toupper((unsigned char)c);
-                part(v3(x, W.H(x, z) + 1.5f, z), 3.5f, [&](LifeB& b) {
-                    signBoard(b, W, x, z, side, 3.0f, .8f, 1.2f, gradeFace(v.grade), v.grade == 3 ? (int)PT_YELLOW : (int)PT_WHITE, name.c_str());
-                });
-                stood.push_back(v3(x, 0, z));
-                break;
-            }
-        }
-    }
     for (auto& h : CO.houses) { // a lantern on a post at each door that gives on to a run, and a stretch of fence beside it
         const float hx = W.xc(h.z) + h.dx;
         float d, half;
@@ -387,6 +357,8 @@ static void dressOpen(const World& W, Life& L) {
         });
     }
     for (auto& q : W.decks) { // a bridge of planks on two beams, snow trodden into it, with a rail either side
+        if (q.mark >= 0)
+            continue;
         const float zm = .5f * (q.z0 + q.z1);
         part(v3(q.x, q.at(zm), zm), .5f * (q.z1 - q.z0) + 5, [&](LifeB& b) {
             const V3 a = v3(q.x, q.y0, q.z0), e = v3(q.x, q.y1, q.z1), way = e - a, half = way * .5f, mid = (a + e) * .5f;
@@ -459,7 +431,7 @@ static void dressOpen(const World& W, Life& L) {
 static void dressCourse(const World& W, Life& L) {
     const float zf = Z_FINISH, stretch = 60;
     if (CO.open)
-        dressOpen(W, L);
+        dressOpen(W, L), drawMarks(W, L), dressClosures(W, L), dressWarnings(W, L), dressFlags(W, L), L.standing = signGround(W);
     if (CO.wild())
         return;
     const bool park = CO.mode == MODE_PARK || CO.mode == MODE_PIPE, village = CO.id == "lantern" || CO.id == "amberwood",

@@ -403,7 +403,7 @@ def gorge(face, surf, cliffy, g, zf):
     a = 1 - ss(10, 10 + wide, d)
     a *= ((Z > z0 + gap - 1) | (X < x0 + 2))                                     # the lips stay straight
     surf[s] = (surf[s] + a * np.minimum(0, floor - surf[s])).astype(np.float32)
-    cliffy[s] |= d < 46 + wide
+    cliffy[s] |= d < 64 + wide
     g["path"] = (pz, px)
 
 
@@ -594,6 +594,16 @@ def bake(m, tdir, odir):
         gorge(face, surf, cliffy, g, zf)
     cliffy |= built
     built = built if m.get("feather") else None
+    for pz_, px_, yaw, back, on, half in m.get("pads", []):    # even ground under the things the game stands there
+        fx_, fz_ = np.sin(np.radians(yaw)), np.cos(np.radians(yaw))
+        at_ = np.array([-back, on])
+        ya, yb = B.sample(surf.astype(np.float64), px_ + at_ * fx_, pz_ + at_ * fz_, X0, Z0, CELL)
+        reach = max(back, on) + half + 40
+        s, X, Z = face.window(px_ - reach, px_ + reach, pz_ - reach, pz_ + reach)
+        t = (X - px_) * fx_ + (Z - pz_) * fz_
+        d_ = (X - px_) * fz_ - (Z - pz_) * fx_
+        a = (1 - ss(half, half + 28, np.abs(d_))) * ss(-back - 28, -back, t) * (1 - ss(on, on + 28, t))
+        surf[s] = (surf[s] + a * (ya + (yb - ya) * (t + back) / (back + on) - surf[s])).astype(np.float32)
     surf = tame(surf, cliffy, m.get("feather", 0), built=built)
 
     # ---- no hollows: everything inside the sides runs to the finish
@@ -714,6 +724,8 @@ def bake(m, tdir, odir):
         pick = np.sort(rng.choice(len(rx), 2500, replace=False))
         rx, rz = rx[pick], rz[pick]
     keep = ~in_gorge(m, rx, rz, 10.0)
+    for pz_, px_, yaw, back, on, half in m.get("pads", []):
+        keep &= np.hypot(rx - px_, rz - pz_) > max(back, on, half)
     rx, rz = rx[keep], rz[keep]
     rsz = rng.uniform(.5, 2.4, len(rx))
     if face.stones:
@@ -728,6 +740,10 @@ def bake(m, tdir, odir):
             ok &= ~((np.abs(sx - made[on].xf(sz)) < wide / 2 + (16 if name in m.get("arches", ()) else 8)) & (sz > a_ - 100) & (sz < b_ + 90))
         for on, a_, b_, *_ in m.get("canyons", []):
             ok &= ~((np.abs(sx - made[on].xf(sz)) < 30) & (sz > a_) & (sz < b_))
+        for pz_, px_, yaw, back, on, half in m.get("pads", []):
+            fx_, fz_ = np.sin(np.radians(yaw)), np.cos(np.radians(yaw))
+            t = (sx - px_) * fx_ + (sz - pz_) * fz_
+            ok &= ~((t > -back) & (t < on) & (np.abs((sx - px_) * fz_ - (sz - pz_) * fx_) < half))
         ok &= ~in_gorge(m, sx, sz, 10.0)
         rx, rz, rsz = np.concatenate((rx, sx[ok])), np.concatenate((rz, sz[ok])), np.concatenate((rsz, ss_[ok]))
     o = np.argsort(rz, kind="stable")
@@ -789,6 +805,7 @@ def bake(m, tdir, odir):
     lines += [f"rail {r[0]} {r[1]:.1f} {r[2] - XC(r[1]):.2f} {(r[5:] or (.32,))[0]:.2f} {r[3]:.1f} {r[4] - XC(r[3]):.2f} {(r[6:] or (.32,))[0]:.2f} 0.6"
               for r in m.get("rails", [])]
     lines += [f"house {h[0]:.1f} {h[1] - XC(h[0]):.1f} {h[2]} {h[3]} {h[4]} {h[5]}" for h in m.get("houses", [])]
+    lines += m.get("marks", [])                              # landmarks the game builds: see FORMAT.md
     for R in routes:
         lines.append(f"route {R.name}|{R.grade}")
         pz = np.arange(R.z[0], R.z[-1] - 8, 15.0).tolist() + [float(R.z[-1])]

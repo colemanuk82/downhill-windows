@@ -195,6 +195,13 @@ struct RailK { // something to grind: from (z0, dx0) to (z1, dx1), its riding ed
     int type;
     float z0, dx0, h0, z1, dx1, h1, w;
 };
+enum MarkKind { MK_SHIP, MK_PLANE, MK_MINE, MK_ICEFALL, MK_FALL, MK_TOWERS };
+struct MarkK { // a landmark of our own building (Landmarks.h). The middle and the way it points; the rest by kind:
+    int kind = 0;
+    float z = 0, x = 0, yaw = 0;
+    float a = 0, b = 0; // half length and half width of an icefall; width and height of a frozen fall; gap and height of a pair of towers
+    std::string name;
+};
 struct CaveK { // a tunnel: the tool has cut its trench in the ground, and the engine lays the roof
     std::string name;
     float w = 12, h = 9;
@@ -277,6 +284,7 @@ struct Course {
     };
     std::vector<GroupK> groups;        // people standing about
     std::vector<CaveK> caves;
+    std::vector<MarkK> marks;
     struct CanyonK {
         std::string run, name;
         PipeK pipe{};
@@ -423,6 +431,30 @@ struct Course {
                     g.name = rest();
                     gorges.push_back(g);
                 }
+            } else if (k == "ship" || k == "plane" || k == "mine") {
+                MarkK q;
+                q.kind = k == "ship" ? MK_SHIP : k == "plane" ? MK_PLANE : MK_MINE;
+                if (in >> q.z >> q.x >> q.yaw) {
+                    q.yaw *= PI / 180;
+                    q.name = rest();
+                    marks.push_back(q);
+                }
+            } else if (k == "icefall") {
+                MarkK q;
+                float z0, z1, x0, x1;
+                q.kind = MK_ICEFALL;
+                if (in >> z0 >> z1 >> x0 >> x1 && z1 > z0 && x1 > x0) {
+                    q.z = .5f * (z0 + z1), q.x = .5f * (x0 + x1), q.a = .5f * (z1 - z0), q.b = .5f * (x1 - x0);
+                    q.name = rest();
+                    marks.push_back(q);
+                }
+            } else if (k == "frozenfall" || k == "towers") {
+                MarkK q;
+                q.kind = k == "towers" ? MK_TOWERS : MK_FALL;
+                if (in >> q.z >> q.x >> q.a >> q.b) {
+                    q.name = rest();
+                    marks.push_back(q);
+                }
             } else if (k == "speedtrap") {
                 GateK g{};
                 if (in >> g.z >> g.dx)
@@ -499,6 +531,9 @@ struct Course {
                 const float u = mn(.4f, 25 / mx(1.f, q.p[1].x - q.p[0].x));
                 features.push_back({q.name, lrp(q.p[0].x, q.p[1].x, u), lrp(q.p[0].y, q.p[1].y, u), .6f * q.w});
             }
+        for (auto& q : marks)
+            if (!q.name.empty() && features.size() < 32 && std::none_of(features.begin(), features.end(), [&](const FeatureK& f) { return f.name == q.name; }))
+                features.push_back({q.name, q.z, q.x, q.kind == MK_ICEFALL ? mx(q.a, q.b) : 35.f});
         for (auto& q : gorges)
             if (features.size() < 32) { // found by clearing it, not by going there: no radius
                 q.feature = (int)features.size();
@@ -669,7 +704,7 @@ static constexpr float POLE_HALF = 2.6f; // half the opening of a slalom gate
 struct Obst {
     float x, y, z, r, h;
     int kind;
-}; // 0 tree, 1 rock
+}; // 0 tree, 1 rock, 2 house, 3 the timbers and plates of a landmark, 4 ice
 struct Tree {
     float x, y, z, yaw, s, tx, tz, H;
     int var;
@@ -971,12 +1006,50 @@ struct World {
     struct Deck {
         float z0, z1, x, half, y0, y1;
         float at(float z) const { return lrp(y0, y1, sat((z - z0) / (z1 - z0))); }
+        // or part of a landmark: any way round, up and down, and leaning. Along s from (x, z0), then d to the right of that
+        struct Pt {
+            float s, y, half, lean;
+        };
+        std::vector<Pt> pts;
+        float yaw = 0, wall0 = 0, wall1 = -1; // walled from one to the other
+        int mark = -1;
+        void local(float px, float pz, float& s, float& d) const {
+            if (pts.empty()) {
+                s = pz - z0, d = px - x;
+                return;
+            }
+            const V3 f = headOf(yaw), r = rightOf(yaw);
+            s = (px - x) * f.x + (pz - z0) * f.z, d = (px - x) * r.x + (pz - z0) * r.z;
+        }
+        Pt spot(float s) const {
+            size_t i = 0;
+            while (i + 2 < pts.size() && s > pts[i + 1].s)
+                i++;
+            const Pt &a = pts[i], &b = pts[i + 1];
+            const float u = sat((s - a.s) / (b.s - a.s));
+            return {s, lrp(a.y, b.y, u), lrp(a.half, b.half, u), lrp(a.lean, b.lean, u)};
+        }
+        float top(float px, float pz) const {
+            if (pts.empty())
+                return at(pz);
+            float s, d;
+            local(px, pz, s, d);
+            const Pt q = spot(s);
+            return q.y + d * q.lean;
+        }
+        bool on(float px, float pz, float pad) const {
+            if (pts.empty())
+                return pz > z0 && pz < z1 && std::fabs(px - x) < half + pad;
+            float s, d;
+            local(px, pz, s, d);
+            return s > pts.front().s && s < pts.back().s && std::fabs(d) < spot(s).half + pad;
+        }
     };
-    std::vector<Deck> decks;       // one to a gorge
+    std::vector<Deck> decks;       // one to a gorge, then those of the landmarks
     std::vector<float> leapSpeed;  // how fast the edge must be left to land beyond it, m/s
     int deckAt(float x, float z, float pad = 0) const {
         for (size_t i = 0; i < decks.size(); i++)
-            if (z > decks[i].z0 && z < decks[i].z1 && std::fabs(x - decks[i].x) < decks[i].half + pad)
+            if (decks[i].on(x, z, pad))
                 return (int)i;
         return -1;
     }
@@ -987,6 +1060,163 @@ struct World {
         return -1;
     }
     float rim(int i) const { return mn(decks[(size_t)i].y0, decks[(size_t)i].y1); }
+    // ---- landmarks: what of them can be ridden and what is solid. Landmarks.h draws them by the same numbers
+    struct Mark {
+        MarkK k;
+        V3 f, r;      // the way it points, and to the right of that, in plan
+        float slope;  // of the ground along it
+        V3 o;         // the middle, on the snow
+        std::vector<float> n; // sizes by kind
+        V3 plan(float s, float d) const { return v3(o.x + f.x * s + r.x * d, 0, o.z + f.z * s + r.z * d); }
+    };
+    struct Serac {
+        V3 p; // its foot
+        float r, h, yaw;
+        uint seed;
+        bool down; // one that has come down and lies on its side along its yaw
+    };
+    std::vector<Mark> marks;
+    std::vector<Obst> markSolid;
+    std::vector<Rail> markRails;
+    std::vector<Serac> seracs;
+    std::vector<V3> fallTop, fallFoot; // a frozen fall, a metre or so apart: where it comes over, and where it lands
+    static constexpr float SHIP_DECK = 3.5f, SHIP_LEAN = .2126f; // over the ice amidships; twelve degrees
+    static float shipHalf(float s) { // half the beam at the deck, along the hull
+        return s > 6 ? 5.3f * std::sqrt(mx(.02f, 1 - .93f * (s - 6) * (s - 6) / 400)) : s < -14 ? lrp(5.3f, 3.9f, ss(-14, -26, s)) : 5.3f;
+    }
+    bool onMark(float x, float z, float pad) const {
+        for (auto& q : marks) {
+            const float s = (x - q.o.x) * q.f.x + (z - q.o.z) * q.f.z, d = (x - q.o.x) * q.r.x + (z - q.o.z) * q.r.z;
+            const int k = q.k.kind;
+            const float back = k == MK_SHIP ? 62.f : k == MK_ICEFALL ? q.k.a : k == MK_FALL ? 12.f : k == MK_TOWERS ? .32f * q.k.b : 24.f, on = k == MK_SHIP ? 58.f : k == MK_FALL ? 25.f : k == MK_PLANE ? 40.f : k == MK_MINE ? 30.f : back,
+                        wide = k == MK_SHIP ? 9.f : k == MK_ICEFALL ? q.k.b : k == MK_FALL ? .5f * q.k.a : k == MK_TOWERS ? .5f * q.k.a + .32f * q.k.b : 17.f;
+            if (s > -back - pad && s < on + pad && std::fabs(d) < wide + pad)
+                return true;
+        }
+        return false;
+    }
+    void layMarks() {
+        marks.clear(), markSolid.clear(), markRails.clear(), seracs.clear(), fallTop.clear(), fallFoot.clear();
+        for (size_t mi = 0; mi < CO.marks.size(); mi++) {
+            const MarkK& k = CO.marks[mi];
+            Mark q;
+            q.k = k;
+            q.f = headOf(k.yaw), q.r = rightOf(k.yaw);
+            q.o = v3(k.x, H(k.x, k.z), k.z);
+            q.slope = 0;
+            auto ground = [&](float s, float d) {
+                const V3 p = q.plan(s, d);
+                return H(p.x, p.z);
+            };
+            auto solid = [&](float s, float d, float r, float h, int kind, float up = 0) { // h over the snow, or over `up` metres above it
+                const V3 p = q.plan(s, d);
+                markSolid.push_back({p.x, H(p.x, p.z) + up, p.z, r, h, kind});
+            };
+            auto deck = [&](std::vector<Deck::Pt> pts, float w0, float w1) {
+                Deck t{};
+                t.x = q.o.x, t.z0 = q.o.z;
+                t.yaw = k.yaw;
+                t.pts = std::move(pts);
+                t.wall0 = w0, t.wall1 = w1;
+                t.mark = (int)mi;
+                decks.push_back(t);
+            };
+            if (k.kind == MK_SHIP) {
+                q.slope = (ground(26, 0) - ground(-26, 0)) / 52;
+                const float mid = .5f * (ground(26, 0) + ground(-26, 0));
+                q.o.y = mid;
+                auto deckY = [&](float s) { return mid + q.slope * s + SHIP_DECK + .9f * ss(8, 25, s) + .5f * ss(-12, -26, s); };
+                std::vector<Deck::Pt> p;
+                for (int i = 0; i <= 6; i++) { // the snow that has drifted up against her stern
+                    const float u = (float)i / 6, s = -52 + 26 * u, e = u * u * (3 - 2 * u) * .5f + u * .5f;
+                    p.push_back({s, mx(ground(s, 0) + .04f, lrp(ground(-52, 0) + .04f, deckY(-26), e)), lrp(6.f, 3.7f, u), SHIP_LEAN * ss(.3f, 1, u)});
+                }
+                for (float s = -20; s <= 24.1f; s += 4)
+                    p.push_back({s, deckY(s), shipHalf(s) - .25f, SHIP_LEAN});
+                deck(p, -25, 19);
+                const Deck& t = decks.back();
+                for (float s = -46; s <= 22; s += 1.5f) { // the drift and the hull under it, up to just short of the deck
+                    const float half = s < -26 ? t.spot(s).half * .9f : shipHalf(s), r = s < -26 ? 1.2f : mn(1.1f, half * .6f);
+                    for (float d : {-1.f, -.34f, .34f, 1.f}) {
+                        const float at_ = d * (half - r), top = t.spot(s).y + at_ * t.spot(s).lean, g = ground(s, at_);
+                        if (top - g > 1.3f)
+                            solid(s, at_, r, top - g - .55f, 3);
+                    }
+                }
+                q.n = {deckY(-26), deckY(0), deckY(26)};
+                for (float s : {-13.f, 3.f, 16.f})
+                    solid(s, 0, .42f, 14, 3);
+            } else if (k.kind == MK_PLANE) {
+                q.slope = (ground(9, 0) - ground(-9, 0)) / 18;
+                for (float s = -8.5f; s <= 7; s += .8f) // the two sides of the hold
+                    for (float d : {-2.05f, 2.05f})
+                        solid(s, d, .2f, 2.7f, 3);
+                for (float d = -14; d < -3; d += 1.6f) // the wing still on her
+                    solid(-.3f, d, 1.1f, 1.5f, 3);
+                solid(15, -7.5f, 1.9f, 2.6f, 3), solid(-16, -7, 1.6f, 2.6f, 3), solid(-18.5f, -7, .6f, 6, 3), solid(9.5f, 13.5f, 1.1f, 1.6f, 3);
+                std::vector<Deck::Pt> p;
+                for (int i = 0; i <= 8; i++) { // the other wing, torn off and lying up the hill's own ramp
+                    const float u = (float)i / 8, s = -10 + 16 * u;
+                    p.push_back({s, ground(s, 8) + .03f + 2.0f * std::pow(u, 1.5f), 1.4f + .75f * u, 0});
+                }
+                // its own line, eight metres to the right of the hull
+                const V3 at_ = q.plan(0, 8);
+                deck(p, 0, -1);
+                decks.back().x = at_.x, decks.back().z0 = at_.z;
+                for (float s = 1.5f; s < 6; s += 1)
+                    for (float d : {7.f, 9.f})
+                        solid(s, d, .7f, mx(.2f, 2.0f * std::pow((s + 10) / 16, 1.5f) - .6f), 3);
+            } else if (k.kind == MK_MINE) {
+                for (float s : {-2.8f, 2.8f})
+                    for (float d : {-2.6f, 2.6f})
+                        solid(s, d, .4f, 11, 3);
+                solid(0, 0, 1.7f, 1.6f, 3);
+                for (float s = -4.5f; s <= 4.6f; s += 2.2f)
+                    solid(s, -12, 3.2f, 4.2f, 3), solid(s, -10.8f, 3.2f, 4.2f, 3);
+                for (float s : {-7.f, -4.6f, 3.f})
+                    solid(s, 12.4f, .95f, 1.6f, 3);
+                Rail r; // the near rail of the ore track
+                const V3 a = q.plan(-13, 9), b = q.plan(13, 9);
+                r.a = v3(a.x, H(a.x, a.z) + .32f, a.z), r.b = v3(b.x, H(b.x, b.z) + .32f, b.z);
+                r.d = v3(b.x - a.x, 0, b.z - a.z), r.L = len(r.d), r.d = r.d * (1 / r.L);
+                r.w = .6f, r.type = RAIL_STEEL, r.rideOn = true;
+                markRails.push_back(r);
+            } else if (k.kind == MK_ICEFALL) {
+                // cells wide enough that the lanes across a row stay at least 6 m open, even with the jitter and the lean
+                const float cell = 13.5f;
+                Rng R{(uint)(int)(k.z * 3 + k.x) + 77u};
+                for (float z = -k.a + 5; z < k.a - 3; z += cell * .92f)
+                    for (float x = -k.b + 5 + 4 * std::sin(z * .11f); x < k.b - 3; x += cell) { // rows that wander, so that the lanes between them do
+                        const float edge = mn(mn(k.a - std::fabs(z), k.b - std::fabs(x)) / 25, 1.f), big = std::pow(R(), 1.4f);
+                        const float h = lrp(2.5f, 10.f, big) * lrp(.55f, 1.f, edge), rad = mn(2.8f, .8f + .2f * h), px = k.x + x + R.r(-.8f, .8f), pz = k.z + z + R.r(-1.f, 1.f), yw = R.r(-.5f, .5f);
+                        const bool down = R() < .13f; // and here and there one has come down, lying along its yaw
+                        seracs.push_back({v3(px, H(px, pz), pz), rad, down ? rad * 2.2f + R.r(0.f, 4.f) : h, yw, R.s, down});
+                        markSolid.push_back({px, H(px, pz), pz, rad * 1.02f, down ? rad * 1.1f : h * .93f, 4});
+                    }
+            } else if (k.kind == MK_TOWERS) {
+                for (float d : {-1.f, 1.f})
+                    solid(0, d * .5f * k.a, .25f * k.b, k.b, 1);
+            } else if (k.kind == MK_FALL) {
+                for (float x = k.x - .5f * k.a; x <= k.x + .5f * k.a + .01f; x += 1) {
+                    float z = k.z, most = 0;
+                    for (float t = k.z - 25; t < k.z + 25; t += .5f)
+                        if (const float fall = H(x, t) - H(x, t + 3); fall > most)
+                            most = fall, z = t + 1.5f;
+                    if (most < 4.5f) // no cliff here to hang from
+                        continue;
+                    float a = z, b = z;
+                    while (a > z - 14 && H(x, a - 1) - H(x, a) > .8f)
+                        a -= .5f;
+                    while (b < z + 14 && H(x, b) - H(x, b + 1) > .8f)
+                        b += .5f;
+                    fallTop.push_back(v3(x, H(x, a), a)), fallFoot.push_back(v3(x, H(x, b), b));
+                    if ((int)fallTop.size() % 2)
+                        markSolid.push_back({x, H(x, b), b + .6f, .9f, .35f * (H(x, a) - H(x, b)), 4});
+                }
+            }
+            marks.push_back(q);
+        }
+    }
     void layDecks() {
         decks.clear();
         leapSpeed.clear();
@@ -1402,7 +1632,7 @@ struct World {
         });
         C.swap(c);
         if (CO.open)
-            open.weather(), layCaves(), layDecks();
+            open.weather(), layCaves(), layDecks(), layMarks();
         shadeRough();
         rails.clear();
         for (auto& k : CO.rails) {
@@ -1419,6 +1649,7 @@ struct World {
             r.rideOn = k.h0 <= .36f;
             rails.push_back(r);
         }
+        rails.insert(rails.end(), markRails.begin(), markRails.end());
         for (int i = 0; i < NGATE; i++)
             gates[i].y = H(gates[i].x, gates[i].z);
         alternate.y = H(alternate.x, alternate.z);
@@ -1650,6 +1881,9 @@ struct World {
                                         return false;
                                     }),
                      v->end());
+        if (!CO.marks.empty())
+            for (auto* v : {&nearT, &rocks})
+                v->erase(std::remove_if(v->begin(), v->end(), [this](const Tree& t) { return onMark(t.x, t.z, 2 + t.s); }), v->end());
         // colliders
         for (auto& t : nearT)
             obst.push_back({t.x, t.y, t.z, (t.var == 4 ? .55f : .30f) * t.s + .10f, t.H, 0});
@@ -1665,6 +1899,7 @@ struct World {
                 obst.push_back({px, H(px, pz), pz, r * 1.04f, h.h, 2});
             }
         }
+        obst.insert(obst.end(), markSolid.begin(), markSolid.end());
         const int nb = CO.longRun() ? (int)(zRun() + 185) / 8 : 220;
         bins.assign((size_t)nb, {});
         for (size_t i = 0; i < obst.size(); i++) {

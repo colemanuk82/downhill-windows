@@ -1,5 +1,8 @@
 # The Long Fall, stage 2 of 3, Blue Tongue: a glacier, its crevasse gullies, a cliff band with gaps. make_open.py.
-import os, runpy
+import os, runpy, sys
+import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+import make_world as W
 CREDITS = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "open_common.py"))["CREDITS"]
 ZF = 6600
 
@@ -9,9 +12,14 @@ PATHS = [dict(name="crevasse", pts=[(1500, -330, 6), (1650, -300, 6), (1800, -24
 LINE = [(0, 0), (500, -60), (1300, -340), (1500, -330), (1650, -300), (1800, -240), (1950, -140), (2100, -40), (2300, 60), (3200, 260), (3420, 260), (4000, 80),
         (4600, -40), (5000, -130), (5500, 90), (6000, -40), (ZF, 0)]
 JUMPS = [(-40, 700), (-200, 1150), (250, 1400), (80, 2350), (-300, 2400), (220, 2950), (280, 3180), (-560, 2000), (600, 1900), (50, 4350),
-         (-420, 4700), (300, 4900), (-60, 5350), (200, 5900), (-500, 5700)]
+         (-370, 4700), (300, 4900), (-60, 5350), (200, 5900), (-500, 5700)]
 KEEP = [(x, z, 45) for x, z in JUMPS] + [(-220, z, 90) for z in range(1400, 2350, 90)] + [(-430, z, 100) for z in range(2500, 2850, 80)] \
     + [(x, z, 60) for x, z in [(-560, 2720), (-600, 2800), (-590, 2940), (-550, 3060)]]
+
+
+# where the lip of the cliff doors lies at x = 260, as cliffband(3420, ..., wave=45, seed=29) draws it
+_n = W.Noise(29)
+GATE_Z = float(3420 + 45 * _n(np.array([260 / 130.0]), np.array([3.0]))[0] + 11.25 * _n(np.array([260 / 37.0]), np.array([9.0]))[0])
 
 
 def shape(f, rng):
@@ -23,7 +31,7 @@ def shape(f, rng):
     f.spur([(700, -330, 50, 8), (1300, -700, 60, 18), (2300, -360, 60, 18), (3100, -90, 55, 12)], p=1.3, soft=False, ends=(250, 250), wander=12, seed=3)
     f.spur([(700, 330, 50, 8), (1300, 20, 60, 16), (2300, 420, 60, 20), (3100, 600, 55, 14)], p=1.3, soft=False, ends=(250, 250), wander=12, seed=4)
     # great walls, and the Nunatak that splits the lower glacier
-    f.spur([(300, -720, 160, 40), (1500, -840, 200, 90), (2800, -700, 240, 106), (3900, -640, 220, 84), (5200, -600, 180, 50), (5900, -600, 120, 0)],
+    f.spur([(300, -720, 160, 40), (1500, -840, 200, 90), (2800, -700, 300, 98), (3900, -640, 220, 80), (5200, -600, 180, 50), (5900, -600, 120, 0)],
            ends=(600, 450), wander=24, seed=41, saddles=[(2000, .4, 150)])
     f.spur([(200, 640, 150, 40), (1200, 560, 220, 100), (2200, 800, 220, 90), (3200, 760, 200, 70), (4000, 700, 180, 30)],
            ends=(600, 450), wander=24, seed=42)
@@ -37,7 +45,7 @@ def shape(f, rng):
     f.cliffband(2700, -230, 420, 6, gaps=[(-170, 8, 30), (80, 20, 46), (340, 6, 30)], wave=30, seed=51)
     for _ in range(90):
         x, z = rng.uniform(-200, 420), rng.uniform(2560, 2880)
-        if abs(x - 80) > 26:
+        if abs(x - 80) > 26 and not (20 < x < 220 and 2710 < z < 2900):      # the game's own seracs stand in that box
             f.knob(x, z, rng.uniform(4, 8), rng.uniform(5, 10), rng.uniform(3.0, 6.0))
     # the cliff doors
     f.cliffband(3420, -650, 660, 8, gaps=[(-420, 5, 36), (-180, 11, 40), (260, 24, 52), (430, 4, 34), (560, 15, 42)], wave=45, seed=29)
@@ -65,9 +73,9 @@ MAP = dict(
     gorges=[dict(name="The Giant's Stride", z=2640, gap=52, x0=-520, x1=-330, bx=-362, bw=7, depth=60, lift=8.0, jump=-430.0, need=28,
                  out=[(2710, -548), (2790, -592), (2900, -600), (3020, -575), (3150, -520)])],
     caves=[("The Blue Crevasse", "crevasse", 1620, 1920, 12, 10)], cave_drop={"The Blue Crevasse": 3.0}, leads=("The Blue Crevasse",),
-    extras=[("wreck", 4750, None, -440.0, 35)],
-    houses=[(4750.0, -440.0, 35, 3.0, 16.0, 2.6)],
-    rails=[("pipe", 4722, -462, 4750, -444), ("pipe", 4752, -436, 4778, -418)],
+    # the game's own things: the plane, the seracs of the icefall, the two towers of the Great Gate, on even ground
+    marks=["plane 4750 -440 12 The Lost Plane", "icefall 2730 2880 40 200 The Icefall", "towers %.0f 260 44 34 The Great Gate" % GATE_Z],
+    pads=[(4750, -440, 12, 45, 55, 24), (2805, 120, 0, 75, 75, 80)],
     gates=[(40, 0), (ZF - 14, 0)], gate_n="2", gate_ok=(2, 2),
     kicks=[(z, x, 2.0, 13, 3.4) for x, z in JUMPS] + [(2640, -430.0, 4.0, 15, 9.0)],
     secrets=[(1000, -640), (2350, 620), (3500, 300), (5250, -800)],

@@ -1,6 +1,6 @@
 # Roadmap: from a downhill run to a full snowboarding game
 
-What is in already: two open mountains with a choice of drop, a career with riders, boards and stats, lessons, goals kept across runs, special tricks, seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, weather, records, boost, switch riding, an announcer, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
+What is in already: two open mountains with a choice of drop, other riders, spectators, patrol, helicopters and drones on them, a career with riders, boards and stats, lessons, goals kept across runs, special tricks, seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, weather, records, boost, switch riding, an announcer, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
 
 What is still missing next to the games people remember, in the order it pays off. Sizes: S a contained change, M a new system or screen, L several systems or a lot of content.
 

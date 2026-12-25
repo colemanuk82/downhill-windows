@@ -112,7 +112,7 @@ struct Sim {
         float d;
         if (onDeck)
             if (const int i = W->deckAt(x, z, .6f); i >= 0)
-                return W->decks[(size_t)i].at(z);
+                return W->decks[(size_t)i].top(x, z);
         if (const int c = onTop ? W->caveAt(x, z, d) : -1; c >= 0)
             return W->caves[(size_t)c].top(z, d);
         return W->H(x, z);
@@ -129,11 +129,25 @@ struct Sim {
             if (onDeck && W->deckAt(p.x, p.z, .6f) < 0)
                 onDeck = false;
         } else if (!onDeck)
-            onDeck = p.y > W->decks[(size_t)i].at(p.z) - 1.2f;
+            onDeck = p.y > W->decks[(size_t)i].top(p.x, p.z) - (W->decks[(size_t)i].mark < 0 ? 1.2f : .7f);
         if (!onDeck)
             return;
         const int k = W->deckAt(p.x, p.z, .6f);
         const World::Deck& q = W->decks[(size_t)k];
+        if (q.mark >= 0) { // a landmark's, at its own angle
+            float s, d_;
+            q.local(p.x, p.z, s, d_);
+            const float half = q.spot(s).half - .35f;
+            if (s > q.wall0 && s < q.wall1 && std::fabs(d_) > half && p.y < q.top(p.x, p.z) + 1.2f) {
+                const V3 r = rightOf(q.yaw) * ((d_ > 0 ? half : -half) - d_);
+                p.x += r.x, p.z += r.z;
+                if (wrapA(dir - q.yaw) * d_ > 0)
+                    dir = q.yaw + wrapA(dir - q.yaw) * .5f, yaw = dir;
+                if (!air)
+                    p.y = q.top(p.x, p.z);
+            }
+            return;
+        }
         const float d = p.x - q.x, most = q.half - .35f;
         if (std::fabs(d) > most && p.y < q.at(p.z) + 1.2f && p.z > q.z0 + 1.5f && p.z < q.z1 - 1.5f) {
             p.x = q.x + (d > 0 ? most : -most);
@@ -382,6 +396,8 @@ struct Sim {
         pose(DT);
         prev = cur;
         emT = time;
+        if (meets)
+            companyReset(*W); // Company.h: the other riders back to their plan for a new ride, so the same ride gives the same riders
     }
     void start() {
         if (phase != READY)
@@ -414,6 +430,7 @@ struct Sim {
         static const char* N[NHOLD] = {"melon", "indy", "method", "stalefish", "nose grab", "tail grab", "mute"};
         return N[h];
     }
+    bool meets = false;      // the player's own ride: other people on the mountain are in his way. Not the machines that measure it, several at a time
     bool deep = false;       // the player's fuller set of tricks: named grabs, presses, chains. Off in the tests, whose scores are pinned
     int hold = MELON;
     float bone = 0, boneT = 0; // held over in the grab's direction
@@ -1881,11 +1898,11 @@ struct Sim {
                         pulse.knock = o.kind ? KNOCK_ROCK : KNOCK_TREE;
                         streak = std::max(0, streak - 4);
                         if (phase == RIDE)
-                            say(o.kind == 2 ? "Clipped the wall" : o.kind ? "Clipped the rock" : "Brushed the trunk", "", 2);
+                            say(o.kind == 4 ? "Clipped the ice" : o.kind == 3 ? "Clipped the wreck" : o.kind == 2 ? "Clipped the wall" : o.kind ? "Clipped the rock" : "Brushed the trunk", "", 2);
                     } else {
                         dir = yaw = CO.open ? W->drawTo(p.x, p.z) : std::atan2(W->xc(p.z + 25) - p.x, 25.f);
                         pulse.knock = o.kind ? KNOCK_ROCK : KNOCK_TREE;
-                        crash(o.kind == 2 ? "Hit the house" : o.kind ? "Hit the rock" : "Hit the timber");
+                        crash(o.kind == 4 ? "Hit the ice" : o.kind == 3 ? "Hit the wreck" : o.kind == 2 ? "Hit the house" : o.kind ? "Hit the rock" : "Hit the timber");
                         invuln = 2.2f;
                     }
                     return;
@@ -1977,12 +1994,12 @@ struct Sim {
         if (topples && grind < 0 && tumbleT <= 0) {
             const int post = W->runOver(a, p, air ? height : 0.f, play == PLAY_SLALOM, time);
             if (post >= 0) { // it gives, but not for nothing
-                flags++;
+                flags += W->posts[(size_t)post].kind != 3; // a marker pole is not one of the flags that are counted
                 spd *= .96f;
                 pulse.hit = true;
                 pulse.knock = KNOCK_POLE;
                 if (call.t > .8f)
-                    say("Flag down", "", 2);
+                    say(W->posts[(size_t)post].kind == 3 ? "Marker down" : "Flag down", "", 2);
             }
         }
         while (play == PLAY_SLALOM && nextPole < (int)poles.size() && p.z >= poles[(size_t)nextPole].z) {
@@ -2402,6 +2419,8 @@ struct Sim {
             railSide();
         } else
             grabS = mx(0, grabS - dt / .12f);
+        if (meets && phase == RIDE) // Company.h: the other riders on an open face, only there
+            companyKnock(*this, *W, dt);
         if (deep)
             meterStep(dt);
         if (phase == RIDE)

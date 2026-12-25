@@ -119,7 +119,7 @@ struct UI {
     float placeA = 0;
     Col placeCol = WHITE;
     // ---- tips. Each is shown once: `learned` is kept by the game between launches
-    enum Tip { TIP_CARVE, TIP_JUMP, TIP_FLIP, TIP_AIR, TIP_GRIND, TIP_PIPE, TIP_BIGAIR, TIP_PARK, TIP_FORK, TIP_GRAB, TIP_LINK, TIP_BOOST, TIP_CHECKPOINT, TIP_KNOCKOUT };
+    enum Tip { TIP_CARVE, TIP_JUMP, TIP_FLIP, TIP_AIR, TIP_GRIND, TIP_PIPE, TIP_BIGAIR, TIP_PARK, TIP_FORK, TIP_GRAB, TIP_LINK, TIP_BOOST, TIP_CHECKPOINT, TIP_KNOCKOUT, TIP_OPEN, TIP_LOOK, TIP_SPOT };
     uint learned = 0;
     int tipNow = -1;
     float tipFrom = 0, tipTo = 0; // on the run's clock
@@ -1611,14 +1611,16 @@ struct UI {
         }
         if (newsAge < 3.2f && !news.empty()) {
             const float t = newsAge, c = a * ss(0, .12f, t) * (1 - ss(2.7f, 3.2f, t)), ny = said + 62;
+            // on a narrow screen (4:3 is 1200 wide here) the centre would put the toast over "On this mountain", whose counts end at x 468:
+            // so its centre moves right until its left edge clears that
+            const float tw = wid(MED, news), bw = mx(tw, 120.f) + 92, cx = mx(W * .5f, 484.f + bw * .5f);
             if (newsUnder == "Goal done") { // the bigger one
-                const float tw = wid(MED, news), bw = mx(tw, 120.f) + 92;
-                quad((W - bw) * .5f, ny - 28, bw, 62, INK, c * .80f, 0, 12);
-                star((W - bw) * .5f + 30, ny + 2, 16, c);
-                text(MED, W * .5f + 16, ny - 2, news, WHITE, c, 1);
-                text(KEY, W * .5f + 16, ny + 22, "GOAL DONE", MEDAL_COL[1], c, 1, 1.8f);
+                quad(cx - bw * .5f, ny - 28, bw, 62, INK, c * .80f, 0, 12);
+                star(cx - bw * .5f + 30, ny + 2, 16, c);
+                text(MED, cx + 16, ny - 2, news, WHITE, c, 1);
+                text(KEY, cx + 16, ny + 22, "GOAL DONE", MEDAL_COL[1], c, 1, 1.8f);
             } else
-                pill(W * .5f, ny, news, newsUnder, WHITE, ICE, c);
+                pill(cx, ny, news, newsUnder, WHITE, ICE, c);
         }
         const float pw = mn(420, W * .3f), px = (W - pw) * .5f, py = 58, whole = sat(s.W->along(s.p.z) / s.W->along(Z_FINISH)),
                     f = CO.stages > 1 ? ((float)CO.stage - 1 + whole) / (float)CO.stages : whole;
@@ -1763,7 +1765,8 @@ struct UI {
             tipNow = -1, tipFrom = 0;
         if (tipNow >= 0 && s.clock >= tipTo)
             tipNow = -1;
-        if (tips && s.phase == RIDE && !freeRide) {
+        // an open mountain has its own first ones, free ride too: there are no gates to carve through
+        if (tips && s.phase == RIDE && (!freeRide || CO.open)) {
             const float k0 = KICKS.empty() ? 1e6f : KICKS[0].z, d0 = DROPS.empty() ? 1e6f : DROPS[0].z;
             auto offer = [&](Tip id, bool now, float secs) {
                 if (now && !((learned >> id) & 1u) && (tipNow < 0 || s.clock - tipFrom > 3)) {
@@ -1778,7 +1781,10 @@ struct UI {
             offer(TIP_PARK, riding && s.clock < 1 && CO.mode == MODE_PARK && !s.W->rails.empty(), 6);
             offer(TIP_CHECKPOINT, checkpoint && s.clock < 1, 6);
             offer(TIP_KNOCKOUT, knockout && s.clock < 1, 6);
-            offer(TIP_CARVE, s.clock < 1 && CO.mode == MODE_RACE, 5.5f);
+            offer(TIP_CARVE, s.clock < 1 && CO.mode == MODE_RACE && !CO.open, 5.5f);
+            offer(TIP_OPEN, s.clock < 1 && CO.open, 6);
+            offer(TIP_LOOK, CO.open && pad && riding && s.clock > 8 && s.clock < 40, 5);
+            offer(TIP_SPOT, CO.open && loose && riding && s.clock > 15 && s.clock < 60, 5);
             offer(TIP_FORK, !slalom && FORK_GATE >= 0 && s.p.z > GATES[(size_t)FORK_GATE].z - 88 && s.p.z < GATES[(size_t)FORK_GATE].z - 10 && s.nextGate <= FORK_GATE, 3.5f);
             offer(TIP_JUMP, s.p.z > k0 - 60 && s.p.z < k0, 3.5f);
             offer(TIP_FLIP, s.p.z >= k0 && s.p.z < k0 + 96 && s.air && s.big && !s.flipN, 3.5f);
@@ -1793,8 +1799,9 @@ struct UI {
         if (fall)
             h = fall;
         else if (s.offLine && riding && !slalom && !freeRide)
-            h = lat < 0 ? "Off the line. Steer left, back to the gates."
-                        : "Off the line. Steer right, back to the gates.";
+            h = CO.open   ? "The edge of the mountain is close. Turn back in."
+                : lat < 0 ? "Off the line. Steer left, back to the gates."
+                          : "Off the line. Steer right, back to the gates.";
         else if (tips && tipNow >= 0 && s.phase == RIDE) {
             b[0] = 0;
             switch (tipNow) {
@@ -1802,6 +1809,12 @@ struct UI {
                 snprintf(b, sizeof b, slalom ? "%s pass between each pair of poles    %s tuck for speed    %s brake"
                                              : "%s carve through the blue gates    %s tuck for speed    %s brake",
                          steer.c_str(), tuck.c_str(), brake.c_str());
+                break;
+            case TIP_OPEN: snprintf(b, sizeof b, "Pick your own way down    %s turn    %s tuck for speed    %s brake", steer.c_str(), tuck.c_str(), brake.c_str()); break;
+            case TIP_LOOK: snprintf(b, sizeof b, "%s to look around", K("Right stick").c_str()); break;
+            case TIP_SPOT:
+                snprintf(b, sizeof b, "%s marks a spot    %s goes back to it", K(!pad ? opt->key(B_MARK) : pad == &playstation ? "Triangle" : "Y").c_str(),
+                         K(!pad ? opt->key(B_RETURN) : pad->view).c_str());
                 break;
             case TIP_CHECKPOINT: snprintf(b, sizeof b, "Make every gate: each one buys time. Through the middle and landed tricks add a little"); break;
             case TIP_KNOCKOUT: snprintf(b, sizeof b, "Last through a knockout gate is out. %s tuck to get away", tuck.c_str()); break;

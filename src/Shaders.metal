@@ -59,6 +59,11 @@ static inline float3 bump(texture3d<float> NT, float3 n, float3 p, float f, floa
     return normalize(n - g * amp);
 }
 
+// The lattice of the noise runs with the axes, and shows as courses of brick on a cliff seen from some way off. Turned, it does not
+static inline float3 askew(float3 p) { return float3(0.36f * p.x + 0.48f * p.y - 0.80f * p.z, -0.80f * p.x + 0.60f * p.y, 0.48f * p.x + 0.64f * p.y + 0.60f * p.z); }
+static inline float3 unskew(float3 p) { return float3(0.36f * p.x - 0.80f * p.y + 0.48f * p.z, 0.48f * p.x + 0.60f * p.y + 0.64f * p.z, -0.80f * p.x + 0.60f * p.z); }
+static inline float3 bumpSkew(texture3d<float> NT, float3 n, float3 p, float f, float amp, uint s) { return amp < 0.002f ? n : unskew(bump(NT, askew(n), askew(p), f, amp, s)); }
+
 // ================================================================ weather, and keeping the view clear
 // Every term is nothing in clear weather, so that picture is left as it was.
 static inline float sunLeft(constant FrameU& F) {
@@ -669,10 +674,12 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
             Surf Q = S;
             float k = ss(0.25f, 0.6f, -cn.w);
             if (G.rnx > 0) { // whole cliffs, not a lone outcrop: buttresses first, then ledges, and cracks only where they can be seen
-                Q.N = bump(NT, Q.N, P, 0.045f, 0.75f, 92u);
-                Q.N = bump(NT, Q.N, P, 0.17f, 0.60f * ow(6.0f, fp), 93u);
-                Q.N = bump(NT, Q.N, P, 0.70f, 0.45f * ow(1.4f, fp), 94u);
-                rockMat(Q, P / 13.0f, ss(0.50f, 0.92f, Q.N.y + 0.22f * vn3(NT, P * 0.06f, 91u) + 0.12f * vn3(NT, P * 0.31f, 95u) + 0.16f * vn3(NT, P * 1.7f, 98u) * ow(0.6f, fp) + 0.12f * vn3(NT, P * 6.3f, 99u) * ow(0.16f, fp)), NT);
+                // no two parts of a face alike: the ground the noise is read from is bent by a slow noise first, and turned at every other scale
+                float3 slow = float3(vn3(NT, P * 0.013f, 151u), vn3(NT, P * 0.017f, 152u), vn3(NT, P * 0.015f, 153u)), W = P + 9.0f * slow;
+                Q.N = bump(NT, Q.N, W, 0.045f, 0.75f, 92u);
+                Q.N = bumpSkew(NT, Q.N, W, 0.17f, 0.60f * ow(6.0f, fp), 93u);
+                Q.N = bump(NT, Q.N, W + 2.3f * float3(slow.y, slow.z, slow.x), 0.61f, 0.42f * ow(1.4f, fp) * (0.45f + 0.9f * sat(0.5f + slow.x)), 94u);
+                rockMat(Q, mix(W, askew(W), 0.35f) / mix(9.0f, 19.0f, sat(0.5f + 1.2f * slow.z)), ss(0.50f, 0.92f, Q.N.y + 0.22f * vn3(NT, P * 0.06f, 91u) + 0.12f * vn3(NT, P * 0.31f, 95u) + 0.16f * vn3(NT, P * 1.7f, 98u) * ow(0.6f, fp) + 0.12f * vn3(NT, P * 6.3f, 99u) * ow(0.16f, fp)), NT);
                 k = ss(0.20f, 0.75f, -cn.w + 0.35f * vn3(NT, P * 0.09f, 96u) + 0.15f * vn3(NT, P * 0.4f, 97u));
             } else {
                 Q.N = bump(NT, Q.N, P, 2.1f, 0.65f, 92u);
@@ -680,20 +687,22 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
             }
             float face = G.rnx > 0 ? ss(1.15f, 1.65f, length(cn.xy)) * (1.0f - ss(110.0f, 190.0f, t)) : 0.0f;
             if (face > 0.0f) { // a cliff near enough to touch: beds of rock laid across it, joints down it, and snow on the ledges alone
-                float wv = 1.5f * vn3(NT, P * 0.085f, 140u) + 0.30f * vn3(NT, P * 0.42f, 141u), y = P.y + 0.20f * P.x - 0.12f * P.z + wv;
-                float bed = fract(y / 1.7f), thin = fract(y / 0.37f + 0.35f * vn3(NT, P * 1.1f, 142u)), id = u01(hashu(uint(int(floor(y / 1.7f)) + 4096)));
+                float wv = 4.5f * vn3(NT, askew(P) * 0.021f, 154u) + 1.5f * vn3(NT, P * 0.085f, 140u) + 0.30f * vn3(NT, P * 0.42f, 141u), y = P.y + 0.20f * P.x - 0.12f * P.z + wv;
+                float fine = 1.0f - ss(28.0f, 75.0f, t); // the joints and thin beds go first with distance
+float tier = floor(y / 8.5f), yb = tier * 8.0f + fract(y / 8.5f) * (3.0f + floor(4.0f * u01(hashu(uint(int(tier) + 8192))))); // thick beds in one storey, thin in the next
+                float bed = fract(yb), thin = fract(y / 0.37f + 0.35f * vn3(NT, P * 1.1f, 142u)), id = u01(hashu(uint(int(floor(yb)) + 65536)));
                 float a1 = vn3(NT, P * 1.05f, 143u), a2 = vn3(NT, P * 3.4f, 144u) * ow(0.30f, fp), a3 = vn3(NT, P * 10.0f, 145u) * ow(0.10f, fp);
-                float shelf = ss(0.80f, 0.98f, bed) * ow(1.7f, fp), under = (1.0f - ss(0.0f, 0.16f, bed)) * ow(1.7f, fp);
-                float joint = 1.0f - ss(0.012f, 0.055f, fabs(vn3(NT, P * float3(0.50f, 0.11f, 0.50f) + 0.10f * a1, 146u)));
+                float shelf = ss(0.80f, 0.98f, bed) * ow(1.7f, fp) * ss(-0.30f, 0.10f, vn3(NT, P * float3(0.11f, 0.05f, 0.11f), 157u)), under = (1.0f - ss(0.0f, 0.16f, bed)) * ow(1.7f, fp);
+                float joint = 1.0f - ss(0.012f, 0.055f, fabs(vn3(NT, P * float3(0.50f, 0.11f, 0.50f) + 0.10f * a1 + 0.9f * vn3(NT, askew(P) * 0.055f, 156u), 146u))) * (0.25f + 0.75f * fine);
                 float hgt = 0.5f + 0.32f * a1 + 0.20f * a2 + 0.10f * a3 + 0.16f * shelf - 0.30f * under - 0.35f * joint;
                 float3 M = normalize(float3(-cn.x, 1.0f, -cn.y));
-                M = normalize(M + float3(0.0f, 0.95f * shelf - 0.75f * under + 0.30f * (ss(0.75f, 1.0f, thin) - ss(0.25f, 0.0f, thin)) * ow(0.37f, fp), 0.0f));
+                M = normalize(M + float3(0.0f, 0.95f * shelf - 0.75f * under + 0.30f * (ss(0.75f, 1.0f, thin) - ss(0.25f, 0.0f, thin)) * ow(0.37f, fp) * fine, 0.0f));
                 M = bump(NT, bump(NT, bump(NT, M, P, 1.05f, 0.85f, 143u), P, 3.4f, 0.60f * ow(0.30f, fp), 144u), P, 10.0f, 0.34f * ow(0.10f, fp), 145u);
                 float3 c = mix(float3(0.070f, 0.070f, 0.076f), float3(0.235f, 0.208f, 0.180f), sat(0.25f + 0.55f * id + 0.30f * a1 + 0.12f * a2));
                 c = mix(c, float3(0.20f, 0.13f, 0.085f), 0.35f * ss(0.15f, 0.45f, vn3(NT, P * float3(0.30f, 0.75f, 0.30f), 147u))); // rust, washed down
-                c *= (0.55f + 0.75f * sat(hgt)) * (1.0f - 0.55f * joint) * (0.88f + 0.24f * thin * ow(0.37f, fp));
+                c *= (0.55f + 0.75f * sat(hgt)) * (1.0f - 0.55f * joint) * (0.88f + 0.24f * thin * ow(0.37f, fp) * fine);
                 // what a ledge will hold: whole faces blown bare, and here and there one bed that has kept its snow a long way
-                float wide = vn3(NT, P * float3(0.040f, 0.055f, 0.040f), 149u), kept = vn3(NT, float3(P.x * 0.045f, floor(y / 1.7f) * 0.61f, P.z * 0.045f), 150u);
+                float wide = vn3(NT, P * float3(0.040f, 0.055f, 0.040f), 149u), kept = vn3(NT, float3(P.x * 0.045f, floor(yb) * 0.61f, P.z * 0.045f), 150u);
                 float lie = ss(0.50f, 0.57f, M.y + 0.22f * (hgt - 0.5f) + 0.05f * vn3(NT, P * 0.55f, 148u) - 0.09f + 0.42f * wide + 0.34f * shelf * ss(0.0f, 0.22f, kept));
                 float edge = ss(0.40f, 0.52f, -cn.w + 0.55f * (hgt - 0.5f) + 0.10f * a2); // bare where the rock stands up through the snow
                 Q.alb = mix(Q.alb, mix(c, SNOWA, lie), face);
@@ -1565,6 +1574,10 @@ static float3 paintCol(int i) {
 static float3 nationFlag(int c, float2 p) {
     float3 white = float3(0.80f, 0.81f, 0.82f), red = float3(0.55f, 0.016f, 0.022f), blue = float3(0.006f, 0.040f, 0.23f);
     float u = p.x, v = p.y;
+    if (c >= 32) { // feather flags: one colour, with a white band
+        float3 dye = c == 32 ? red : c == 33 ? blue : c == 34 ? float3(0.85f, 0.19f, 0.006f) : float3(0.80f, 0.53f, 0.012f);
+        return v > 0.38f && v < 0.52f ? white : dye;
+    }
     if (c == 13 && u < 0.5f && v < 0.5f) // New Zealand's canton is the Union
         c = 9, u *= 2.0f, v *= 2.0f;
     if (c == 0) { // Switzerland, square
@@ -1743,12 +1756,16 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         soft = 0.04f;
         ao = (0.40f + 0.60f * ao) * (0.80f + 0.20f * N.y);
     } else if (m == M_ROCK) {
+        if (in.inst.z < 0.5f) // a tower or a block of our own building, in metres: ten times the size of a boulder
+            q = (q + 3.0f * float3(vn3(NT, q * 0.05f, 158u), vn3(NT, q * 0.06f, 159u), vn3(NT, q * 0.05f, 160u))) * 0.17f;
         float led = N.y + 0.13f * vn3(NT, q * 3.1f, 99u) + 0.12f * vn3(NT, q * 13.0f, 98u);
         N = bump(NT, bump(NT, N, q, 2.3f, 0.55f, 97u), q, 9.0f, 0.36f * ow(0.11f, fp), 98u);
         if (QL == 0)
             N = bump(NT, N, q, 40.0f, 0.26f * ow(0.025f, fp), 105u);
         S.N = N;
         rockMat(S, q, ss(0.52f, 0.80f, led), NT);
+        if (in.inst.z < 0.5f) // a tower stands alone against the snow: the grey-brown of the cliffs, in beds, not the near black of a wet boulder
+            S.alb = mix(S.alb * 1.55f + float3(0.030f, 0.027f, 0.024f), S.alb, S.snow) * (0.86f + 0.22f * vn3(NT, float3(q.x * 0.3f, q.y * 7.0f, q.z * 0.3f), 161u) * (1.0f - S.snow));
     } else if (m == M_BARK || m == M_DEAD) {
         float an = atan2(q.x, q.z);
         float3 bq = float3(an * 5.0f, q.y * 2.2f, 0.3f * q.y);
@@ -1782,6 +1799,10 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         S.alb = mix(float3(0.008f, 0.056f, 0.165f), float3(0.22f, 0.50f, 0.74f), sat(in.var + 0.22f * big - 0.04f));
         S.alb = mix(S.alb, float3(0.30f, 0.50f, 0.66f), 0.22f * ss(0.0f, 0.5f, cloud));
         S.alb = mix(S.alb, float3(0.46f, 0.66f, 0.80f), 0.20f * crack * ow(0.12f, fp) + 0.22f * air_);
+        if (in.uv.y > 0.75f) { // out in the weather: rotten and white where it faces up, clear blue only in its deeper faces
+            float rot = ss(0.02f, 0.55f, 0.30f + 0.55f * N.y + 0.75f * big + 0.35f * cloud);
+            S.alb = mix(S.alb * float3(1.25f, 1.05f, 0.92f), float3(0.52f, 0.63f, 0.71f), 0.80f * rot);
+        }
         S.trans = 0.25f;
         S.wrap = 0.35f;
         S.spec = 0.30f;
@@ -1804,6 +1825,9 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         S.sheen = 0.04f;
         if (m == M_POLE) {
             S.alb = in.var > 0.1f ? float3(0.05f, 0.12f, 0.34f) : float3(0.035f, 0.045f, 0.065f);
+            int dye = int(round(in.var * 255.0f)); // an easy run's marker pole: blue, its cap orange (Safety.h)
+            if (dye == 36) S.alb = float3(0.020f, 0.14f, 0.62f);
+            if (dye == 40) S.alb = float3(0.85f, 0.19f, 0.006f);
         if (m == M_POLE && in.var > 0.3f && in.var < 0.79f) { // the park: brushed steel, a painted deck, a big rusty pipe, timber
             float3 g = in.P;
             if (in.var < 0.46f) {
@@ -1894,7 +1918,7 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
             float3 seen = mix(float3(0.80f, 0.84f, 0.90f), float3(0.50f, 0.62f, 0.82f), sat(rf.y)) * l * 1.6f;
             col = mix(col, seen, 0.12f + 0.60f * g * g * g) + float3(0.90f, 0.97f, 1.05f) * (l * g * g * (0.45f + 0.75f * vis));
         } else
-            col += S.alb * amb * float3(0.55f, 0.95f, 1.25f) * (0.35f + 5.0f * in.var * in.var);
+            col += S.alb * amb * (in.uv.y > 0.75f ? float3(0.60f, 0.88f, 1.10f) * (0.20f + 1.1f * in.var * in.var) : float3(0.55f, 0.95f, 1.25f) * (0.35f + 5.0f * in.var * in.var));
     }
     if (m == M_POLE && in.var > 0.9f) // a lit window
         col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);

@@ -534,7 +534,7 @@ struct Field {
     bool parked = false;
     void clear() {
         if (W && W->life)
-            W->life->countdown = -1, W->life->medal = 0;
+            W->life->countdown = -1, W->life->medal = 0, W->life->company = true;
         parked = false;
         r.clear();
         puffs.clear();
@@ -563,6 +563,8 @@ struct Field {
         W = w;
         play = kind;
         level = lv;
+        if (W->life) // Company.h: no other riders on the face in a race or a knockout, where these are the rivals
+            W->life->company = play != PLAY_RACE && play != PLAY_KNOCKOUT;
         if (play == PLAY_CHECKPOINT && par && !par->give.empty()) {
             me.give = &par->give;
             me.left = Par::BANK;

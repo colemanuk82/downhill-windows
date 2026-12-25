@@ -67,6 +67,12 @@ Everything here is read only with `open 1`. z and x are metres in the course's o
 | `cave Z0 X0 Z1 X1 WIDTH HEIGHT NAME` then `cp Z X` | a tunnel: the survey holds the trench, the game lays the roof |
 | `canyon Z0 Z1 FLAT R H ROUTE NAME` | halfpipe riding along a shaped gully; spaces in ROUTE are written `_` |
 | `gorge Z GAP X0 X1 BRIDGE_X BRIDGE_W NAME` | a cut across the way, with a bridge laid over it |
+| `ship Z X YAW NAME` | an old ship held in the ice, bow along YAW (degrees, 0 = +z). Hull 52 m x 11 m; the game lays a snow ramp from 52 m behind the middle on to the stern, and the deck runs to a drop off the bow at +24 m. Wants even ground, clear for 70 m before and 75 m after |
+| `plane Z X YAW NAME` | a wrecked cargo plane, 44 m x 36 m: ride through the hull, or off the torn wing 8 m to its right |
+| `mine Z X YAW NAME` | a headframe, winding house and ore track, 44 m x 32 m; the track's near rail can be ground |
+| `icefall Z0 Z1 X0 X1 NAME` | ice towers of 3-10 m with lanes between |
+| `frozenfall Z X WIDTH HEIGHT NAME` | ice hung on a cliff of the survey found within 25 m of Z |
+| `towers Z X GAP HEIGHT NAME` | two rock towers, their middles GAP apart |
 | `speedtrap Z X`, `crowd_at Z X N` | a measured point, and people standing about |
 
 `kick`, `rail` and `house` stay as on the other mountains, with dx from the centre line, which may be hundreds of metres. No steepening, width changes, ruts or bumps are added to an open mountain.

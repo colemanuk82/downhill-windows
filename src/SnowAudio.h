@@ -1371,6 +1371,77 @@ struct Ambience {
     }
 };
 
+// A camera drone close by: a soft buzz from three detuned narrow pulses, with harmonics up to about 2 kHz. Each pulse is
+// one period of a band-limited wave read from a table, so a voice costs one lookup.
+struct Drone {
+    static constexpr int kTable = 1024;
+    std::array<double, kTable> wave{};
+    std::array<double, 3> phase{0., .37, .71}, detune{.994, 1., 1.006};
+    double wobble = 0., f0 = 192.;
+    Glide gain, side;
+    Drone() {
+        for (int n = 0; n < kTable; ++n) {
+            double y = 0.;
+            for (int k = 1; k <= 10; ++k) // a pulse a quarter of the period wide: harmonic k falls as sin(k pi/4) / k
+                y += std::sin(k * kPi * .25) / k * std::cos(kTau * k * n / kTable);
+            wave[(size_t)n] = y;
+        }
+        double peak = 0.;
+        for (double y : wave)
+            peak = std::max(peak, std::fabs(y));
+        for (double& y : wave)
+            y /= peak;
+    }
+    // level 0..1 is how near it is. speed is the rider's, m/s: the pitch rises a little with it.
+    void control(double level, double pan_, double speed) {
+        gain.target = level;
+        side.target = .85 * pan_;
+        f0 += (192. + 18. * std::min(1., speed / 25.) - f0) * lag(.5);
+    }
+    Stereo tick() {
+        const double g = gain.tick(), p = side.tick();
+        if (gain.target < 1e-5 && g < 1e-5)
+            return {};
+        wobble += 6.5 * kDt;
+        wobble -= std::floor(wobble);
+        double y = 0.;
+        for (int i = 0; i < 3; ++i) {
+            phase[(size_t)i] += f0 * detune[(size_t)i] * kDt;
+            phase[(size_t)i] -= std::floor(phase[(size_t)i]);
+            const double at = phase[(size_t)i] * kTable, fr = at - std::floor(at);
+            const int j = int(at);
+            y += mix(wave[(size_t)(j & (kTable - 1))], wave[(size_t)((j + 1) & (kTable - 1))], fr);
+        }
+        // a small fast wobble, as the rotors' speed comes and goes
+        y *= (1. + .2 * std::sin(kTau * wobble)) * (1. / 3.);
+        return pan(y * g * kDroneGain, p);
+    }
+    static constexpr double kDroneGain = .018;
+};
+
+// A two-stroke snowmobile a long way off: a rasp at every firing, the firing rate 60 to 110 Hz as it is run harder.
+struct TwoStroke {
+    Rng r{0x2b7e1516u};
+    Band exhaust{1100., 1.6}, crank{420., 1.2};
+    Glide gain, side;
+    double phase = 0.;
+    void control(double level, double pan_) {
+        gain.target = level;
+        side.target = .85 * pan_;
+    }
+    Stereo tick() {
+        const double g = gain.tick(), p = side.tick();
+        if (gain.target < 1e-5 && g < 1e-5)
+            return {};
+        // Louder is harder run, and the firing comes faster with it.
+        phase += (60. + 50. * std::min(1., g)) * kDt;
+        phase -= std::floor(phase);
+        const double x = r.noise(), burst = std::exp(-14. * phase);
+        const double y = (1.2 * exhaust(x) + .5 * crank(x)) * burst;
+        return pan(y * g * .05, p);
+    }
+};
+
 // ------------------------------------------------------------- the one-shot kit
 
 // Every other cue is built from a handful of these: a swept tone or a swept band of noise with a soft start and a
@@ -1527,6 +1598,7 @@ struct Controls {
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
     std::atomic<float> volMaster{1.f}, volEffects{1.f}, volMusic{.6f}, volCrowd{1.f};
     std::atomic<float> lift{0.f}, liftPan{0.f}, birds{0.f}, birdPan{0.f}, machine{0.f}, machinePan{0.f};
+    std::atomic<float> drone{0.f}, dronePan{0.f}, snowmobile{0.f}, snowmobilePan{0.f};
     std::atomic<SnowMusic*> music{nullptr};
     std::atomic<SnowVoice*> voice{nullptr};
     static_assert(std::atomic<float>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
@@ -1609,6 +1681,9 @@ class Engine {
     double cheerAsked = -10., beepAsked = -10., chimeAsked = -10.;
     Kit kit;
     Diesel diesel;
+    Drone droneSound;
+    TwoStroke snowSound;
+    double droneL = 0., droneS = 0., machL = 0., machS = 0.;
     // The bed stands aside for a cue: how far, and until when.
     Glide bedGain{1., 1.};
     double cueDepth = 1., cueUntil = -10.;
@@ -2090,9 +2165,16 @@ class Engine {
         follow1(machineS, controls.machinePan, lag(.15));
         follow1(groomL, controls.groomer, lag(.3));
         follow1(groomS, controls.groomerPan, lag(.15));
+        follow1(droneL, controls.drone, lag(.3));
+        follow1(droneS, controls.dronePan, lag(.15));
+        follow1(machL, controls.snowmobile, lag(.3));
+        follow1(machS, controls.snowmobilePan, lag(.15));
         // The wind of riding covers the mountain, so what is near is pushed up with the pace.
         const double over = 1. + 1.6 * std::min(1., v);
         diesel.control((groomL > 1e-4 ? groomL : 0.) * live * over * (1. - .4 * hush), groomS);
+        // Heard only while riding; the drone stays quiet beside the wind, the snowmobile is pushed up with the pace like the others.
+        droneSound.control((droneL > 1e-4 ? droneL : 0.) * live * (1. - .4 * hush), droneS, double(controls.speed.load(relaxed)));
+        snowSound.control((machL > 1e-4 ? machL : 0.) * live * over * (1. - .4 * hush), machS);
         const auto heard = [this](double x) { return (x > 1e-4 ? x : 0.) * live; };
         const double near_ = over * 1.3 * (1. - .4 * hush);
         ambience.control(heard(liftL) * near_, liftS, heard(birdL) * over * (1. - .6 * hush), birdS,
@@ -2175,6 +2257,7 @@ class Engine {
         if (ambience.sounding())
             mixdown += ambience.tick() * clear;
         mixdown += diesel.tick() * clear;
+        mixdown += droneSound.tick() * clear + snowSound.tick() * clear;
         Stereo cued, menus;
         kit.tick(cued, menus);
         mixdown += cued * eg;
@@ -2323,6 +2406,16 @@ class SnowAudio {
         c.birdPan.store(clean(birdPan, -1.f, 1.f), std::memory_order_relaxed);
         c.machine.store(clean(machine, 0.f, 1.f), std::memory_order_relaxed);
         c.machinePan.store(clean(machinePan, -1.f, 1.f), std::memory_order_relaxed);
+    }
+    // A camera drone close by: nearness 0..1 and side -1..1. Its pitch follows the rider's speed.
+    void drone(float level, float pan) {
+        engine_->controls.drone.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.dronePan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
+    }
+    // A snowmobile off on the mountain: nearness 0..1 and side -1..1. Zero is silent.
+    void snowmobile(float level, float pan) {
+        engine_->controls.snowmobile.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
+        engine_->controls.snowmobilePan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
     }
     // The crowd erupts. Above 1 it is heard however far away they are.
     void cheer(float strength) {

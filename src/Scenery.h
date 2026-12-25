@@ -45,9 +45,15 @@ static bool netAllowed(const World& W, float x, float z) {
             return false;
     return sceneryClear(W, x, z, .7f);
 }
+static void planOpenNets(World&); // Safety.h
+static void buildOpenFlags(Mesh&, const World&); // Safety.h
 static void planNets(World& W) {
     W.nets.clear();
-    if (CO.mode == MODE_PIPE || CO.open) // an open mountain has no outside to be kept from
+    if (CO.open) { // an open mountain has no outside, but its drops beside the runs get netting
+        planOpenNets(W);
+        return;
+    }
+    if (CO.mode == MODE_PIPE)
         return;
     const int z0 = 50, z1 = (int)Z_FINISH - 60; // the finish has its own barriers
     if (z1 - z0 < 40)
@@ -317,19 +323,11 @@ static void buildScenery(Mesh& m, const World& W) {
             if (!board && sceneryClear(W, x, z, .15f))
                 marker(x, z, s);
         }
-    for (int q = 0; q < W.open.runs; q++) { // each run of an open mountain in its own colour
-        const Open::Way& v = W.open.ways[(size_t)q];
-        tone = v.grade == 0 ? PT_BLUE : v.grade == 1 ? PT_RED : PT_BLACK;
-        expert = v.grade == 3;
-        for (float z = mx(24.f, v.z0); z < mn(v.z1, Z_FINISH - PEN_BEFORE - 4); z += 45)
-            for (int s = -1; s <= 1; s += 2) {
-                const float yw = W.open.yaw(q, z), x = W.open.x(q, z) + s * (W.open.half(q, z) + .8f) / std::cos(yw);
-                if (sceneryClear(W, x, z, .15f))
-                    marker(x, z, s);
-            }
-    }
+    // (an open mountain's runs have their own poles, Safety.h)
     // ---- chevrons before each netted bend, pointing the way it goes
     for (auto& net : W.nets) {
+        if (CO.open) // the bends of a course are not where an open mountain's nets stand
+            continue;
         const float dir = -net.side; // +1: the piste swings to +x
         for (int i = 0; i < 2; i++) {
             const float z = net.p[0].z - 15 + i * 8.f, x = W.xc(z) + net.side * (W.hw(z) + .5f);
@@ -378,4 +376,5 @@ static void buildScenery(Mesh& m, const World& W) {
         }
     }
     // the crowd itself is alive: Life.h draws it, from W.crowd
+    buildOpenFlags(m, W);
 }

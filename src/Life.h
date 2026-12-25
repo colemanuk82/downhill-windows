@@ -14,6 +14,12 @@ enum LifeMesh {
     LM_HARE, LM_FOX, LM_CHAMOIS, LM_IBEX,
     LM_BIRD, LM_EAGLE,
     LM_GROOMER, LM_HELI, LM_GLIDER, LM_BALLOON,
+    LM_DRONE, LM_DRONEROT, LM_DRONECAM, // the camera drones of an open mountain (Air.h)
+    LM_RIDER0, LM_RIDER1, LM_RIDER2, LM_RIDER3, LM_RIDER4, LM_RIDER5, // Company.h: skiers 0..2, boarders 3..5, one jacket each
+    LM_DRONELAMPRED, LM_DRONELAMPGREEN, LM_SNOWMO, LM_HELI2, LM_HELIDISC, LM_HELILIGHT, // and their lamps, the snowmobiles and the machines of Air.h
+    LM_HELIPARK, // the rotors of the helicopter that stands (its body is in LM_STATIC)
+    LM_SLED, LM_SIT0, LM_SIT1, LM_SIT2,                                // Company.h: a rescue sled and people sitting in the snow, set down
+    LM_FARFOLK0, LM_FARFOLK1, LM_FARFOLK2,                             // the far crowd of an open mountain: three jackets, past 30 m
     LM_N
 };
 // how a vertex moves about its pivot: lifeV in Shaders.metal
@@ -26,6 +32,7 @@ struct LifeChunk {
     uint32_t first, count;
     V3 c;
     float r;
+    float far_ = 1100; // not drawn past this
 };
 struct LifePuff {
     V3 p;
@@ -35,8 +42,9 @@ struct LifeSound {
     float dist = 1e9f, pan = 0; // metres from the camera; -1 left, +1 right
 };
 struct LifeSounds {
-    LifeSound lift, birds, heli, groomer;
+    LifeSound lift, birds, heli, groomer, drone, snowmobile; // snowmobile: left unset, it is silent
 };
+struct AirPlan; // Air.h
 struct Life {
     enum { HARE, FOX, CHAMOIS, IBEX };
     struct Animal {
@@ -66,6 +74,14 @@ struct Life {
         float rad, speed, seed;
         int n;
     };
+    struct Rider { // another boarder or skier on a run of an open face (Company.h): seen, never hit
+        int run = 0, kind = 0, suit = 0; // kind 0 skier, 1 boarder; suit picks one of three jackets
+        float z = 0, v = 0, sp = 0, base = 0, amp = 0, period = 30, phase = 0, seed = 0, shove = 0, stopT = 0, nextStop = 0, cool = 0;
+        float wob = 0, knockT = 0; // off balance after a knock (seconds left), and no second knock until knockT runs out
+        int role = 0, pair = 0, n = 0; // Company.h: what he plays (CR_*), the pair he belongs to, how many times he has been set down
+        bool stand = false, placed = false;
+        LifePose was{};
+    };
     struct Groomer {
         float z, x, side, travel, seed;
     };
@@ -82,7 +98,11 @@ struct Life {
     float liftSide = 0;
     std::vector<Animal> animals;
     std::vector<Person> people;
+    size_t folkFrom = SIZE_MAX; // where Company.h's own people begin in it
     std::vector<Skier> skiers;
+    std::vector<Rider> riders; // Company.h
+    float riderLastZ = -1e9f;  // where the player was last frame: a fresh start sets them all down again
+    bool company = true;       // off in a race or a knockout, where the rivals are (Field.h)
     std::vector<Flock> flocks;
     std::vector<Groomer> groomers;
     std::vector<V3> guns, chimneys, ridges;
@@ -98,6 +118,7 @@ struct Life {
     bool forested = true;
     Mesh mesh[LM_N];
     std::vector<LifeChunk> chunks;
+    std::vector<V3> standing; // the ground every sign, net, rope, pole and flag takes, in order down the hill (Safety.h)
     // ---- per frame
     std::vector<LInst> draw[LM_N];
     std::vector<uint32_t> visible; // chunks of the static mesh
@@ -106,6 +127,7 @@ struct Life {
     std::vector<LifePuff> puffs;
     F4 lamp = {0, 0, 0, 0}; // the groomer's headlights on the snow: where, and which way; no length, no light
     LifeSounds sounds;
+    std::shared_ptr<AirPlan> air; // the drones over an open mountain; null everywhere else
     double last = -1;
     float lastZ = -1e9f, heliT = 1e9f;
     double heliAt = -1;
@@ -140,6 +162,14 @@ static uint lifeSeed() {
     for (char c : CO.id)
         h = (h ^ (uint)(uint8_t)c) * 16777619u;
     return h;
+}
+// is something of Safety.h's within d metres of this spot? People and machines step aside for it
+static bool signNear(const Life& L, float x, float z, float d) {
+    auto it = std::lower_bound(L.standing.begin(), L.standing.end(), z - d, [](const V3& p, float v) { return p.z < v; });
+    for (; it != L.standing.end() && it->z < z + d; ++it)
+        if (std::fabs(it->x - x) < d && std::hypot(it->x - x, it->z - z) < d)
+            return true;
+    return false;
 }
 static float liftX(const Life& L, float z) { // x of the line at z, far away where there is none
     const auto& t = L.towers;
@@ -435,17 +465,22 @@ static void stageMeshes(Life& L) {
         c.tri(p - a, p + a, p - q, PT_GEAR + i % 8);
     }
 }
-// someone standing, facing +z. kind 2 patroller, 1 with a cowbell, 2 patroller, 3 photographer crouched, 4 skier
-static void personMesh(Mesh& m, int kind) {
+// someone standing, facing +z. kind 2 patroller, 1 with a cowbell, 2 patroller, 3 photographer crouched, 4 skier, 5 boarder
+// (a board across the feet, both feet on it), coatCol: the jacket, if not the usual one
+static void personMesh(Mesh& m, int kind, int coatCol = -1) {
     LifeB b{m};
-    const bool crouch = kind == 3, ski = kind == 4;
-    const int coat = kind == 2 ? (int)PT_RED : (int)PT_COAT, legs = kind == 2 ? (int)PT_BLACK : (int)PT_TROUSER;
-    const float hip = crouch ? .42f : ski ? .74f : .82f, lean = crouch ? .16f : ski ? .14f : .02f, sh = hip + .52f;
+    const bool crouch = kind == 3, ski = kind == 4, board = kind == 5;
+    const int coat = coatCol >= 0 ? coatCol : kind == 2 ? (int)PT_RED : (int)PT_COAT, legs = kind == 2 ? (int)PT_BLACK : (int)PT_TROUSER;
+    const float hip = crouch ? .42f : ski || board ? .74f : .82f, lean = crouch ? .16f : ski || board ? .14f : .02f, sh = hip + .52f;
     for (int s = -1; s <= 1; s += 2) {
         if (crouch) {
             const V3 knee = v3(s * .15f, s > 0 ? .50f : .12f, s > 0 ? .34f : .22f);
             b.rod(v3(s * .09f, hip, -.05f), knee, .095f, .08f, 6, legs);
             b.rod(knee, v3(s * .15f, .03f, s > 0 ? .30f : -.20f), .08f, .07f, 6, legs);
+        } else if (board) { // knees bent, feet side by side on the board
+            b.rod(v3(s * .10f, hip, -.04f), v3(s * .16f, .50f, .10f), .095f, .08f, 6, legs);
+            b.rod(v3(s * .16f, .50f, .10f), v3(s * .13f, .11f, .00f), .08f, .072f, 6, legs);
+            b.cube(s * .13f, .075f, .0f, .07f, .05f, .12f, PT_BLACK);
         } else if (ski) {
             b.rod(v3(s * .10f, hip, -.04f), v3(s * .15f, .46f, .16f), .095f, .08f, 6, legs);
             b.rod(v3(s * .15f, .46f, .16f), v3(s * .15f, .12f, .02f), .08f, .072f, 6, legs);
@@ -455,6 +490,8 @@ static void personMesh(Mesh& m, int kind) {
         } else
             b.rod(v3(s * .12f, 0, 0), v3(s * .09f, hip, 0), .08f, .095f, 6, legs);
     }
+    if (board) // a snowboard: 1.5 m, 25 cm wide, its top a little above the snow
+        b.box(v3(0, .05f, 0), v3(.125f, 0, 0), v3(0, .018f, 0), v3(0, 0, .78f), PT_GEAR);
     b.body({v3(0, hip - .06f, 0), v3(0, hip + .2f, lean * .4f), v3(0, sh, lean), v3(0, sh + .12f, lean)}, {.17f, .22f, .235f, .06f}, 8, coat);
     if (kind == 2) { // a white cross front and back, and a radio
         for (int s = -1; s <= 1; s += 2) {
@@ -596,13 +633,13 @@ static void groomerMesh(Mesh& m) {
     b.cube(0, .55f, -2.55f, 1.9f, .18f, .34f, PT_SLATE); // tiller and comb
     b.cube(0, .26f, -2.98f, 1.95f, .045f, .2f, PT_BLACK);
 }
-static void heliMesh(Mesh& m) {
+static void heliMesh(Mesh& m, int body = PT_RED, int boom = PT_RED) { // the body and the boom in their colours; Air.h paints a second one white and blue
     LifeB b{m};
-    b.body({v3(0, 0, -1.6f), v3(0, -.05f, -.6f), v3(0, -.1f, .6f), v3(0, -.2f, 1.5f), v3(0, -.35f, 2.1f)}, {.45f, 1.0f, 1.05f, .8f, .2f}, 12, PT_RED);
+    b.body({v3(0, 0, -1.6f), v3(0, -.05f, -.6f), v3(0, -.1f, .6f), v3(0, -.2f, 1.5f), v3(0, -.35f, 2.1f)}, {.45f, 1.0f, 1.05f, .8f, .2f}, 12, body);
     b.body({v3(0, -.05f, .9f), v3(0, -.05f, 1.6f), v3(0, -.2f, 2.05f)}, {.8f, .72f, .3f}, 10, PT_SLATE); // the glazing
-    b.rod(v3(0, .15f, -1.4f), v3(0, .4f, -5.4f), .36f, .14f, 8, PT_RED);
+    b.rod(v3(0, .15f, -1.4f), v3(0, .4f, -5.4f), .36f, .14f, 8, boom);
     b.cube(0, .95f, -5.45f, .05f, .75f, .35f, PT_WHITE);
-    b.cube(0, .35f, -4.6f, .9f, .04f, .22f, PT_RED);
+    b.cube(0, .35f, -4.6f, .9f, .04f, .22f, boom);
     for (int s = -1; s <= 1; s += 2) {
         b.cube(s * 1.02f, -.05f, -.1f, .03f, .42f, .12f, PT_WHITE);
         b.cube(s * 1.03f, -.05f, -.1f, .03f, .12f, .42f, PT_WHITE);
@@ -782,8 +819,10 @@ static int fanPick(float q) { // more arms in the air than anything, a few of ev
     return q < .30f ? LM_SPECT : q < .48f ? LM_WAVE : q < .66f ? LM_CLAP : q < .76f ? LM_BELL : q < .88f ? LM_PHONE : LM_FLAGFAN;
 }
 #include "Dressing.h"
+#include "Air.h"
 
 // ---------------------------------------------------------------- planning
+static void planCompany(World&, Life&); // Company.h
 static void planLife(World& W) {
     if (!W.life)
         W.life = std::make_shared<Life>();
@@ -808,6 +847,8 @@ static void planLife(World& W) {
     // ---- watchers behind the nets, and someone from the patrol
     int patrols = 0;
     for (auto& net : W.nets) {
+        if (CO.open) // a rider could be knocked over the drop: nobody stands beyond an open mountain's net
+            continue;
         for (size_t i = 3 + (size_t)(R() * 3); i + 1 < net.p.size() && L.people.size() < 70; i += 4 + (size_t)(R() * 5)) {
             const int n = R() < .5f ? 2 : 3;
             for (int k = 0; k < n; k++) {
@@ -992,6 +1033,7 @@ static void planLife(World& W) {
     heliMesh(L.mesh[LM_HELI]);
     gliderMesh(L.mesh[LM_GLIDER]);
     balloonMesh(L.mesh[LM_BALLOON]);
+    planAir(W, L);
     // the cable the chairs ride: from the bottom station up one side, round the top wheel, down the other and round again
     if (L.towers.size() > 1) {
         const int n = (int)L.towers.size();
@@ -1025,6 +1067,7 @@ static void planLife(World& W) {
         for (size_t i = 1; i < L.loop.size(); i++)
             L.loopS.push_back(L.loopS.back() + len(L.loop[i] - L.loop[i - 1]));
     }
+    planCompany(W, L); // Company.h: the other riders on an open face
 }
 
 // ---------------------------------------------------------------- every frame
@@ -1090,6 +1133,8 @@ template <class Put> void Life::stage(const World& W, V3 player, float speed, do
                 put(LM_CONFETTI, c, pose(mx(0, age - dt)), q, .4f + .6f * sat(age * 2), 3, 200);
         }
 }
+template <class Away, class Seen, class Put, class Puff>
+void companyFrame(const World& W, Life& L, V3 player, float speed, float dt, float t, Away away, Seen seen, Put put, Puff puff); // Company.h
 template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 player, float speed, double now, Seen seen) {
     float dt = last < 0 ? 0 : (float)(now - last);
     const bool jump = dt < 0 || dt > .25f;
@@ -1130,7 +1175,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
     };
     auto h01 = [](uint a) { return u01(hashu(a)); };
     for (size_t i = 0; i < chunks.size(); i++)
-        if (!(bare && i == gateChunk) && away(chunks[i].c) < 1100 + chunks[i].r && seen(chunks[i].c, chunks[i].r))
+        if (!(bare && i == gateChunk) && away(chunks[i].c) < chunks[i].far_ + chunks[i].r && seen(chunks[i].c, chunks[i].r))
             visible.push_back((uint32_t)i);
 
     // ---- chairs
@@ -1235,6 +1280,17 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
         const float dx = player.x - p.p.x, dz = player.z - p.p.z, d = std::hypot(dx, dz), far = p.fin ? 650.f : 320.f;
         if (d > far && away(p.p) > far)
             continue;
+        if (p.mesh >= LM_SLED && p.mesh <= LM_SIT2) { // set down where it lies: it does not turn, sway or wave
+            float pitch = 0;
+            if (p.mesh == LM_SLED) { // it lies along the slope, nose first
+                const V3 f = headOf(p.yaw);
+                pitch = std::atan2(W.H(p.p.x + f.x * .7f, p.p.z + f.z * .7f) - W.H(p.p.x - f.x * .7f, p.p.z - f.z * .7f), 1.4f);
+            }
+            const LifePose c{p.p, p.yaw, pitch, 0, 0, 0, 0};
+            put(p.mesh, c, p.was, p.seed, 1, 1.4f, far);
+            p.was = c;
+            continue;
+        }
         // a wave: up as the rider comes level, held a moment, down behind. Everyone at the finish joins in once the line is crossed
         float want = d < 30 && dz < 9 && speed > 1 ? 1.f : 0.f;
         if (p.fin && past)
@@ -1266,13 +1322,18 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
             out = 1.9f + .25f * std::sin(t * 2.4f + ph) + k * (.35f + .45f * std::sin(t * 8 + ph));
         } else if (p.mesh == LM_PATROL)
             fwd = -.06f - (d < 30 && dz < 8 ? .9f : 0.f) * k;
-        if (p.mesh != LM_PHOTO && p.mesh != LM_PATROL) // some of them jump
+        if (p.mesh != LM_PHOTO && p.mesh != LM_PATROL && p.mesh != LM_SKIER) // some of them jump; a ski tourer stands
             c.p.y += std::fabs(std::sin(t * 7.5f + ph)) * .16f * k * (p.seed > .55f ? 1.f : 0.f);
         const bool fan = p.mesh <= LM_FLAGFAN;
-        put(fan && away(p.p) > 30 ? (int)LM_FAN : p.mesh, c, p.was, p.seed, p.size, 1.4f, far);
+        // the far crowd of an open mountain has its own jackets (other maps keep LM_FAN)
+        put(fan && away(p.p) > 30 ? (CO.open ? (int)LM_FARFOLK0 + (int)(p.seed * 2.99f) : (int)LM_FAN) : p.mesh, c, p.was, p.seed, p.size, 1.4f, far);
         p.was = c;
     }
     stage(W, player, speed, now, dt, past, put);
+    if (air) { // camera drones and machines, on open mountains only
+        airFrame(W, *air, sounds, countdown, eye, right, player, speed, now, dt, put);
+        airMachines(W, *air, sounds, eye, right, now, dt, put, puff);
+    }
     // ---- leisure skiers
     for (auto& s : skiers) {
         const float v = 4.2f + 2 * s.seed;
@@ -1298,6 +1359,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
                 puff(at(s.z - .5f - age * v * .5f) + UP * (.15f + .25f * age), .18f + .5f * age, .4f * (1 - age), k * 2.3f);
             }
     }
+    companyFrame(W, *this, player, speed, dt, t, away, seen, put, puff); // the other riders on an open face (Company.h)
     // ---- birds
     auto wing = [](float time, float seed, float often) { // flapping in bursts, gliding between
         return sat(std::sin(time * often + seed * 17) * 2.2f);
@@ -1490,3 +1552,5 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
         }
     }
 }
+
+#include "Company.h" // the other riders on an open face: planned by planLife(), posed in update()

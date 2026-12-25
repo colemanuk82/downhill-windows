@@ -29,15 +29,15 @@ kick 3180.0 20.42 2.0 13 3.4
 kick 2000.0 -454.33 2.0 13 3.4
 kick 1900.0 775.16 2.0 13 3.4
 kick 4350.0 41.57 2.0 13 3.4
-kick 4700.0 -353.82 2.0 13 3.4
+kick 4700.0 -303.82 2.0 13 3.4
 kick 4900.0 419.28 2.0 13 3.4
 kick 5350.0 -101.53 2.0 13 3.4
 kick 5900.0 225.64 2.0 13 3.4
 kick 5700.0 -543.96 2.0 13 3.4
 kick 2640.0 -598.04 4.0 15 9.0
-rail pipe 4722.0 -389.39 0.32 4750.0 -363.11 0.32 0.6
-rail pipe 4752.0 -354.51 0.32 4778.0 -328.89 0.32 0.6
-house 4750.0 -359.1 35 3.0 16.0 2.6
+plane 4750 -440 12 The Lost Plane
+icefall 2730 2880 40 200 The Icefall
+towers 3407 260 44 34 The Great Gate
 drop_at Blue Tongue|265|-30|-7
 drop_at Stride Edge|2600|-440|50
 feature Blue Tongue|1000|-200|150
@@ -68,7 +68,6 @@ cp 1840 -216.7
 cp 1860 -203.4
 cp 1880 -189.5
 cp 1900 -175.2
-wreck 4750 -440.0 35
 credit Mountain shape: Copernicus GLO-30. Every run, cliff and tree is invented.
 credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
 credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

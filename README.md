@@ -75,7 +75,8 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 **Mountains**
 
 - Two open mountains: one with eleven runs that split and join, and one of about twenty minutes where you find your own way down
-- A halfpipe canyon, ice caves, a village street and gorges to jump
+- A halfpipe canyon, ice caves, a village street, gorges to jump and a ship frozen in the ice
+- Other riders, spectators, ski patrol, snowmobiles, helicopters and camera drones on the open mountains, with nets, warnings and run signs
 - Twenty-one more maps, most of them 2.6 to 5.6 km long: six real Swiss mountains from laser scans, six winding runs and two hairpin runs on real ground from Japan to New Zealand, six designed parks, and the original Halden East Face
 - Steep, tilted, rolling runs that open into bowls and close into chutes
 - Clear skies, cloud, snowfall and storms, in daylight, golden hour, dusk or moonlight
@@ -201,11 +202,21 @@ Two mountains with no single way down. Pick **Open mountains** on the main menu,
 | --- | --- |
 | ![Inside a canyon shaped like a halfpipe.](docs/canyon.jpg) | ![Between the houses of a snowed-in village.](docs/village.jpg) |
 
-**The Long Fall** passes from stage to stage through cloud, with your speed, clock and score carried on. You can start again from any camp you have reached. On the way are a crystal chute, a snow arch, a long blue ice cave in a crevasse, and the **Giant's Stride**, a gorge 52 m wide and 46 m deep.
+**The Long Fall** passes from stage to stage through cloud, with your speed, clock and score carried on. You can start again from any camp you have reached. On the way are a crystal chute, a snow arch, a long blue ice cave in a crevasse, and the **Giant's Stride**, a gorge 52 m wide and 46 m deep. Look out for the lost plane, a field of ice towers, the old mine, a frozen waterfall, and a three-masted ship held in the ice that you can ride across.
 
 | ![Dropping into a long chute at sunset.](docs/crystal-chute.jpg) | ![The mouth of a long blue ice cave, seen from above.](docs/crevasse.jpg) |
 | --- | --- |
 | ![The Giant's Stride gorge from the air.](docs/giants-stride.jpg) | ![Forest above a frozen sea at dusk.](docs/glades.jpg) |
+
+**You are not alone up there.** Skiers and boarders ride Larkspur Face with you, and you can bump into them. Spectators stand by the jumps, the gorges, the ship and the finish. Ski patrol keep a rescue sled ready and run a snowmobile, helicopters come and go, and now and then a camera drone follows you for a while.
+
+Crossed poles and rope mark the cliffs, nets line the worst edges, yellow diamonds warn of a jump ahead, and boards at the gorges give the distance. Poles and name boards mark Larkspur's runs in the colours of the map: blue easy, red medium, black hard, orange expert.
+
+| ![Spectators beside a ship held in the ice.](docs/ship.jpg) | ![A frozen waterfall seen from below.](docs/frozen-falls.jpg) |
+| --- | --- |
+| ![Spectators waving flags beside a jump.](docs/crowd.jpg) | ![A rescue helicopter parked on the snow.](docs/helicopter.jpg) |
+| ![A camera drone over the forest.](docs/drone.jpg) | ![The harbour at the foot of The Long Fall, with flags and a crowd.](docs/harbour.jpg) |
+| ![Crossed poles, rope and a cliff warning.](docs/cliff-sign.jpg) | ![A run's name board.](docs/run-sign.jpg) |
 
 Named places and hidden cairns are marked on your map as you find them. Both mountains take their broad shape from satellite height data; every run, cliff, cave and tree is invented.
 

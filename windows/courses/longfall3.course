@@ -12,7 +12,7 @@ sun 7 -27.0
 sunfar 10 -23.0
 light dusk
 river -1515
-treeline -145
+treeline -146
 fog -515
 stage 3 of 3|Sea Woods
 hidden 1
@@ -33,42 +33,58 @@ kick 5500.0 -182.35 1.9 13 3.4
 kick 5750.0 262.04 1.9 13 3.4
 rail log 1900.0 -43.47 0.32 1940.0 -39.21 0.32 0.6
 rail log 3900.0 -13.27 0.32 3936.0 -6.49 0.32 0.6
-rail fence 4480.0 58.90 0.32 4525.0 48.88 0.32 0.6
-rail roof 4610.0 74.06 0.32 4640.0 70.31 0.32 0.6
-rail pipe 6150.0 49.12 0.32 6200.0 61.24 0.32 0.6
 rail rail 1180.0 1123.29 0.32 1240.0 1134.90 0.32 0.6
 rail rail 1250.0 1134.13 0.32 1340.0 1123.41 0.32 0.6
 rail rail 1360.0 1119.21 0.32 1420.0 1111.01 0.32 0.6
 rail box 1660.0 1042.66 0.32 1720.0 1018.84 0.32 0.6
 rail rail 1760.0 1010.12 0.32 1840.0 989.94 0.32 0.6
-house 4520.0 104.9 12 8 6 4.5
-house 4555.0 13.0 -20 6 5 3.8
-house 4600.0 112.5 5 7 6 4.2
-house 4640.0 25.3 30 11 7 5.5
-house 4690.0 85.9 -8 6 5 3.6
-house 4700.0 -21.7 18 7 6 4.0
-house 4750.0 52.7 -28 8 6 4.4
-house 4580.0 -36.4 8 6 8 4.0
-house 4660.0 138.3 -15 7 7 4.2
-house 1500.0 1167.9 0 9 14 6.0
-house 1540.0 1109.9 25 6 8 4.0
-house 1620.0 1152.0 -10 7 10 4.5
-house 6200.0 93.2 14 11.0 46.0 6.0
-house 6214.0 96.0 14 7.0 12.0 10.0
+rail fence 4540.0 4.54 0.32 4556.0 4.01 0.32 0.6
+rail fence 4574.0 -11.15 0.32 4590.0 -11.25 0.32 0.6
+rail fence 4608.0 3.71 0.32 4624.0 4.09 0.32 0.6
+rail fence 4642.0 -10.11 0.32 4658.0 -10.13 0.32 0.6
+rail fence 4676.0 4.92 0.32 4692.0 5.37 0.32 0.6
+rail fence 4710.0 -8.72 0.32 4726.0 -7.96 0.32 0.6
+rail box 6322.0 -24.79 0.32 6362.0 -25.40 0.32 0.6
+rail box 6364.0 -25.42 0.32 6398.0 -27.80 0.32 0.6
+rail fence 6326.0 -32.85 0.32 6356.0 -33.31 0.32 0.6
+rail pipe 6340.0 26.93 0.32 6384.0 26.33 0.32 0.6
+house 4525.0 -14.2 12 6 9 5.1
+house 4535.0 9.3 7 6 8 4.1
+house 4558.0 -16.0 7 7 7 4.6
+house 4568.0 8.9 9 7 9 3.6
+house 4591.0 -16.8 9 6 8 4.1
+house 4601.0 9.2 11 6 7 5.1
+house 4624.0 -15.3 11 7 9 3.6
+house 4634.0 9.1 6 7 8 4.6
+house 4657.0 -15.2 6 6 7 5.1
+house 4667.0 9.9 8 6 9 4.1
+house 4690.0 -15.1 8 7 8 4.6
+house 4700.0 11.3 10 7 7 3.6
+house 4723.0 -12.7 10 6 9 4.1
+house 4733.0 11.8 12 6 8 5.1
+house 6318.0 -44.7 6 7 9 3.8
+house 6346.0 -57.2 -8 6 8 3.4
+house 6376.0 -43.6 3 8 12 4.4
+house 6330.0 43.1 -5 6 7 3.6
+house 6362.0 52.6 10 9 11 4.6
+house 6392.0 40.2 -4 5 6 3.0
+ship 6200 90 14 The Icebound Ship
+mine 1560 660 0 The Old Mine
+frozenfall 3000 380 40 16 Frozen Falls
 feature Black Spruce Drop|2150|190|90
 feature Otter Creek|1300|-520|80
 feature The Stream Pipe|2750|-410|110
-feature The Old Mine|1500|660|110
+feature The Old Mine|1560|660|110
 feature Frozen Falls|3000|380|90
 feature The Empty Hamlet|4640|0|130
 feature Halfway Glades|3400|30|110
 feature The Icebound Ship|6200|90|70
-feature The Frozen Sound|6330|-60|100
+feature The Frozen Sound|6060|-90|130
+feature Sea Woods Harbour|6355|0|60
 secret 1750 700
 secret 3000 -760
 secret 4780 -110
 secret 6050 620
-wreck 6200 90.0 14
 crowd 60
 credit Mountain shape: Copernicus GLO-30. Every run, cliff and tree is invented.
 credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
