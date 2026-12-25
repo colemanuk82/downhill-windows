@@ -3,6 +3,7 @@
 #ifdef _WIN32
 #include "../windows/Compat.h"
 #include <atomic>
+#include "Sponsors.h"
 #include <thread>
 #else
 #include <dispatch/dispatch.h>
@@ -784,6 +785,9 @@ static void (*buildThings)(Mesh&, const World&) = nullptr;
 struct Life;                     // Life.h
 struct Tree;
 static void planLift(World&);
+static void planBuildings(World&); // Buildings.h
+static void clearForBuildings(const World&, std::vector<Tree>&);
+static void buildingColliders(World&);
 static void planLife(World&);
 static void clearLift(const World&, std::vector<Tree>&);
 #include "Rough.h"
@@ -1077,6 +1081,13 @@ struct World {
     };
     std::vector<Mark> marks;
     std::vector<Obst> markSolid;
+    struct Build { // one of the buildings of Buildings.h: its plot, and what it stands on
+        int kind = 0, floors = 1;
+        float x = 0, z = 0, yaw = 0, w = 0, d = 0, side = 0, front = 0, hu = 0, hv = 0, rad = 0, floor = 0, lo = 0, hi = 0;
+        uint seed = 0;
+    };
+    std::vector<Build> builds;
+    int buildTris = 0;
     std::vector<Rail> markRails;
     std::vector<Serac> seracs;
     std::vector<V3> fallTop, fallFoot; // a frozen fall, a metre or so apart: where it comes over, and where it lands
@@ -1871,6 +1882,8 @@ struct World {
         }
         planLift(*this); // no timber under the chairlift
         clearLift(*this, nearT);
+        planBuildings(*this); // the plots, and no timber on them
+        clearForBuildings(*this, nearT), clearForBuildings(*this, rocks);
         // nothing to hit in the way round a patch of bumps (Rough.h)
         for (auto* v : {&nearT, &rocks})
             v->erase(std::remove_if(v->begin(), v->end(),
@@ -1900,6 +1913,7 @@ struct World {
             }
         }
         obst.insert(obst.end(), markSolid.begin(), markSolid.end());
+        buildingColliders(*this);
         const int nb = CO.longRun() ? (int)(zRun() + 185) / 8 : 220;
         bins.assign((size_t)nb, {});
         for (size_t i = 0; i < obst.size(); i++) {
@@ -2010,6 +2024,7 @@ struct World {
             }
         farT.insert(farT.end(), deep.begin(), deep.end());
         clearLift(*this, farT);
+        clearForBuildings(*this, farT);
         std::sort(farT.begin(), farT.end(),
                   [](const Tree& a, const Tree& b) { return a.z < b.z; }); // nearest first when looking down the run
     }
@@ -2655,55 +2670,6 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
                 pole(a, 1.3f, .02f, .8f);
                 cloth(a, a + v3(0, 0, .5f), .95f, 1.25f, 3, 2, M_FLAG, 254.5f / 255.f, .3f);
             }
-    for (auto& h : CO.houses) {
-        const float yw = h.yaw * PI / 180, cx = W.xc(h.z) + h.dx;
-        const V3 r = rightOf(yw), f = headOf(yw);
-        float lo = 1e9f, hi = -1e9f;
-        for (int i = -1; i <= 1; i++)
-            for (int j = -1; j <= 1; j++) {
-                const V3 q = r * (i * h.w * .5f) + f * (j * h.d * .5f);
-                const float g = W.H(cx + q.x, h.z + q.z);
-                lo = mn(lo, g);
-                hi = mx(hi, g);
-            }
-        // on a slope it is dug in at the back, not stood on a block at the front
-        const float mid = CO.open ? lrp(lo, hi, .3f) : W.H(cx, h.z), top = mid + h.h;
-        const V3 c = v3(cx, 0, h.z);
-        const float stone = CO.open ? mn(top - .5f, lo + .8f) : mn(top - .5f, hi + .5f);
-        crate(c + UP * ((lo - .6f + stone) * .5f), r * (h.w * .5f), UP * ((stone - lo + .6f) * .5f), f * (h.d * .5f), M_POLE, .84f);
-        crate(c + UP * ((stone + top) * .5f), r * (h.w * .5f + .12f), UP * ((top - stone) * .5f), f * (h.d * .5f + .12f), M_POLE, .74f);
-        // gable roof, ridge along the depth, with a metre of snow on it
-        const float rise = h.w * .24f, ov = .9f;
-        for (int layer = 0; layer < 2; layer++)
-            for (int s = -1; s <= 1; s += 2) {
-                const V3 eave = c + UP * (top - ov * .48f + layer * .20f) + r * (s * (h.w * .5f + ov)), ridge = c + UP * (top + rise + layer * .22f);
-                const V3 slope = ridge - eave, nrm = norm(cross(f, slope)), n = nrm.y < 0 ? nrm * -1.f : nrm;
-                const float th = layer ? .24f : .09f;
-                crate((eave + ridge) * .5f + n * (layer ? .2f : 0.f), slope * (layer ? .505f : .5f), n * th, f * (h.d * .5f + ov - layer * .06f), layer ? M_SNOW : M_POLE, layer ? 0 : .70f, 1);
-            }
-        for (int s = -1; s <= 1; s += 2) { // the gable triangles, as stacked boards
-            for (int k = 0; k < 5; k++) {
-                const float t = (k + .5f) / 5;
-                crate(c + UP * (top + rise * t) + f * (s * (h.d * .5f)), r * (h.w * .5f * (1 - t)), UP * (rise * .1f), f * .1f, M_POLE, .74f);
-            }
-            const int nw = std::max(1, (int)(h.w / 2.6f));
-            for (int fl = 0; fl < (h.h > 4.6f ? 2 : 1); fl++)
-                for (int i = 0; i < nw; i++) {
-                    const float x = (i + .5f) / nw * h.w - h.w * .5f, y = top - .95f - fl * 2.4f;
-                    if (y < stone + .3f)
-                        continue;
-                    crate(c + UP * y + r * x + f * (s * (h.d * .5f + .13f)), r * .55f, UP * .60f, f * .05f, M_POLE, .70f);
-                    crate(c + UP * y + r * x + f * (s * (h.d * .5f + .17f)), r * .42f, UP * .47f, f * .05f, M_POLE, .94f);
-                }
-            const int ns = std::max(1, (int)(h.d / 3.f));
-            for (int i = 0; i < ns; i++) {
-                const float z = (i + .5f) / ns * h.d - h.d * .5f, y = top - .95f;
-                if (y < stone + .3f)
-                    continue;
-                crate(c + UP * y + f * z + r * (s * (h.w * .5f + .17f)), f * .42f, UP * .47f, r * .05f, M_POLE, .94f);
-            }
-        }
-    }
     Rng Q{5150};
     for (auto& k : KICKS)
         for (int sd = -1; sd <= 1; sd += 2)

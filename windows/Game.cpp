@@ -12,7 +12,10 @@
 //   Downhill --proof-goals DIR  pictures of the goals: lists, snowman, letter, rail, toasts, results, records
 //   Downhill --proof-voice FILE.wav  every line of the announcer in turn over the game's sound, with its length and level
 //   Downhill --proof-options DIR  pictures of every page of the options, at three shapes of screen
+//   Downhill --test-night      the floodlights and flares, the choice of lights and the camera flashes (Night.h)
+//   Downhill --proof-night DIR pictures at dusk, by night and by day
 //   Downhill --proof-life DIR  pictures of the chairlift, animals, people, machines and weather (Life.h)
+//   Downhill --proof-ads DIR   pictures of the sponsors' things on a course, and of the race named on the menu and results (ADS_ONLY picks some)
 //   Downhill --bench         360 live-paced ticks down the course, no window. --bench-hd for 1920x1080, --bench-4k for 3840x2160.
 //   Downhill --hidden-menu     the real window, never shown: the menus walked through by script, ok or FAIL for each screen
 //   Downhill --ride-bench N  ride for N seconds in a window and report presentation times. Add --fullscreen for full screen.
@@ -33,6 +36,7 @@
 #include <shlobj.h>
 #include <cstdarg>
 #include <filesystem>
+#include <set>
 #include <functional>
 #include "Movie.h"
 #include "Gpu.h"
@@ -207,6 +211,9 @@ struct Game {
     int seeRow = 0;
     bool choosing = false;
     bool statPage = false; // the chooser's second page
+    bool piecePage = false; // and its third: the wardrobe, a piece at a time
+    int pieceRow = 0;
+    Pieces pieces, seenPieces; // chosen, and being looked at, which may not be earned
     int statRow = 0;       // 0..NSTAT-1 a stat, NSTAT when they apply
     Stats stats;
     bool statsCareerOnly = false; // ride with them outside the career too, unless asked not to
@@ -232,7 +239,8 @@ struct Game {
     }
     float chooseA = 0, careerA = 0, spun = 0; // and how far round the figure has turned
     float deckTurn = 0;                        // the board on show, counted from face on
-    bool deckShown() const { return choosing && mode == M_TITLE && seeRow == 1 && !statPage; }
+    float sheetLens = 0, sheetUp = .85f;       // pictures only: the figure in the middle, through this lens
+    bool deckShown() const { return choosing && mode == M_TITLE && !statPage && (piecePage ? pieceRow >= PC_STICKER : seeRow == 1); }
     bool front = false; // the front page (Menu.h) rather than the Ride page
     int frontRow = FR_RIDE, openAt = 0;
     bool newPlayer = false;
@@ -248,6 +256,8 @@ struct Game {
     void openChooser() {
         choosing = true;
         statPage = false, statRow = 0;
+        piecePage = false, pieceRow = 0;
+        seenPieces = pieces;
         seeRider = rider, seeBoard = board, seeRow = 0;
         seeJacket = jacket;
         spun = 0;
@@ -262,14 +272,34 @@ struct Game {
             seeBoard = (seeBoard + d + NBOARD) % NBOARD;
             if (boardOpen(tally, seeBoard))
                 board = seeBoard;
-        } else if (seeRider == 0) { // the others wear their own colours
+        } else if (row == 2 && seeRider == 0) { // the others wear their own colours
             seeJacket = (seeJacket + d + NJACKET) % NJACKET;
             if (tally.open(seeJacket))
                 jacket = seeJacket;
         }
     }
-    Suit suitNow(int r) const { // on the chooser the one being looked at is tried on
-        return r ? RIDERS[r].suit : JACKETS[std::clamp(choosing ? seeJacket : jacket, 0, NJACKET - 1)].suit;
+    void lookPiece(int d) { // the wardrobe: one along on its row, taken if it has been earned
+        deckTurn = 0;
+        int& seen = pieceRow == PC_GRAPHIC ? seenPieces.graphic[board] : seenPieces.v[pieceRow];
+        seen = (seen + d + pieceCount(pieceRow)) % pieceCount(pieceRow);
+        if (pieceRow == PC_GRAPHIC)
+            pieces.graphic[board] = seen;
+        else if (pieceOpen(tally, pieceRow, seen))
+            pieces.v[pieceRow] = seen;
+    }
+    // what rider r has on. On the chooser the one being looked at is tried on; the others have kit of their own
+    Worn wornNow(int r) const {
+        const int b = choosing ? seeBoard : board;
+        const Pieces& p = choosing ? seenPieces : pieces;
+        const int j = std::clamp(choosing ? seeJacket : jacket, 0, NJACKET - 1);
+        const Outfit* own = r ? namedOutfit(RIDERS[r].name) : nullptr;
+        Dress d = own ? dressed(*own, RIDERS[r].suit) : dressed(OUTFITS[j], JACKETS[j].suit, p);
+        d.graphic = p.graphic[std::clamp(b, 0, NBOARD - 1)];
+        return pack(d);
+    }
+    static Worn wornBy(const char* name, const Suit& suit) { // a rival, or the ghost
+        const Outfit* o = namedOutfit(name);
+        return pack(dressed(o ? *o : OUTFITS[0], suit));
     }
     int fieldLevel() const { return careerRun ? career.now().level : level; } // a season sets how strong its riders are
     int tock = -1; // checkpoint: the last whole second a tick was sounded for
@@ -636,12 +666,12 @@ struct Game {
                 m.event = "Tour finished. You came " + ordinal(tour.finish());
             } else {
                 const TourStop& t = TOUR[tour.at];
-                m.event = "Event " + std::to_string(tour.at + 1) + " of " + std::to_string(NTOUR) + ":  " + PLAY_NAMES[t.play] + ", " + where(t) + ", " + SNOW_NAMES[t.snow];
+                m.event = "Event " + std::to_string(tour.at + 1) + " of " + std::to_string(NTOUR) + ":  " + eventName(t.play, t.course) + ", " + where(t) + ", " + SNOW_NAMES[t.snow];
             }
             for (int i = 0; i < NTOUR; i++) {
                 Row r;
                 r.place = std::to_string(i + 1);
-                r.name = std::string(PLAY_NAMES[TOUR[i].play]) + ", " + where(TOUR[i]);
+                r.name = eventName(TOUR[i].play, TOUR[i].course) + ", " + where(TOUR[i]);
                 r.value = i < tour.at ? (tour.place[i] ? ordinal(tour.place[i]) : "Ridden") : i == tour.at ? "Next" : "";
                 r.me = i == tour.at;
                 m.tour.push_back(r);
@@ -698,6 +728,8 @@ struct Game {
             if (const std::string on = kitNote(rec.kit); !on.empty())
                 m.bestNote += (m.bestNote.empty() ? "" : ", ") + on;
     }
+    // what an event is called in a list: a race goes by its sponsor's name for it, the rest by their mode
+    static std::string eventName(int play, const std::string& course) { return play == PLAY_RACE ? std::string(raceName(course)) : std::string(PLAY_NAMES[play]); }
     std::string courseName(const std::string& id) const { // as the results screen names it
         for (const Course& c : gCourses)
             if (c.id == id)
@@ -719,7 +751,7 @@ struct Game {
         const Career& c = career;
         v.line[FR_CAREER] = c.over() ? std::string(c.now().name) + " is finished"
                                      : "Season " + std::to_string(c.season + 1) + ", " + c.now().name + ".  Next: event " + std::to_string(c.at + 1) + ", " +
-                                           PLAY_NAMES[c.stop().play] + " at " + courseName(c.stop().course);
+                                           eventName(c.stop().play, c.stop().course) + " at " + courseName(c.stop().course);
         v.line[FR_RIDE] = std::string(PLAY_NAMES[std::clamp(play, 0, NPLAY - 1)]) + ", " + CO.name + ", " + m.snow + ", " + m.hour + ", " + m.weather;
         if (const auto open = openCourses(); !open.empty()) {
             v.open = gCourses[(size_t)open[(size_t)openAt % open.size()]].name;
@@ -741,6 +773,8 @@ struct Game {
         v.ridden = rider, v.strapped = board;
         v.tally = tally;
         v.jacket = seeJacket;
+        v.piecePage = piecePage, v.pieceRow = pieceRow;
+        v.pieces = seenPieces;
         v.statPage = statPage;
         v.statRow = statRow;
         for (int i = 0; i < NSTAT; i++)
@@ -768,7 +802,7 @@ struct Game {
             const CareerStop& e = s.stops[(size_t)i];
             Row r;
             r.place = std::to_string(i + 1);
-            r.name = std::string(PLAY_NAMES[e.play]) + ", " + courseName(e.course) + (e.snow ? std::string(", ") + SNOW_NAMES[e.snow] : "");
+            r.name = eventName(e.play, e.course) + ", " + courseName(e.course) + (e.snow ? std::string(", ") + SNOW_NAMES[e.snow] : "");
             r.value = i < c.at ? (c.place[i] ? ordinal(c.place[i]) : "Ridden") : i == c.at ? "Next" : "";
             r.me = i == c.at;
             v.events.push_back(r);
@@ -798,7 +832,8 @@ struct Game {
         b = Board();
         b.more = true;
         b.next = touring() ? (tour.over() ? "Tour results" : "Next event") : careerRun ? "Career" : "Ride again";
-        b.kicker = std::string(PLAY_NAMES[event]) + ", " + CO.name;
+        b.kicker = eventName(event, CO.id) + ", " + CO.name;
+        b.race = event == PLAY_RACE ? titleSponsor(CO.id) : -1;
         if (careerRun)
             b.kicker = std::string(career.now().name) + ", event " + std::to_string(career.at) + " of " + std::to_string(career.events()) + "   ·   " + b.kicker;
         if (touring())
@@ -1455,7 +1490,8 @@ struct Game {
     }
     void render(Renderer& r, MTLCommandBuffer cb, MTLTexture target, const UIBatch& ui) {
         const int who = choosing ? seeRider : rider;
-        r.suit = suitNow(who);
+        r.worn = wornNow(who);
+        r.suit = r.worn.suit;
         r.board = choosing ? seeBoard : board;
         r.deck = deckShown();
         if (W->life)
@@ -1468,26 +1504,35 @@ struct Game {
                 if (!q.out || q.s.doneT < Field::GONE) // one knocked out turns faint as he leaves, then is gone
                     {
                     const int card = cardOf(q.who); // the knockout's own ten ride the plain board
-                    r.guests.push_back({q.body, PEOPLE[q.who].suit, q.out && q.s.doneT > Field::GONE * .5f, q.who, card < 0 ? 0 : RIDERS[card].board, card < 0 ? 1.f : RIDERS[card].size});
+                    const Worn k = wornBy(PEOPLE[q.who].name, PEOPLE[q.who].suit);
+                    r.guests.push_back({q.body, k.suit, q.out && q.s.doneT > Field::GONE * .5f, q.who, card < 0 ? 0 : RIDERS[card].board, card < 0 ? 1.f : RIDERS[card].size, k});
                 }
             r.puffs = field.puffs;
             r.puffs.insert(r.puffs.end(), burst.begin(), burst.end());
             r.bank = bank();
             Body g;
             if ((event == PLAY_TRIAL || event == PLAY_SLALOM) && sim.phase == RIDE && ghost.at(sim.clock - (1 - alpha) * Sim::DT, g) && len(g.p - body.p) > 1.2f)
-                r.guests.push_back({g, {}, true, NRIVAL});
+            {
+                    const Worn k = wornBy("Ghost", PEOPLE[0].suit);
+                    r.guests.push_back({g, k.suit, true, NRIVAL, 0, 1.f, k});
+                }
             Body shown = body;
             Cam view = photo.on && mode == M_PAUSE ? photo.cam() : cam.out;
             if (choosing && mode == M_TITLE) { // the figure turns in front of a lens brought down the hill to face him
                 shown.yaw += deckShown() ? deckTurn - .42f * std::sin(2 * deckTurn) : spun;
-                const V3 ahead = headOf(sim.cur.yaw), at = shown.p + UP * .85f;
+                // the wardrobe brings the lens in on the piece in hand
+                static const float UPTO[NPIECE] = {1.0f, .55f, 1.36f, 1.36f, .06f, .85f, 1.0f, 1.05f, .85f, .85f},
+                                   WIDE[NPIECE] = {.34f, .36f, .19f, .15f, .23f, .42f, .36f, .34f, .52f, .52f};
+                const bool close = piecePage && !deckShown();
+                const float upTo = sheetLens > 0 ? sheetUp : close ? UPTO[pieceRow] : .85f, wide = sheetLens > 0 ? sheetLens : close ? WIDE[pieceRow] : .52f;
+                const V3 ahead = headOf(sim.cur.yaw), at = shown.p + UP * upTo;
                 view.p = at + ahead * 4.6f + UP * .55f;
                 view.p.y = mx(view.p.y, W->H(view.p.x, view.p.z) + .5f);
                 view.f = norm(at - view.p);
                 view.r = norm(cross(UP, view.f));
                 view.u = cross(view.f, view.r);
-                view.tanH = .52f;
-                view.f = norm(view.f - view.r * .22f); // he stands right of the middle, clear of the lettering
+                view.tanH = wide;
+                view.f = norm(view.f - view.r * (sheetLens > 0 ? 0.f : .22f * wide / .52f)); // he stands right of the middle, clear of the lettering
                 view.r = norm(cross(UP, view.f));
                 view.u = cross(view.f, view.r);
             }
@@ -1699,6 +1744,101 @@ static void place(Sim& s, World& W, float x, float z, float spd, float dir) {
     s.vy = (gx * std::sin(dir) + gz * std::cos(dir)) * spd;
 }
 static Input demoInput(const Sim& s);
+// the sponsors: their names and artwork sound, each mountain's own always the same, and nothing of theirs in anybody's way
+static void advertsTest(const World& W) {
+    bool named = AD_POSTER + NSPONSOR <= NAD;
+    std::set<std::string> races;
+    for (const Sponsor& p : SPONSORS)
+        named &= p.name && *p.name && p.line && *p.line && p.race && *p.race && races.insert(p.race).second;
+    check(named, "sponsors", "%d firms, %zu races, artwork codes to %d of %d", (int)NSPONSOR, races.size(), AD_POSTER + NSPONSOR - 1, (int)NAD);
+    static const char* const OURS[] = {"halden",     "bruson",    "amberwood",   "saasblue",     "moonpipe",   "grindelwald", "skyhook",     "zermatt",      "scrapyard",
+                                       "lantern",    "ladole",    "saasblack",   "gulch",        "larkface",   "longfall",    "longfall2",   "longfall3",    "cedarchute",
+                                       "cedarladder", "chamoisstair", "larchbends", "longnight", "powderbirch", "ravenspines", "schistribs"};
+    int of[NSPONSOR] = {};
+    bool same = true;
+    for (const char* id : OURS)
+        same &= titleSponsor(id) == titleSponsor(id), of[titleSponsor(id)]++;
+    const int least = *std::min_element(of, of + NSPONSOR), most = *std::max_element(of, of + NSPONSOR);
+    same &= titleSponsor("a mountain not yet made") >= 0 && titleSponsor("a mountain not yet made") < NSPONSOR;
+    check(same && least >= 1 && most <= 2, "title sponsors", "%s is %s's; each firm has %d or %d mountains", CO.id.c_str(), SPONSORS[titleSponsor(CO.id)].name, least, most);
+    if (!W.life)
+        return;
+    const Life& L = *W.life;
+    int inWay = 0, twins = 0, count[NSPONSOR] = {};
+    std::vector<const Life::Advert*> run;
+    for (const Life::Advert& a : L.adverts) {
+        count[a.firm]++;
+        if (a.group == AG_RUN)
+            run.push_back(&a);
+        if (a.group == AG_BUILT) // on a ramp's blocks or the pipe's deck: beside what is ridden, never across it
+            continue;
+        for (float k = -1; k <= 1.01f; k += .25f) {
+            const float x = a.p.x + a.half.x * k, z = a.p.z + a.half.z * k;
+            const bool bad = pisteGap(W, x, z) < .25f || inLanding(W, x, z, .5f) || !sceneryClear(W, x, z, .05f) || (CO.open && !standClear(W, x, z, .1f));
+            if (bad) {
+                inWay++;
+                printf("      advert kind %d in the way at x %.1f z %.1f\n", a.kind, x, z);
+                break;
+            }
+        }
+    }
+    std::sort(run.begin(), run.end(), [](const Life::Advert* a, const Life::Advert* b) { return a->p.z < b->p.z; });
+    for (size_t i = 1; i < run.size(); i++)
+        twins += run[i]->firm == run[i - 1]->firm || (run[i]->kind == run[i - 1]->kind && !(run[i]->kind == AV_ROW && run[i]->p.z - run[i - 1]->p.z < 4));
+    check(!inWay, "adverts clear of the run", "%d of %zu in the way", inWay, L.adverts.size());
+    check(!twins, "neighbours differ", "%d of %zu along the run alike", twins, run.size());
+    const int title = titleSponsor(CO.id);
+    bool top = true;
+    for (int i = 0; i < NSPONSOR; i++)
+        top &= count[i] <= count[title];
+    check(top, "the title sponsor is the most seen", "%d of %zu", count[title], L.adverts.size());
+    check((int)L.adverts.size() <= AD_MOST && L.adTris <= AD_TRIS && (CO.wild() || !L.adverts.empty()), "adverts within budget", "%zu of %d, %zu of %zu triangles",
+          L.adverts.size(), AD_MOST, L.adTris, AD_TRIS);
+}
+// The buildings (Buildings.h): each on the ground at every corner, off the piste and the run-out, clear of each other and of the
+// timber, solid, and cheap enough
+static void buildingsTest(const World& W) {
+    printf("      finish at %.0f, ground looked after to %.0f\n", Z_FINISH, W.zRun());
+    if (W.builds.empty() && CO.houses.empty()) {
+        check(false, "buildings", "none found room");
+        return;
+    }
+    int floating = 0, buried = 0, onPiste = 0, crowded = 0, inTrees = 0, soft = 0;
+    std::string list;
+    for (size_t i = 0; i < W.builds.size(); i++) {
+        const World::Build& b = W.builds[i];
+        const V3 r = rightOf(b.yaw), f = headOf(b.yaw);
+        list += (i ? ", " : "") + std::string(BUILD_NAMES[b.kind]) + " " + std::to_string((int)(b.x - W.xc(b.z))) + "/" + std::to_string((int)(b.z - Z_FINISH));
+        for (int a = -5; a <= 5; a++)
+            for (int c = -5; c <= 5; c++) {
+                const float u = b.hu * a / 5, v = b.hv * c / 5, x = b.x + r.x * u + f.x * v, z = b.z + r.z * u + f.z * v, g = W.H(x, z), dx = std::fabs(x - W.xc(z));
+                floating += g < b.lo - .7f; // the plinth goes 0.8 m under the lowest it was stood on
+                buried += g - b.floor > 1.3f;
+                onPiste += z < Z_FINISH + 90 && (dx < W.hw(z) + 4 || dx < penOff(W, mn(z, Z_FINISH + 50)) + 6); // past that, anywhere
+                float d, half;
+                onPiste += CO.open && W.open.run(x, z, d, half) >= 0 && std::fabs(d) < half + 5;
+            }
+        for (size_t j = i + 1; j < W.builds.size(); j++)
+            crowded += std::hypot(W.builds[j].x - b.x, W.builds[j].z - b.z) < b.rad + W.builds[j].rad;
+        for (auto& h : CO.houses)
+            crowded += std::hypot(W.xc(h.z) + h.dx - b.x, h.z - b.z) < b.rad + .5f * std::hypot(h.w, h.d);
+        for (float z = b.z - b.rad; z <= b.z + b.rad; z += 2)
+            crowded += std::fabs(liftX(*W.life, z) - b.x) < b.rad + 3;
+        for (auto* v : {&W.nearT, &W.farT, &W.rocks})
+            for (auto& t : *v)
+                inTrees += std::hypot(t.x - b.x, t.z - b.z) < b.rad + .8f;
+        bool solid = false;
+        for (auto& o : W.obst)
+            solid |= o.kind == 2 && std::hypot(o.x - b.x, o.z - b.z) < b.rad;
+        soft += !solid;
+    }
+    printf("      %zu buildings (%s) and %zu houses of the course's own, %d k triangles, %zu lamps\n", W.builds.size(), list.c_str(), CO.houses.size(), W.buildTris / 1000, W.life->lamps.size());
+    check(!floating && !buried, "buildings stand on the ground", "%d points with air under them, %d buried", floating, buried);
+    check(!onPiste, "no building on the piste or run-out", "%d points too near", onPiste);
+    check(!crowded && !inTrees, "buildings clear of all else", "%d overlaps, %d trees or rocks", crowded, inTrees);
+    check(!soft, "every building is solid", "%d a rider could pass through", soft);
+    check(W.buildTris < 150000, "buildings within budget", "%d triangles", W.buildTris);
+}
 #include "OpenTest.h"
 #include "Saves.h"
 // Any course: can it be ridden, are its gates and jumps where a rider can use them, and does everything come out the same twice?
@@ -1714,6 +1854,7 @@ static int courseTest() {
     const float drop = W.H(W.xc(0), 0) - W.H(W.xc(Z_FINISH), Z_FINISH);
     printf("%s, %s: drop %.0f m over %.0f m, %d gates, %d kickers, %d drops, %zu + %zu trees, %zu rocks\n", CO.name.c_str(), CO.place.c_str(), drop, Z_FINISH, NGATE,
            (int)KICKS.size(), NDROP, W.nearT.size(), W.farT.size(), W.rocks.size());
+    buildingsTest(W);
     float up = 0, steep = 0, cross = 0, worst = 0;
     int n = 0;
     for (float z = 6; z < Z_FINISH; z += 2) {
@@ -1743,6 +1884,7 @@ static int courseTest() {
         }
     }
     check(up < .02f, "all downhill", "steepest %.0f%%", -steep * 100);
+    advertsTest(W);
     if (CO.zigzag) { // a real switchback: hairpins that turn the rider right round
         int pins = 0, leg = 0;
         for (float z = 0; z < Z_FINISH; z += 2) {
@@ -2676,6 +2818,8 @@ static int selfTest() {
     W.plantNear();
     printf("course: drop %.0f m over %.0f m, %d gates, %zu trees, %zu rocks (%.2fs)\n",
            W.H(0, 0) - W.H(W.xc(Z_FINISH), Z_FINISH), Z_FINISH, NGATE, W.nearT.size(), W.rocks.size(), nowS() - t0);
+    advertsTest(W);
+    buildingsTest(W);
     auto fresh = [&](Sim& s) {
         s.reset(&W);
         s.start();
@@ -3117,6 +3261,12 @@ static int selfTest() {
         }
         g.act(A_RESTART);
         check(!g.reel.best && !g.playback.clip && g.reel.ring.empty(), "fresh reel", "new run starts empty");
+    }
+    { // and the buildings round the Halden that is played, twice the length of the one pinned above
+        CO = Course::halden();
+        static World L;
+        L.buildCourse(), L.buildRange(), L.buildSurface(), L.plantNear(), L.plantFar();
+        buildingsTest(L);
     }
     printf("%s\n", gFail ? "FAILED" : "all passed");
     return gFail ? 1 : 0;
@@ -3603,9 +3753,216 @@ static int bench(int dw, int dh) {
     return R.lost.load() ? 1 : 0;
 }
 
+// ================================================================ --proof-ads DIR [--course ID]: the sponsors' things, seen on the course
+static int proofAds(const char* dir) {
+    static World W;
+    static Renderer R;
+    if (!openGpu(false) || !R.init(&W)) {
+        fprintf(stderr, "error: %s\n", R.err.empty() ? gpu.err.c_str() : R.err.c_str());
+        return 1;
+    }
+    const int w = gTier >= 5 ? 960 : 1600, h = w * 9 / 16;
+    R.setTier(gTier >= 0 ? gTier : TIER_FULL);
+    if (!fit(R, w, h, gDlss))
+        return 1;
+    MTLTexture tgt = R.tex2(F_OUT, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    static Game g;
+    static UI ui;
+    ui.where = CO.level + "   ·   " + CO.place;
+    g.boot(&W);
+    g.autoReplay = false;
+    bool ok = true;
+    const std::string only = getenv("ADS_ONLY") ? getenv("ADS_ONLY") : "";
+    auto wanted = [&](const std::string& n) { return only.empty() || only.find(n) != std::string::npos; };
+    auto save = [&](const std::string& name) { ok &= savePNG(tgt, std::string(dir) + "/" + name + ".png"), fprintf(stderr, "%s\n", name.c_str()); };
+    auto shoot = [&](const std::string& name) {
+        g.draw(ui, w, h, -1, -1);
+        MTLCommandBuffer cb = R.queue.commandBuffer();
+        g.render(R, cb, tgt, ui.out);
+        cb.commit();
+        cb.waitUntilCompleted();
+        dlss.endOffline();
+        ok &= !cb.failed();
+        if (!name.empty())
+            save(name);
+    };
+    auto see = [&](const std::string& name, V3 eye, V3 at, float tanH) {
+        if (!wanted(name))
+            return;
+        Cam c = g.cam.out;
+        eye.y = mx(eye.y, W.H(eye.x, eye.z) + 1.2f);
+        c.p = eye;
+        c.f = norm(at - eye);
+        c.r = norm(cross(UP, c.f));
+        c.u = cross(c.f, c.r);
+        c.tanH = tanH;
+        for (int i = 0; i < (CO.open ? 24 : 6); i++) {
+            MTLCommandBuffer cb = R.queue.commandBuffer();
+            R.frame(cb, tgt, g.sim, g.body, c, g.sim.time, g.wall, 1, UIBatch{});
+            cb.commit();
+            cb.waitUntilCompleted();
+            dlss.endOffline();
+            ok &= !cb.failed();
+        }
+        save(name);
+    };
+    const float dt = 1.f / 60, zf = Z_FINISH;
+    Life& L = *W.life;
+    fprintf(stderr, "%d adverts, %d triangles\n", (int)L.adverts.size(), (int)L.adTris);
+    g.play = PLAY_RACE;
+    for (int i = 0; i < 90; i++)
+        g.tick(dt, Input{}), shoot("");
+    if (wanted("menu"))
+        shoot("menu");
+    auto on = [&](float x, float z, float up) { return v3(x, W.H(x, z) + up, z); };
+    g.act(A_START);
+    for (int i = 0; i < 60; i++)
+        g.tick(dt, Input{});
+    shoot(""), shoot("");
+    if (wanted("count"))
+        shoot("count");
+    see("start", on(W.xc(1), 1, 4.2f), on(W.xc(24), 24, 1.2f), .75f);
+    see("startwall", on(W.xc(17), 17, 3), on(W.xc(8), 8, 1.3f), .8f);
+    see("finish", on(W.xc(zf - 26), zf - 26, 4.5f), on(W.xc(zf + 8), zf + 8, 3.5f), .8f);
+    for (auto& a : L.adverts) {
+        fprintf(stderr, "   kind %d group %d firm %d  x %.1f (middle %.1f) z %.1f\n", a.kind, a.group, a.firm, a.p.x, W.xc(a.p.z), a.p.z);
+        if (a.kind == AV_WALL)
+            see("wall", on(a.p.x + (W.xc(a.p.z) - a.p.x) * .7f, a.p.z - 5, 1.9f), a.p + UP * 1.4f, .5f);
+        if (a.kind == AV_ROW && a.group == AG_START)
+            see("startrow", on(W.xc(a.p.z - 6), a.p.z - 6, 2), a.p + UP * .3f, .45f);
+    }
+    const float hutSide = sceneryClear(W, W.xc(1) - (W.hw(1) + 3.6f), 1, 1.6f) ? -1.f : 1.f;
+    see("hut", on(W.xc(1) + hutSide * (W.hw(1) - 1), -4, 2.2f), on(W.xc(1) + hutSide * (W.hw(1) + 3.6f), 1, 1), .4f);
+    see("pen", on(W.xc(zf + 6), zf + 6, 3.2f), on(W.xc(zf + 30) - penOff(W, zf + 30), zf + 30, .4f), .55f);
+    int got[NAV] = {};
+    static const char* const KIND[NAV] = {"wide", "shape", "poster", "aframe", "feather", "cloth", "row", "arch", "wall", "decal"};
+    for (auto& a : L.adverts) {
+        if (a.group != AG_RUN || got[a.kind]++)
+            continue;
+        const float yaw = std::atan((W.xc(a.p.z + 6) - W.xc(a.p.z - 6)) / 12.f), side = a.p.x > W.xc(a.p.z) ? 1.f : -1.f;
+        const V3 back = v3(std::sin(yaw), 0, std::cos(yaw)) * -1.f, in = v3(-std::cos(yaw), 0, std::sin(yaw)) * side;
+        const V3 e = a.p + back * 7.f + in * 3.f;
+        see(std::string("k_") + KIND[a.kind], v3(e.x, W.H(e.x, e.z) + 2.6f, e.z), a.p + UP * 1.2f, .42f);
+    }
+    int shots = 0;
+    for (size_t i = 1; i < KICKS.size() && shots < 2 && !CO.open; i += 3, shots++) {
+        const auto& k = KICKS[i];
+        const V3 lip = W.atLip(k, 0, 0), from = W.atLip(k, -k.L - 5, k.hw * .5f);
+        see("kicker" + std::to_string(shots), from + UP * 3.4f, lip + UP * .2f, .55f);
+        const V3 by = W.atLip(k, -k.L * .6f, k.hw + 6);
+        see("kickerside" + std::to_string(shots), by + UP * 2.2f, W.atLip(k, -1.2f, k.hw + 1.2f) + UP * .4f, .45f);
+    }
+    for (size_t i = 0; i < CO.rails.size(); i++)
+        if (W.rails[i].type == RAIL_BOX) {
+            const auto& r = W.rails[i];
+            const V3 mid = (r.a + r.b) * .5f, side = v3(r.d.z, 0, -r.d.x);
+            see("box", mid + side * 4.f - r.d * 3.f + UP * 1.3f, mid - UP * .25f, .45f);
+            break;
+        }
+    if (!PIPES.empty()) {
+        const float z = PIPES[0].z0 + 30;
+        see("pipe", on(W.xc(z - 14), z - 14, 6), on(W.xc(z + 18) + PIPES[0].lip() + 2, z + 18, 0), .7f);
+    }
+    float hz = -1;
+    for (auto& a : L.adverts)
+        if (CO.open && a.group == AG_RUN && (hz < 0 || a.p.z > hz))
+            hz = a.p.z;
+    if (hz > 0)
+        see("village", on(W.xc(hz - 40), hz - 40, 14), on(W.xc(hz + 10), hz + 10, 1), .7f);
+    if (wanted("results")) {
+        for (int i = 0; i < 60 * 600 && g.sim.phase != DONE; i++)
+            g.tick(dt, autopilot(g.sim, true));
+        for (int i = 0; i < 60 * 8; i++)
+            g.tick(dt, Input{});
+        shoot(""), shoot("results");
+    }
+    if (wanted("career")) {
+        g.act(A_MENU);
+        g.showCareer = true;
+        for (int i = 0; i < 90; i++)
+            g.careerA = 1, g.tick(dt, Input{}), shoot("");
+        shoot(""), shoot("career");
+    }
+    return ok ? 0 : 1;
+}
+
 // ================================================================ the window
 enum { WM_READY = WM_APP + 1, WM_SAVED, WM_RAISED };
 // Every mode and screen as the player sees it, on one mountain.
+// pictures of the buildings (Buildings.h): the way down to them, the whole of them, and each kind close to. VILLAGE_LIGHT: 0 to 3
+// for the hour, VILLAGE_CLOSE: the close ones too
+static int proofVillage(const char* dir) {
+    static World W;
+    static Renderer R;
+    if (const char* l = getenv("VILLAGE_LIGHT"))
+        CO.light = std::clamp(atoi(l), 0, 3);
+    if (!openGpu(false) || !R.init(&W)) {
+        fprintf(stderr, "error: %s\n", R.err.empty() ? gpu.err.c_str() : R.err.c_str());
+        return 1;
+    }
+    const int w = 1600, h = 900;
+    R.setTier(gTier >= 0 ? gTier : TIER_FULL);
+    if (!fit(R, w, h, gDlss))
+        return 1;
+    MTLTexture tgt = R.tex2(F_OUT, w, h, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    static Game g;
+    g.boot(&W);
+    bool ok = true;
+    double wall = 10;
+    Body body = g.sim.cur;
+    Cam cam{};
+    auto ground = [&](float x, float z) { return v3(x, W.H(x, z), z); };
+    const std::string name = CO.id + "_" + std::to_string(CO.light);
+    auto shoot = [&](const std::string& shot, V3 eye, V3 at, float tanH, V3 rider) {
+        eye.y = mx(eye.y, W.H(eye.x, eye.z) + 1.2f);
+        cam.p = eye;
+        cam.f = norm(at - eye);
+        cam.r = norm(cross(UP, cam.f));
+        cam.u = cross(cam.f, cam.r);
+        cam.tanH = tanH;
+        body.p = rider;
+        body.speed = 8;
+        double ms = 0;
+        for (int i = 0; i < (CO.open ? 40 : 8); i++) { // an open mountain's sun map is drawn a little each frame
+            wall += 1.0 / 60;
+            MTLCommandBuffer cb = R.queue.commandBuffer();
+            R.frame(cb, tgt, g.sim, body, cam, g.sim.time, wall, 1, UIBatch{});
+            cb.commit();
+            cb.waitUntilCompleted();
+            dlss.endOffline();
+            ms = cb.seconds() * 1000;
+            ok &= !cb.failed();
+        }
+        ok &= savePNG(tgt, std::string(dir) + "/" + name + "_" + shot + ".png");
+        fprintf(stderr, "%-30s gpu %5.2f ms  %d k triangles\n", (name + "_" + shot).c_str(), ms, R.lastTris / 1000);
+    };
+    V3 mid = ground(W.xc(Z_FINISH + 50), Z_FINISH + 50);
+    for (float back : {230.f, 110.f, 35.f}) { // coming down to it, from where the camera rides
+        const float z = Z_FINISH - back;
+        const V3 me = ground(W.xc(z), z), eye = ground(W.xc(z - 6), z - 6) + UP * 3.4f;
+        shoot("run" + std::to_string((int)back), eye, ground(W.xc(z + 60), z + 60) + UP * 1.f, .62f, me);
+    }
+    shoot("over", ground(W.xc(Z_FINISH - 70), Z_FINISH - 70) + UP * 45, mid + UP * 0.f, .62f, ground(W.xc(20), 20));
+    if (getenv("VILLAGE_CLOSE")) {
+        bool seen[BK_N] = {};
+        for (auto& b : W.builds) {
+            if (seen[b.kind])
+                continue;
+            seen[b.kind] = true;
+            const V3 f = headOf(b.yaw), r = rightOf(b.yaw), c = v3(b.x, b.floor, b.z);
+            const float back = b.rad * 1.35f + 3.5f;
+            shoot(std::string("k") + std::to_string(b.kind), c + f * back + r * (back * .42f) + UP * (1.8f + buildEaves(b) * .35f), c + UP * (buildEaves(b) * .55f), .56f, ground(W.xc(b.z), b.z - 6)); // the rider beside it: the snow is drawn finest round them
+        }
+        for (size_t i = 0; i < CO.houses.size(); i += std::max<size_t>(1, CO.houses.size() / 3)) {
+            const HouseK& q = CO.houses[i];
+            const float yaw = q.yaw * PI / 180, x = W.xc(q.z) + q.dx;
+            const V3 c = ground(x, q.z), off = rightOf(yaw) * (x > W.xc(q.z) ? -11.f : 11.f) - headOf(yaw) * 11.f;
+            shoot("h" + std::to_string((int)i), c + off + UP * 4.5f, c + UP * 2.f, .6f, ground(W.xc(q.z), q.z - 6));
+        }
+    }
+    return ok && !R.lost.load() ? 0 : 1;
+}
+
 // pictures of everything that lives on the course in play (Life.h), each from a camera put beside it
 static int proofLife(const char* dir) {
     static World W;
@@ -3813,6 +4170,7 @@ static int proofLife(const char* dir) {
 }
 
 // An open mountain: the drop-point chooser, a few places on each line down, the pause screen's map, and the way into the cloud
+#include "NightTest.h"
 static int proofOpen(const char* dir) {
     static World W;
     static Renderer R;
@@ -4820,6 +5178,98 @@ static void statsDo(World& W) {
     // flips, rails and landings act through one number each, read where the sim uses it
     check(fresh(4, 1).kit.flip > 1 && fresh(5, 1).kit.rail < 1 && fresh(6, 1).kit.land > 0, "flips, balance, landing", "in the kit");
 }
+static void wardrobeTest(World& W) {
+    // the rail and the outfits: every id a real one
+    bool fine = true;
+    for (const TopItem& t : TOPS)
+        fine &= t.style >= 0 && t.style < NTOP && t.pat >= 0 && t.pat < NPAT && t.need >= J_FREE && t.need <= J_STARS;
+    for (const LegItem& t : LEGS)
+        fine &= t.style >= 0 && t.style < NLEGS && t.pat >= 0 && t.pat < NPAT;
+    for (const HeadItem& t : HEADS)
+        fine &= t.style >= 0 && t.style < NHEAD;
+    for (const BootItem& t : BOOTITEMS)
+        fine &= t.style >= 0 && t.style < NBOOTCUT;
+    for (const GloveItem& t : GLOVES)
+        fine &= t.style >= 0 && t.style < NGLOVE;
+    for (const BagItem& t : BAGS)
+        fine &= t.style >= 0 && t.style < NBAGCUT;
+    check(fine && NTOPS < 63 && NSPONSOR < 31, "every piece is a real one", "%d tops, %d trousers, %d for the head", NTOPS, NLEGITEMS, NHEADS);
+    auto real = [](const Outfit& o) {
+        return o.top >= 0 && o.top < NTOP && o.pat >= 0 && o.pat < NPAT && o.legs >= 0 && o.legs < NLEGS && o.legPat >= 0 && o.legPat < NPAT && o.head >= 0 && o.head < NHEAD &&
+               o.goggle >= 0 && o.goggle < NGOGGLE && o.boots >= 0 && o.boots < NBOOTS && o.gloves >= 0 && o.gloves < NGLOVES && o.bag >= 0 && o.bag < NBAGS &&
+               o.sponsor >= -1 && o.sponsor < NSPONSOR && o.sticker >= -1 && o.sticker < NSPONSOR;
+    };
+    int good = 0;
+    for (const Outfit& o : OUTFITS)
+        good += real(o);
+    check(good == NJACKET && NJACKET >= 16, "every ready-made outfit uses real ids", "%d of %d", good, NJACKET);
+    bool all = true, own = true;
+    for (int i = 0; i < NPEOPLE; i++) {
+        const Outfit* o = namedOutfit(PEOPLE[i].name);
+        all &= o && real(*o) && o->sponsor >= 0;
+    }
+    for (int i = 1; i < NRIDER; i++)
+        all &= namedOutfit(RIDERS[i].name) != nullptr;
+    for (int i = 0; i < NNAMED; i++)
+        for (int j = i + 1; j < NNAMED; j++)
+            own &= std::memcmp(&NAMED[i].o, &NAMED[j].o, sizeof(Outfit)) != 0;
+    check(all && own && namedOutfit("Ghost"), "everyone else has a kit of their own, and a sponsor", "%d of them", NNAMED);
+    // the settings file
+    std::map<std::string, int> ints;
+    const ReadInt read = [&](const std::string& k, int d) { auto i = ints.find(k); return i == ints.end() ? d : i->second; };
+    const WriteInt write = [&](const std::string& k, int v) { ints[k] = v; };
+    Pieces old;
+    old.load(read);
+    bool none = true;
+    for (int v : old.v)
+        none &= v == 0;
+    for (int v : old.graphic)
+        none &= v == 0;
+    const Dress plain = dressed(OUTFITS[0], JACKETS[0].suit, old);
+    check(none && plain.goldBase && plain.suit.jacket.x == ORANGE_SUIT.jacket.x && plain.bag == BAG_PACK && plain.head == HEAD_HELMET, "an old file rides in the orange it always did", "%d pieces", (int)none);
+    Pieces mine, back;
+    for (int p = 0; p < PC_GRAPHIC; p++)
+        mine.v[p] = pieceCount(p) - 1 - (p & 1);
+    for (int b = 0; b < NBOARD; b++)
+        mine.graphic[b] = b % NGRAPHIC;
+    mine.save(write);
+    back.load(read);
+    check(!std::memcmp(&mine, &back, sizeof mine), "what is worn survives the file", "%zu entries", ints.size());
+    ints["wearTop"] = 999, ints["wearBag"] = -3, ints["graphic2"] = 40;
+    back.load(read);
+    check(!back.v[PC_TOP] && !back.v[PC_BAG] && !back.graphic[2], "nonsense in the file is the outfit's own", "%d", back.v[PC_TOP]);
+    Tally none_, rich;
+    rich.golds = 20, rich.silvers = 20, rich.snowmen = 40, rich.goals = 60, rich.seasons = 3, rich.lessons = 13;
+    int free_ = 0, earned = 0, shut = 0;
+    for (int p = 0; p < NPIECE; p++)
+        for (int v = 0; v < pieceCount(p); v++)
+            free_ += pieceOpen(none_, p, v), earned += !pieceOpen(none_, p, v), shut += !pieceOpen(rich, p, v);
+    check(free_ > 100 && earned >= 5 && !shut, "most pieces are free, a few are earned", "%d free, %d to earn", free_, earned);
+    // packed for the GPU: whole numbers a float holds exactly
+    const Dress d = dressed(OUTFITS[3], JACKETS[3].suit, mine);
+    const Worn k = pack(d);
+    const uint32_t a = (uint32_t)k.wear[0].w, b = (uint32_t)k.wear[1].w;
+    check((int)(a & 7) == d.top && (int)((a >> 16) & 7) == d.bag && (int)((a >> 19) & 3) == d.boot && (int)(b & 31) - 1 == d.sponsor && (uint32_t)k.wear[0].x == d.topSecond && k.wear[3].w == 1,
+          "the codes come out as they went in", "%u %u", a, b);
+    // the figure stays inside what the GPU can list, whatever is put on, and the forehead's lamp has room
+    Sim s;
+    s.reset(&W);
+    const size_t room = 32 * RIDER_WORDS;
+    size_t most = 0, least = 1000;
+    bool finite = true;
+    for (int top = 0; top < NTOP; top++)
+        for (int legs = 0; legs < NLEGS; legs++)
+            for (int head = 0; head < NHEAD; head++)
+                for (int bag = 0; bag < NBAGCUT; bag++) {
+                    Rig rig;
+                    rig.cut = {top, legs, head, bag};
+                    buildRider(s.cur, 0, rig);
+                    most = std::max(most, rig.P.size()), least = std::min(least, rig.P.size());
+                    for (const Prim& p : rig.P)
+                        finite &= std::isfinite(p.o.x + p.o.y + p.o.z + p.e.w) && std::isfinite(p.X.x + p.Y.y + p.Z.z);
+                }
+    check(finite && most + 2 <= room, "every mix of pieces fits", "%zu to %zu shapes of %zu", least, most, room);
+}
 // one rider alone on this mountain, on a given kit
 static Sim kitRide(World& W, int play, const Kit& kit, bool flips = false) {
     Sim s;
@@ -4949,6 +5399,7 @@ static int kitTest() {
         if (!d) {
             boardsDo(*W);
             statsDo(*W);
+            wardrobeTest(*W);
             SNOWDAY = DAYS[d].snow;
             const Sim a = kitRide(*W, PLAY_SCORE, Kit()), b = kitRide(*W, PLAY_SCORE, makeKit(0, 0));
             check(a.score == b.score && a.clock == b.clock && a.maxSpeed == b.maxSpeed, "the neutral kit rides the same", "%ld, %.3f s", b.score, b.clock);
@@ -5796,6 +6247,116 @@ static int lettersTest(const std::string& only) {
 }
 
 // ================================================================ --proof-kit: pictures of the chooser, the stats and the career
+// the wardrobe on its own (OUTFIT_ONLY=1 takes only these): every outfit front and back, everyone else's kit, the boards, and some riding
+static bool proofOutfits(const char* dir, Renderer& R, World& W, Game& g, UI& ui) {
+    bool ok = true;
+    const float dt = 1.f / 60;
+    const UIBatch bare{};
+    auto shot = [&](MTLTexture tgt, const std::string& name, const UIBatch& over) {
+        for (int i = 0; i < 2; i++) { // twice: the first only tells the second what moved
+            MTLCommandBuffer cb = R.queue.commandBuffer();
+            g.render(R, cb, tgt, over);
+            cb.commit();
+            cb.waitUntilCompleted();
+            ok &= !cb.failed();
+        }
+        ok &= savePNG(tgt, std::string(dir) + "/" + name + ".png");
+        fprintf(stderr, "%s\n", name.c_str());
+    };
+    auto still = [&] {
+        g.menuHome();
+        for (int i = 0; i < 90; i++)
+            g.tick(dt, Input());
+        g.titleA = 1;
+        g.hudA = g.pauseA = g.resA = g.optA = g.chooseA = g.careerA = 0;
+        g.modeT = 3, g.open = 1;
+        g.front = false;
+    };
+    g.career = Career(), g.careerRun = false, g.event = PLAY_SCORE, g.play = PLAY_RACE;
+    g.tally.golds = 30, g.tally.silvers = 20, g.tally.snowmen = 40, g.tally.goals = 60, g.tally.seasons = 3, g.tally.lessons = 13, g.tally.stars = g.tally.mountains = 12;
+    if (!fit(R, 420, 600, 0))
+        return false;
+    MTLTexture tile = R.tex2(F_OUT, 420, 600, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    still();
+    g.openChooser();
+    g.sheetLens = .185f, g.sheetUp = .90f;
+    const float FRONT = -.55f, BACK = FRONT + PI;
+    for (int j = 0; j < NJACKET; j++)
+        for (int back = 0; back < 2; back++) {
+            g.seeJacket = j, g.seeRider = 0, g.spun = back ? BACK : FRONT;
+            shot(tile, "outfit_" + std::to_string(10 + j) + (back ? "b" : "f"), bare);
+        }
+    for (int r = 1; r < NRIDER; r++) {
+        g.seeRider = r, g.spun = FRONT;
+        shot(tile, "rider_" + std::to_string(r) + "f", bare);
+    }
+    g.seeRider = 0, g.seeJacket = 3;
+    static const char* const PART[4] = {"head", "chest", "legs", "boots"};
+    static const float UP_[4] = {1.36f, 1.05f, .60f, .24f}, LENS[4] = {.075f, .12f, .14f, .09f};
+    for (int k = 0; k < 4; k++)
+        for (int j : {3, 8, 13}) {
+            g.seeJacket = j, g.spun = FRONT + .35f;
+            g.sheetUp = UP_[k], g.sheetLens = LENS[k];
+            shot(tile, std::string("close_") + PART[k] + std::to_string(10 + j), bare);
+        }
+    g.sheetUp = .90f, g.sheetLens = .185f, g.seeJacket = 0;
+    for (int i = 0; i < 12; i++) { // pieces over the orange
+        g.seenPieces = Pieces();
+        g.seenPieces.v[PC_TOP] = 1 + i * 17 % NTOPS;
+        g.seenPieces.v[PC_LEGS] = 1 + i * 7 % NLEGITEMS;
+        g.seenPieces.v[PC_HEAD] = 1 + i % NHEADS;
+        g.seenPieces.v[PC_BAG] = 1 + i % NBAGS;
+        g.seenPieces.v[PC_GOGGLES] = 1 + i % NGOGGLE;
+        g.seenPieces.v[PC_GLOVES] = 1 + i % NGLOVES;
+        g.seenPieces.v[PC_BOOTS] = 1 + i % NBOOTS;
+        g.seenPieces.v[PC_SPONSOR] = 2 + i;
+        g.spun = i % 3 == 2 ? BACK - .4f : FRONT + .3f;
+        shot(tile, "mix_" + std::to_string(10 + i), bare);
+    }
+    g.seenPieces = Pieces();
+    for (int b = 0; b < NBOARD; b++) // the boards: top and base, each graphic in turn
+        for (int side = 0; side < 2; side++) {
+            g.seeRow = 1, g.seeBoard = b, g.sheetLens = .24f, g.sheetUp = 1.02f;
+            g.seenPieces.graphic[b] = b % NGRAPHIC;
+            g.seenPieces.v[PC_STICKER] = 2 + b * 2;
+            g.deckTurn = side ? PI : 0;
+            shot(tile, "deck_" + std::to_string(b) + (side ? "b" : "a"), bare);
+        }
+    g.seeRow = 0, g.sheetLens = 0, g.sheetUp = .85f, g.deckTurn = 0;
+    // the screens as they are
+    if (!fit(R, 1600, 900, 0))
+        return false;
+    MTLTexture wide = R.tex2(F_OUT, 1600, 900, false, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+    auto screen = [&](const std::string& name) {
+        g.draw(ui, 1600, 900, -1, -1);
+        shot(wide, name, ui.out);
+    };
+    still();
+    g.openChooser();
+    g.chooseA = 1, g.seeRow = 3, g.spun = FRONT + .3f;
+    screen("screen_chooser");
+    g.piecePage = true;
+    for (int row : {(int)PC_TOP, (int)PC_HEAD, (int)PC_BOOTS, (int)PC_STICKER}) {
+        g.pieceRow = row;
+        g.seenPieces.v[row] = row == PC_HEAD ? NHEADS : 3;
+        g.deckTurn = row == PC_STICKER ? PI : 0;
+        screen("screen_piece" + std::to_string(row));
+    }
+    g.piecePage = false, g.seenPieces = g.pieces = Pieces();
+    // riding, with the rivals about
+    for (int j : {0, 2, 9}) {
+        still();
+        g.jacket = j;
+        g.careerRun = true, g.event = PLAY_RACE;
+        g.go(true);
+        for (int i = 0; i < 60 * (j == 0 ? 5 : j == 2 ? 14 : 27); i++)
+            g.tick(dt, autopilot(g.sim, true, .5f));
+        g.hudA = 0, g.titleA = 0;
+        screen("ride_" + std::to_string(j));
+    }
+    g.jacket = 0;
+    return ok;
+}
 static int proofKit(const char* dir) {
     static World W;
     static Renderer R;
@@ -5818,6 +6379,11 @@ static int proofKit(const char* dir) {
     const float dt = 1.f / 60;
     for (int i = 0; i < 90; i++)
         g.tick(dt, Input());
+    if (const char* only = std::getenv("OUTFIT_ONLY"); only && *only == '1') {
+        const bool fine = proofOutfits(dir, R, W, g, ui);
+        printf(fine ? "outfit pictures written\n" : "a picture failed\n");
+        return fine ? 0 : 1;
+    }
     const struct { int w, h; const char* tag; } SIZES[] = {{1600, 900, "16x9"}, {1200, 900, "4x3"}};
     for (auto& z : SIZES) {
         if (!fit(R, z.w, z.h, 0))
@@ -6382,6 +6948,10 @@ struct App {
             const int bd = std::clamp(read(L"board", 0), 0, NBOARD - 1);
             g.board = boardOpen(g.tally, bd) ? bd : 0;
             g.setRider(std::clamp(read(L"rider", 0), 0, NRIDER - 1));
+            g.pieces.load(readInt());
+            for (int p = 0; p < PC_GRAPHIC; p++)
+                if (!pieceOpen(g.tally, p, g.pieces.v[p]))
+                    g.pieces.v[p] = 0;
         }
         g.deep = true;
         g.muted = read(L"muted", 0) || gRideSeconds || gWalk;
@@ -6464,6 +7034,10 @@ struct App {
         write(L"rider", g.rider);
         write(L"board", g.board);
         write(L"jacket", g.jacket);
+    }
+    void changePiece(int d) {
+        g.lookPiece(d);
+        g.pieces.save(writeInt());
     }
     void changeSeason(int d) { // only between seasons: nothing half ridden is thrown away
         const Career& c = g.career;
@@ -6617,6 +7191,7 @@ struct App {
         r.shutter = opt.blur / 50.f;
         r.contrast = opt.contrast;
         r.calm = opt.calm;
+        r.torch = opt.torch;
         pad.dead = opt.deadZone / 100.f;
         pad.sens = opt.stickSens / 100.f;
         pad.swapped = opt.swapTriggers;
@@ -6650,6 +7225,8 @@ struct App {
             setGeneration(opt.frameGen);
         if (opt.dlss != was.dlss)
             setUpscaling(opt.dlss);
+        if (opt.torch != was.torch)
+            r.torchOwn = -1;
         if (opt.sound == (int)g.muted) {
             g.muted = !opt.sound;
             write(L"muted", g.muted);
@@ -7671,6 +8248,17 @@ struct App {
         to("board row", key(VK_DOWN), [this] { return g.seeRow == 1; });
         to("jacket row", key(VK_DOWN), [this] { return g.seeRow == 2; });
         to("jacket turned", [this] { before = g.seeJacket, tapKey(VK_RIGHT); }, [this] { return g.seeRider != 0 || g.seeJacket != before; });
+        // the wardrobe, by keys and by the pad
+        to("wardrobe row", key(VK_DOWN), [this] { return g.seeRow == 3; });
+        to("wardrobe", key(VK_RETURN), [this] { return g.piecePage; });
+        to("wardrobe: a top chosen", [this] { before = g.seenPieces.v[PC_TOP], tapKey(VK_RIGHT); }, [this] { return g.seenPieces.v[PC_TOP] != before && g.pieces.v[PC_TOP] == g.seenPieces.v[PC_TOP]; });
+        to("wardrobe: next row", key(VK_DOWN), [this] { return g.pieceRow == PC_LEGS; });
+        to("wardrobe: back to the chooser", key(VK_ESCAPE), [this] { return g.choosing && !g.piecePage; });
+        to("wardrobe by the pad", button(PadReport::Watch), [this] { return g.piecePage; });
+        to("wardrobe: changed by the pad", [this] { before = g.seenPieces.v[PC_LEGS], tapPad(PadReport::Left); }, [this] { return g.seenPieces.v[PC_LEGS] != before; });
+        to("wardrobe: all as the outfit", button(PadReport::Watch), [this] { return g.pieces.v[PC_TOP] == 0 && g.pieces.v[PC_LEGS] == 0; });
+        to("wardrobe: back by the pad", button(PadReport::Back), [this] { return g.choosing && !g.piecePage; });
+        to("jacket row again", key(VK_UP), [this] { return g.seeRow == 2; });
         to("board row again", key(VK_UP), [this] { return g.seeRow == 1; });
         to("board changed", [this] { before = g.seeBoard, tapKey(VK_RIGHT); }, [this] { return g.seeBoard != before; });
         to("rider row", button(PadReport::Up), [this] { return g.seeRow == 0; });
@@ -8075,7 +8663,7 @@ struct App {
             return;
         }
         if (a == A_STATS || a == A_RESPEC || a == A_STAT_WHEN || (a >= A_STAT_MORE && a < A_STAT_LESS + 8)) {
-            if (!g.choosing || g.mode != M_TITLE)
+            if (!g.choosing || g.mode != M_TITLE || g.piecePage)
                 return;
             if (a == A_STATS) { // the points are the chosen rider's, not one only being looked at
                 g.statPage = !g.statPage;
@@ -8086,6 +8674,23 @@ struct App {
                 write(L"statsCareerOnly", g.statsCareerOnly = !g.statsCareerOnly);
             else
                 g.stats.add(g.rider, (a - A_STAT_MORE) % NSTAT, a < A_STAT_LESS ? 1 : -1);
+            return;
+        }
+        if (a == A_PIECES || a == A_PIECE_RESET || (a >= A_PIECE_MORE && a < A_PIECE_LESS + NPIECE)) {
+            if (!g.choosing || g.mode != M_TITLE || g.statPage)
+                return;
+            if (a == A_PIECES) { // dressing the chosen rider, not one only being looked at
+                g.piecePage = !g.piecePage;
+                g.deckTurn = 0;
+                g.seeRider = g.rider, g.seeBoard = g.board, g.seeJacket = g.jacket;
+                g.seenPieces = g.pieces;
+            } else if (a == A_PIECE_RESET) {
+                g.pieces = g.seenPieces = Pieces();
+                g.pieces.save(writeInt());
+            } else {
+                g.pieceRow = (a - A_PIECE_MORE) % 16;
+                changePiece(a < A_PIECE_LESS ? 1 : -1);
+            }
             return;
         }
         if (a >= A_RIDER_PREV && a <= A_WEAR_NEXT) {
@@ -8150,6 +8755,8 @@ struct App {
             }
             return;
         }
+        if (a == A_TORCH)
+            return flipTorch();
         if (a == A_PHOTO)
             return startPhoto();
         if (a == A_SPECIALS) {
@@ -8231,6 +8838,15 @@ struct App {
             pad.reset(pads.last);
         if (m != g.muted)
             write(L"muted", g.muted);
+    }
+    // The player's head torch, on the run only. It stays as pressed for as long as he keeps riding, restarts and the next
+    // ride from the results included. The menu, or a new choice in the options, hands it back to the option
+    void flipTorch() {
+        if (g.mode != M_RIDE || g.photo.on || g.options)
+            return;
+        r.torchOwn = torchFlip(r.torchOwn, opt.torch, nightHour());
+        audio.ui(SnowAudio::UI_MOVE);
+        g.tell(r.torchOwn ? "Head torch on" : "Head torch off", "");
     }
     void cycleHud() { // full, minimal, off
         opt.hudParts = (opt.hudParts + 1) % 3;
@@ -8318,8 +8934,22 @@ struct App {
                 statStep(vk != VK_LEFT);
             return;
         }
+        if (g.mode == M_TITLE && g.choosing && g.piecePage) {
+            ui.pad = nullptr;
+            if (vk == VK_ESCAPE || vk == VK_BACK || vk == VK_RETURN || vk == 'C')
+                perform(A_PIECES);
+            else if (vk == VK_UP || vk == VK_DOWN)
+                g.pieceRow = (g.pieceRow + (vk == VK_DOWN ? 1 : NPIECE - 1)) % NPIECE, g.deckTurn = 0;
+            else if (vk == VK_LEFT || vk == VK_RIGHT)
+                changePiece(vk == VK_RIGHT ? 1 : -1);
+            else if (vk == VK_DELETE)
+                perform(A_PIECE_RESET);
+            return;
+        }
         if (g.mode == M_TITLE && (g.choosing || g.showCareer)) {
             ui.pad = nullptr;
+            if (vk == 'C' && g.choosing || g.choosing && g.seeRow == 3 && (vk == VK_RETURN || vk == VK_SPACE || vk == VK_LEFT || vk == VK_RIGHT))
+                return perform(A_PIECES);
             if (vk == 'S' && g.choosing)
                 return perform(A_STATS);
             if (vk == VK_ESCAPE || vk == VK_BACK)
@@ -8327,7 +8957,7 @@ struct App {
             else if (vk == VK_RETURN || vk == VK_SPACE)
                 perform(g.choosing ? A_KIT : A_CAREER_GO);
             else if (g.choosing && (vk == VK_UP || vk == VK_DOWN))
-                g.seeRow = std::clamp(g.seeRow + (vk == VK_DOWN ? 1 : -1), 0, 2);
+                g.seeRow = std::clamp(g.seeRow + (vk == VK_DOWN ? 1 : -1), 0, 3);
             else if (vk == VK_LEFT || vk == VK_RIGHT) {
                 if (g.choosing)
                     changeLook(g.seeRow, vk == VK_RIGHT ? 1 : -1);
@@ -8385,6 +9015,7 @@ struct App {
         case B_RETURN: return perform(A_RETURN);
         case B_RESTART: return perform(A_RESTART);
         case B_HUD: return cycleHud();
+        case B_TORCH: return perform(A_TORCH);
         case B_PHOTO: return startPhoto();
         case B_TRACK: opt.nextTrack = true; return;
         }
@@ -8575,6 +9206,8 @@ struct App {
         ticks++;
         const Pads::Change pc = gHidden ? Pads::Change() : pads.poll(t);
         padChanged(pc);
+        if (g.mode == M_TITLE)
+            r.torchOwn = -1; // off the hill: the option has the say again
         if (pads.slot >= 0)
             padSampled();
         // A tap that came and went between two ticks still counts, and steers for at least 75 ms. With both ways held, the later key wins.
@@ -8634,7 +9267,20 @@ struct App {
             if (padLive()) {
                 const bool left = pad.taps & PadReport::Left, right = pad.taps & PadReport::Right;
                 const bool up = pad.taps & (PadReport::Up | PadReport::NavUp), dn = pad.taps & (PadReport::Down | PadReport::NavDown);
-                if (g.choosing && (g.statPage || (pad.taps & PadReport::Save))) {
+                if (g.choosing && g.piecePage) {
+                    if (pad.taps & (PadReport::Back | PadReport::Jump))
+                        perform(A_PIECES);
+                    else if (pad.taps & PadReport::Menu)
+                        perform(A_KIT);
+                    else if (pad.taps & PadReport::Watch)
+                        perform(A_PIECE_RESET);
+                    else if (up || dn)
+                        g.pieceRow = (g.pieceRow + (dn ? 1 : NPIECE - 1)) % NPIECE, g.deckTurn = 0;
+                    else if (left || right)
+                        changePiece(right ? 1 : -1);
+                } else if (g.choosing && ((pad.taps & PadReport::Watch) || (g.seeRow == 3 && (left || right || (pad.taps & PadReport::Jump))))) {
+                    perform(A_PIECES);
+                } else if (g.choosing && (g.statPage || (pad.taps & PadReport::Save))) {
                     if (pad.taps & (PadReport::Save | PadReport::Back))
                         perform(A_STATS);
                     else if (pad.taps & PadReport::Menu)
@@ -8650,7 +9296,7 @@ struct App {
                 else if (pad.taps & PadReport::Jump)
                     perform(g.choosing ? A_KIT : A_CAREER_GO);
                 else if (g.choosing && (pad.taps & (PadReport::Up | PadReport::NavUp | PadReport::Down | PadReport::NavDown)))
-                    g.seeRow = std::clamp(g.seeRow + (dn ? 1 : -1), 0, 2);
+                    g.seeRow = std::clamp(g.seeRow + (dn ? 1 : -1), 0, 3);
                 else if (left || right) {
                     if (g.choosing)
                         changeLook(g.seeRow, right ? 1 : -1);
@@ -9484,7 +10130,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     }
     listCourses();
-    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--proof-goals" || s == "--proof-open" || s == "--test-modes" || s == "--test-options" || s == "--test-kit" || s == "--test-lessons" || s == "--test-bots" || s == "--test-letters" || s == "--proof-life" || s == "--proof-tricks" || s == "--proof-options" || s == "--proof-kit" || s == "--proof-voice" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
+    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--proof-village" || s == "--test-night" || s == "--proof-night" || s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--proof-goals" || s == "--proof-open" || s == "--test-modes" || s == "--test-options" || s == "--test-kit" || s == "--test-lessons" || s == "--test-bots" || s == "--test-letters" || s == "--proof-life" || s == "--proof-ads" || s == "--proof-tricks" || s == "--proof-options" || s == "--proof-kit" || s == "--proof-voice" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
     if (offline && !gCourse.empty() && (findCourse(gCourse) < 0 || !pickCourse(findCourse(gCourse)))) {
         fprintf(stderr, "No course called %s\n", gCourse.c_str());
         return 2;
@@ -9512,6 +10158,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = optionsTest();
         else if (s == "--test-kit")
             code = kitTest();
+        else if (s == "--test-night")
+            code = nightTest();
+        else if (s == "--proof-night" && i + 1 < argc)
+            code = proofNight(argv[i + 1].c_str());
         else if (s == "--test-bots")
             code = botsTest();
         else if (s == "--test-letters")
@@ -9522,6 +10172,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = proofVoice(argv[i + 1].c_str());
         else if (s == "--proof-options" && i + 1 < argc)
             code = proofOptions(argv[i + 1].c_str());
+        else if (s == "--proof-village" && i + 1 < argc)
+            code = proofVillage(argv[i + 1].c_str());
         else if (s == "--proof-kit" && i + 1 < argc)
             code = proofKit(argv[i + 1].c_str());
         else if (s == "--proof-modes" && i + 1 < argc)
@@ -9530,6 +10182,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = proofGoals(argv[i + 1].c_str());
         else if (s == "--proof-open" && i + 1 < argc)
             code = proofOpen(argv[i + 1].c_str());
+        else if (s == "--proof-ads" && i + 1 < argc)
+            code = proofAds(argv[i + 1].c_str());
         else if (s == "--proof-life" && i + 1 < argc)
             code = proofLife(argv[i + 1].c_str());
         else if (s == "--highlight" && i + 1 < argc)

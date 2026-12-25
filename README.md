@@ -80,6 +80,8 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 - Twenty-one more maps, most of them 2.6 to 5.6 km long: six real Swiss mountains from laser scans, six winding runs and two hairpin runs on real ground from Japan to New Zealand, six designed parks, and the original Halden East Face
 - Steep, tilted, rolling runs that open into bowls and close into chutes
 - Clear skies, cloud, snowfall and storms, in daylight, golden hour, dusk or moonlight
+- Night riding under floodlights and by head torch, with fireworks, coloured smoke and camera flashes (Windows)
+- Sixteen joke sponsors on boards, ramps, clothes and race names, and cabins, taverns, huts and hotels at the foot of the runs (Windows)
 - A chairlift with riders, hares, foxes, chamois and ibex, birds, skiers, spectators, groomers, snow guns, paragliders, a balloon and a helicopter
 - Ten goals to a mountain, kept from run to run: snowmen to smash, rails, kickers, race places and a hidden thing
 - A [method for building your own](TRACKS.md) from public scans
@@ -94,7 +96,8 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 - NVIDIA DLSS and Frame Generation
 - Xbox and PlayStation controllers, with their own button prompts, and a right stick that looks around
-- Records for every mountain, lifetime totals and eighteen jackets, twelve of them earned
+- Records for every mountain and lifetime totals
+- Eighteen outfits, twelve of them earned, and every piece can be changed: tops, trousers, helmets and beanies, goggles, boots, gloves, bags, stickers and board graphics (Windows)
 - Replays saved as video, and a photo mode
 - Options for display, sound, riding help, controls and accessibility. Every key can be changed
 
@@ -290,6 +293,23 @@ Six designed maps, set in the same scanned mountains, with rails, boxes, logs, b
 | ![A backflip in low golden sun.](docs/amberwood.jpg) | ![A grab over the park, among the trees.](docs/scrapyard.jpg) |
 | ![Carving the wall of the pipe by moonlight.](docs/moonpipe.jpg) | ![Big air above a rocky face.](docs/skyhook.jpg) |
 
+## Night, sponsors and the village
+
+At dusk and by night the starts, finishes, jumps and villages are floodlit, with dark stretches between. Your head torch comes on by itself: **D-pad right** or **L** turns it on and off, and Options sets how it starts. On Windows the D-pad no longer steers. Fireworks go up now and then, and more when you win. The calm option turns off fireworks and camera flashes.
+
+| ![A floodlit village street at night.](docs/night-village.jpg) | ![A head torch lighting a halfpipe in falling snow.](docs/head-torch.jpg) |
+| --- | --- |
+| ![A hire shop with a rack of boards.](docs/hire-shop.jpg) | ![A hotel at night.](docs/hotel.jpg) |
+| ![A sauna hut with icicles.](docs/sauna.jpg) | ![A green and purple firework.](docs/firework.jpg) |
+
+Every mountain has a title sponsor, and its race carries their name. All sixteen are invented, and none has anything to do with a real company.
+
+![Boards for the sixteen invented sponsors.](docs/sponsors.jpg)
+
+Choose an outfit under **Rider and board**, or change one piece at a time.
+
+![The eighteen ready-made outfits.](docs/outfits.jpg)
+
 ## Life on the mountain
 
 A chairlift runs beside most of the runs. Hares, foxes, chamois and ibex graze off the piste and bolt if you come close. Choughs and an eagle circle, people watch from behind the nets, and there are other skiers, a photographer at the biggest jump, a groomer at work, snow guns, paragliders, a balloon and a rescue helicopter. Trees let go of their snow as you pass.
@@ -478,6 +498,7 @@ Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It appl
 | Boost | Shift | B | Circle |
 | Swap stance | C | X | Square |
 | Back on the line, or to your mark | T | View | Share |
+| Head torch on or off (Windows) | L | D-pad right | D-pad right |
 | Look around | | Right stick | Right stick |
 | Mark a spot, in practice and freeride | Q | Y | Triangle |
 | Press on the snow | Tuck and brake | RT + LT, or left stick held back | R2 + L2, or left stick held back |
@@ -493,7 +514,7 @@ Tap a flip button for one rotation. Hold it on a big drop to go around again. **
 
 Pair in **System Settings > Bluetooth** or connect by USB if your controller supports it. Downhill recognizes Xbox, DualShock 4, DualSense and other extended gamepads supported by macOS. Prompts follow the device you use. Disconnecting the active controller pauses the ride.
 
-The D-pad can steer, tuck or brake. In the pause menu, move up or down and press **A** or **Cross** to select an item. Press **B** or **Circle** to resume. Toggle landing and collision feedback under **Downhill > Controller Vibration**.
+The D-pad can steer, tuck or brake (on Windows it tucks and brakes only, and right is the head torch). In the pause menu, move up or down and press **A** or **Cross** to select an item. Press **B** or **Circle** to resume. Toggle landing and collision feedback under **Downhill > Controller Vibration**.
 
 </details>
 

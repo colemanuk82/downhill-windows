@@ -25,6 +25,9 @@ static bool sceneryClear(const World& W, float x, float z, float pad) {
     for (auto& h : CO.houses)
         if (std::hypot(W.xc(h.z) + h.dx - x, h.z - z) < .5f * std::hypot(h.w, h.d) + .8f + pad)
             return false;
+    for (auto& q : W.builds)
+        if (std::hypot(q.x - x, q.z - z) < q.rad + pad)
+            return false;
     for (auto& p : PIPES)
         if (z > p.z0 - 4 && z < p.z1 + 4 && std::fabs(x - W.xc(z)) < p.lip() + 4)
             return false;
@@ -121,6 +124,19 @@ static void planNets(World& W) {
 // the finish pen: two fences beside the last 45 m and the run-out, joined by a half round well past where a rider comes to rest
 static const float PEN_BEFORE = 45, PEN_ARC_Z = 52, PEN_ARC_R = 15;
 static float penOff(const World& W, float z) { return mx(12.f, W.hw(z) + 2.8f); }
+static std::vector<V3> penPath(const World& W) { // down one side, round, and back up the other: its right hand is always inward
+    std::vector<V3> path;
+    const float za = Z_FINISH + PEN_ARC_Z;
+    for (float z = Z_FINISH - PEN_BEFORE; z < za - .5f; z += 2.2f)
+        path.push_back(v3(W.xc(z) - penOff(W, z), 0, z));
+    for (int i = 0; i <= 20; i++) {
+        const float a = PI * i / 20;
+        path.push_back(v3(W.xc(za) - std::cos(a) * penOff(W, za), 0, za + std::sin(a) * PEN_ARC_R));
+    }
+    for (float z = za - 2.2f; z > Z_FINISH - PEN_BEFORE - 2.2f; z -= 2.2f)
+        path.push_back(v3(W.xc(mx(z, Z_FINISH - PEN_BEFORE)) + penOff(W, z), 0, mx(z, Z_FINISH - PEN_BEFORE)));
+    return path;
+}
 static void planCrowd(World& W) {
     W.crowd.clear();
     W.crowdAt.clear();
@@ -347,16 +363,7 @@ static void buildScenery(Mesh& m, const World& W) {
 
     // ---- the finish pen: padded boards, sponsor-blue and white with a red rail
     if (W.crowdN) {
-        std::vector<V3> path;
-        const float za = Z_FINISH + PEN_ARC_Z;
-        for (float z = Z_FINISH - PEN_BEFORE; z < za - .5f; z += 2.2f)
-            path.push_back(v3(W.xc(z) - penOff(W, z), 0, z));
-        for (int i = 0; i <= 20; i++) {
-            const float a = PI * i / 20;
-            path.push_back(v3(W.xc(za) - std::cos(a) * penOff(W, za), 0, za + std::sin(a) * PEN_ARC_R));
-        }
-        for (float z = za - 2.2f; z > Z_FINISH - PEN_BEFORE - 2.2f; z -= 2.2f)
-            path.push_back(v3(W.xc(mx(z, Z_FINISH - PEN_BEFORE)) + penOff(W, z), 0, mx(z, Z_FINISH - PEN_BEFORE)));
+        const std::vector<V3> path = penPath(W);
         for (size_t i = 0; i + 1 < path.size(); i++) {
             V3 a = path[i], b = path[i + 1];
             if (std::hypot(b.x - a.x, b.z - a.z) < .2f || !sceneryClear(W, (a.x + b.x) * .5f, (a.z + b.z) * .5f, .1f))

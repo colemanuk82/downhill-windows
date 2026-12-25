@@ -625,8 +625,8 @@ inline void Goals::plan(const World& W) {
     add(GOAL_SCORE, "Loud score", 12000, 1);
     add(GOAL_SCORE, "Unreal score", 25000, 2);
     if (racesHere) {
-        add(GOAL_TOP3, "Top 3 in a race, Quick rivals or better", 3);
-        add(GOAL_WIN, "Win a race, Quick rivals or better", 1);
+        add(GOAL_TOP3, std::string("Top 3: ") + raceName(CO.id) + ", Quick or better", 3);
+        add(GOAL_WIN, std::string("Win: ") + raceName(CO.id) + ", Quick or better", 1);
     }
     // and the odd ones
     const int combo = lv >= 2 ? 4 : 3;
@@ -690,8 +690,8 @@ inline void Goals::planOpen(const World&) {
         add(GOAL_TRAP, fmtText("%.0f km/h through a speed trap", kmh), kmh / 3.6f);
     }
     if (t.race) {
-        add(GOAL_TOP3, "Top 3 in a race, Quick rivals or better", 3);
-        add(GOAL_WIN, "Win a race, Quick rivals or better", 1);
+        add(GOAL_TOP3, std::string("Top 3: ") + raceName(CO.id) + ", Quick or better", 3);
+        add(GOAL_WIN, std::string("Win: ") + raceName(CO.id) + ", Quick or better", 1);
     }
 }
 

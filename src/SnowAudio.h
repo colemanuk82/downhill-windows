@@ -1581,7 +1581,7 @@ struct Fader {
 
 enum class Cue : uint8_t {
     landing, hit, gate, finish, cheer, beep, chime,
-    trick, near_, miss, bump, passed, tree, goal, snowman, back, grab, ui
+    trick, near_, miss, bump, passed, tree, goal, snowman, back, grab, ui, bang, whistle
 };
 struct Message {
     Cue cue = Cue::gate;
@@ -1960,6 +1960,18 @@ class Engine {
             under(.35, 1.4);
             cloud(.12, 1.3, 90., .035, 2600., 11500., -.2, .2, .95, .7);
             gateIndex = 0;
+            break;
+        case Cue::bang: { // a firework heard from far off: a soft thump, its echo off the face, and a little crackle
+            const double k = bound(double(m.amount), 0., 1.3);
+            kit.add(false, 0., 92., 40., .006, .16, .17 * k, m.side * .7);
+            kit.add(true, 0., 420., 110., .008, .20, .15 * k, m.side * .7, .8);
+            kit.add(true, .28, 260., 120., .04, .30, .045 * k, -m.side * .4, .8);
+            for (int i = 0; i < 5; ++i)
+                kit.hiss(.10 + .07 * i + .03 * r.next(), 2600. + 2200. * r.next(), .012, .022 * k, m.side, 1.6);
+            break;
+        }
+        case Cue::whistle: // one going up
+            kit.add(false, 0., 950., 2300., .08, .26, .016 * bound(double(m.amount), 0., 1.), m.side * .7);
             break;
         // Repeats within a moment are one request, so these may be called every frame.
         case Cue::cheer: {
@@ -2365,6 +2377,8 @@ class SnowAudio {
     // A tree going by: amount 0..1 from how close and how fast.
     void tree(float amount, float side) { cue(snowaudio_detail::Cue::tree, amount, side); }
     void goal() { cue(snowaudio_detail::Cue::goal, 0.f); }
+    // A firework, already delayed by its distance: loudness 0..1 and side.
+    void firework(float loud, float side, bool up) { cue(up ? snowaudio_detail::Cue::whistle : snowaudio_detail::Cue::bang, loud, side); }
     void snowman() { cue(snowaudio_detail::Cue::snowman, 0.f); }
     void backOnLine() { cue(snowaudio_detail::Cue::back, 0.f); }
     // The piste basher, apart from the helicopter in ambience().

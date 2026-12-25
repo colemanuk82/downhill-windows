@@ -79,3 +79,5 @@ The announcer's lines in `windows/voice` were made with [Kokoro-82M](https://hug
 - **dr_mp3**, **dr_wav** and **dr_flac** by David Reid, and **stb_vorbis** by Sean Barrett and contributors: public domain or MIT-0/MIT, see [AUDIO.txt](windows/third_party/AUDIO.txt).
 - **stb_truetype** and **stb_image_write** by Sean Barrett and contributors: public domain or MIT, as stated in each file.
 - **Jost** and **Nunito Sans**: SIL Open Font License, in [FONTS.txt](windows/third_party/FONTS.txt).
+- The sponsors' lettering uses parts of Righteous, Chango, Bangers, Lobster, Audiowide, Rubik Wet Paint, Limelight, Pacifico, Racing Sans One, Krona One, Black Ops One, Bungee, Cinzel Decorative, Rubik Bubbles, Fascinate and Rye, all under the same licence and from the Google Fonts collection.
+- The sponsors in the game are invented, with names and marks made for it. None is connected with, or endorsed by, any real company.

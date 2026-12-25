@@ -86,6 +86,11 @@ struct Soundscape {
             audio.groomer(soundLevel(n.groomer, 170), n.groomer.pan);
             audio.drone(soundLevel(n.drone, 90), n.drone.pan);
             audio.snowmobile(soundLevel(n.snowmobile, 220), n.snowmobile.pan);
+            if (n.whistle > .02f && n.whistle != heard.whistle)
+                audio.firework(n.whistle, n.whistleSide, true);
+            if (n.bang > .02f && n.bang != heard.bang)
+                audio.firework(n.bang, n.bangSide, false);
+            heard = n; // a still picture holds its frame's sounds: each is played once
         } else {
             audio.ambience(0, 0, 0, 0, 0, 0);
             audio.groomer(0, 0);
@@ -93,6 +98,7 @@ struct Soundscape {
             audio.snowmobile(0, 0);
         }
     }
+    LifeSounds heard;
     float crowd = 0; // how near the last frame found them
     // Each tree drawn level with the rider since the last frame.
     void trees(SnowAudio& audio, const World& W, V3 rider, V3 right, float speed) {

@@ -57,9 +57,12 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Frame Generation on or off | F3 |
 | Adaptive detail, without DLSS | Ctrl+1 |
 | Maximum detail, without DLSS | Ctrl+2 |
+| Head torch on or off, while riding | L, or D-pad right |
 | Show frame rate | Ctrl+I |
 | Hide the riding HUD | Ctrl+J |
 | Quit | Alt+F4 |
+
+On a controller, D-pad right is the head torch while you ride, so the D-pad no longer steers: use the left stick. D-pad up still tucks and down brakes. A torch turned on or off this way stays so until you go back to the menu or change the option.
 
 Everything else is in the options.
 

@@ -89,6 +89,68 @@ static inline float3 weatherFog(float3 c, float t, float3 d, constant FrameU& F)
     T = mix(T, exp(-t / 3000.0f), 0.08f * (1.0f - F.wx.z));
     return mix(hazeCol(d, F), c, T);
 }
+// ================================================================ lamps at night (Night.h)
+// The whole picture is lit as if by day and then graded dark and blue in finalF. A lamp's light is wanted as it will be seen, warm
+// and bright, so it is added to the colour after the grade and the sum is taken back through it.
+static inline float3 underNight(float3 col, float3 add, constant FrameU& F) {
+    if (F.gradeLo.w <= 0.0f)
+        return col + add;
+    const float3 Y = float3(0.2126f, 0.7152f, 0.0722f);
+    float fade = F.gradeHi.w, y = dot(col, Y);
+    float3 g = mix(F.gradeLo.xyz, F.gradeHi.xyz, ss(0.10f, 1.10f, y));
+    float3 want = mix(col, float3(y), fade) * g + add;
+    g = mix(F.gradeLo.xyz, F.gradeHi.xyz, ss(0.10f, 1.10f, dot(want, Y) / max(dot(g, Y), 0.05f)));
+    float3 x = want / max(g, float3(0.05f));
+    return max((x - fade * dot(x, Y)) / (1.0f - fade), float3(0.0f));
+}
+// What the lamps throw on a surface at P. toward comes back with which way they lie, weighted by their light
+static float3 spotLight(float3 P, float3 N, float wrap, constant FrameU& F, thread float3& toward) {
+    float3 sum = float3(0.0f);
+    toward = float3(0.0f, 1e-4f, 0.0f);
+    int n = int(F.night.x);
+    for (int i = 0; i < n; i++) {
+        float4 a = F.spot[i * 3];
+        float3 d = a.xyz - P;
+        float d2 = dot(d, d);
+        if (d2 >= a.w * a.w)
+            continue;
+        float4 b = F.spot[i * 3 + 1], c = F.spot[i * 3 + 2];
+        float3 l = d * rsqrt(max(d2, 1e-4f));
+        float k = sat((-dot(l, b.xyz) - b.w) * c.w);
+        if (k <= 0.0f)
+            continue;
+        float att = 1.0f - d2 / (a.w * a.w);
+        float3 e = c.xyz * (att * att * k * k * (3.0f - 2.0f * k) * sat((dot(N, l) + wrap) / (1.0f + wrap)));
+        sum += e;
+        toward += l * dot(e, float3(0.3f, 0.55f, 0.15f));
+    }
+    return sum;
+}
+// The rider's soft shadow from those lamps: a standing capsule, as the rivals cast from the sun
+static float spotShade(float3 P, constant FrameU& F) {
+    float3 f = F.rider.xyz + float3(0.0f, 0.15f, 0.0f) - P;
+    if (dot(f.xz, f.xz) > 30.0f)
+        return 1.0f;
+    float shade = 1.0f;
+    int n = int(F.night.x);
+    for (int i = 0; i < n; i++) {
+        float4 a = F.spot[i * 3];
+        float3 d = a.xyz - P, q = a.xyz - F.rider.xyz;
+        float d2 = dot(d, d);
+        if (d2 >= a.w * a.w || dot(q.xz, q.xz) < 2.5f) // his own torch casts none that can be seen
+            continue;
+        float3 l = d * rsqrt(max(d2, 1e-4f));
+        float ly = 1.0f - l.y * l.y, k = clamp((l.y * dot(f, l) - f.y) / max(ly, 0.02f), 0.0f, 1.3f);
+        float3 g = f + float3(0.0f, k, 0.0f);
+        float s = dot(g, l);
+        if (s <= 0.0f || s * s > d2)
+            continue;
+        float soft = 0.08f + 0.05f * s, r = length(g - l * s);
+        shade *= 1.0f - 0.30f * (1.0f - ss(0.22f - min(soft, 0.2f), 0.22f + soft, r)) * sat(a.w / 20.0f);
+    }
+    return shade;
+}
+
 // 1 on the line from the lens to the rider and the piste just past, where nothing thrown up may hide things
 // The Aurora's colours, green running to violet. F.slope.z is how strongly the figure being drawn has it, 0 to 1
 static inline float3 auroraHue(float k) {
@@ -594,7 +656,7 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
            d2 = TL.sample(sRep, float2(0.45f * w.x + 0.893f * w.y, -0.893f * w.x + 0.45f * w.y) / 43.0f + 0.37f),
            d3 = TL.sample(sRep, w.yx / 2.3f + 0.11f), d4 = TL.sample(sRep, w / 171.0f + 0.7f);
     float4 fb = Fb.sample(sRep, P.xz / 210.0f);
-    float3 col = float3(0.0f);
+    float3 col = float3(0.0f), lampN = float3(0.0f, 1.0f, 0.0f), lampA = SNOWA; // what a lamp will find here
     if (wc > 0.0f) {
         // wind relief at four scales, from drifts you could lie down behind to icy grooves a finger wide; hollows hold blue light, crests catch the sun
         float g3 = 0.55f * (1.0f - ss(0.006f, 0.022f, fp)),
@@ -740,6 +802,8 @@ float tier = floor(y / 8.5f), yb = tier * 8.0f + fract(y / 8.5f) * (3.0f + floor
         // beam while retaining blue skylight and bright glints above the ridges.
         float ridge = sat(cav + 0.17f * d1.w + 0.27f * d2.w + 0.15f * fb.w + 0.12f * overlap);
         float beam = 1.0f - S.snow * ((1.0f - ridge) * 0.43f + 0.09f * glaze + 0.065f * ds);
+        lampN = S.N;
+        lampA = S.alb * (0.84f + 0.16f * cav);
         col = sunShade(S, rd, L) * (vis * beam * sunLeft(F)) + S.alb * skyFill(skyAmb(S.N) * float3(0.80f, 0.89f, 1.0f), F) * (1.10f * ao);
         if (vis > 0.0f && t < 64.0f)
             col += SUNC * (glitter(P, S.N, normalize(L - rd), fp) * 4.8f * vis * S.snow * (1.0f - ss(34.0f, 64.0f, t)) *
@@ -756,6 +820,16 @@ float tier = floor(y / 8.5f), yb = tier * 8.0f + fract(y / 8.5f) * (3.0f + floor
         float n = Fb.sample(sRep, q).x + 0.6f * Fb.sample(sRep, q * float2(3.0f, 2.0f) + 0.37f).y;
         float s = ss(-0.08f, 0.45f, n) * F.wx.z * (0.45f + 0.55f * F.wind.w) * (1.0f - ss(45.0f, 110.0f, t));
         col = mix(col, hazeCol(rd, F) * 1.25f, 0.75f * s);
+    }
+    if (F.night.x > 0.0f) {
+        float3 to, e = spotLight(P, lampN, 0.10f, F, to);
+        float much = dot(e, float3(0.3f, 0.55f, 0.15f));
+        if (much > 0.002f) {
+            e *= lampA * spotShade(P, F);
+            if (t < 40.0f) // the crystals that happen to face the lamp
+                e += float3(much * glitter(P, lampN, normalize(normalize(to) - rd), fp) * 1.6f * (1.0f - ss(25.0f, 40.0f, t)));
+            col = underNight(col, e * 2.0f, F);
+        }
     }
     float lk = length(F.lamp.zw);
     if (lk > 0.0f) {
@@ -1111,6 +1185,10 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
         float bright = dot(col, float3(0.3f, 0.55f, 0.15f));
         col = mix(col, auroraHue(far / lit / 7.0f) * (bright * 1.7f), 0.85f * F.slope.z * sat(lit / max(wsum, 0.001f)));
     }
+    if (F.night.x > 0.0f && wsum > 0.003f) {
+        float3 to, e = spotLight(ro + rd * (tp / wsum), float3(0.0f, 1.0f, 0.0f), 1.0f, F, to);
+        col = underNight(col, e * (1.5f * (1.0f - Tr)), F);
+    }
     O.write(float4(col, 0.10f + 0.90f * Tr), id); // even the thickest cloud lets a little through
 }
 struct Grain {
@@ -1249,6 +1327,12 @@ vertex FallO fallV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fr
     o.al = al;
     // a flake is brighter than the haze behind it, or it cannot be seen
     o.col = weatherFog(SUNP * 0.45f * sunLeft(F) + float3(0.95f, 1.08f, 1.32f), d * 0.5f, (p - F.camP.xyz) / max(d, 0.01f), F);
+    if (F.night.x > 0.0f) { // flakes crossing a beam are what shows it
+        float3 to, e = spotLight(p, (F.camP.xyz - p) / max(d, 0.01f), 1.0f, F, to);
+        o.col = underNight(o.col, e * 1.8f, F);
+        al *= 1.0f + min(dot(e, float3(0.3f, 0.55f, 0.15f)), 0.6f);
+        o.al = min(al, 1.0f);
+    }
     o.mv = float2(0.0f);
     if (a.w < 0.15f || b.w < 0.1f || al <= 0.004f) {
         o.pos = float4(0, 0, -1, 1);
@@ -1314,13 +1398,15 @@ fragment float4 windF(WindO in [[stage_in]]) {
 // snow thrown up by the rivals: soft round puffs, moved on the CPU
 struct PuffI {
     F4 p; // w radius
-    F4 a; // cover, spin
+    F4 a; // cover, spin, dye (red, green, blue in bytes; 0 snow), how much its flare lights it
 };
 struct PufO {
     float4 pos [[position]];
     float3 P;
     float2 q;
     float2 al; // cover, spin
+    float4 dye [[flat]]; // w how hot
+    float3 lamp [[flat]];
 };
 vertex PufO puffV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]],
                   const device PuffI* I [[buffer(1)]]) {
@@ -1331,6 +1417,14 @@ vertex PufO puffV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
     o.P = i.p.xyz + (F.camR.xyz * o.q.x + F.camU.xyz * o.q.y) * (i.p.w * mix(0.45f, 1.0f, ss(1.0f, 7.0f, dc)));
     o.al = i.a.xy;
     o.al.x *= ss(0.8f, 4.5f, dc) * (1.0f - 0.7f * inSight(i.p.xyz, F));
+    uint dye = uint(i.a.z);
+    o.dye = float4(float(dye >> 16), float((dye >> 8) & 255u), float(dye & 255u), 0.0f) / 255.0f;
+    o.dye.w = i.a.w;
+    o.lamp = float3(0.0f);
+    if (F.night.x > 0.0f) {
+        float3 to;
+        o.lamp = spotLight(i.p.xyz, -F.camF.xyz, 1.0f, F, to);
+    }
     o.pos = proj(o.P, F);
     return o;
 }
@@ -1345,10 +1439,126 @@ fragment float4 puffF(PufO in [[stage_in]], constant FrameU& F [[buffer(0)]], de
     float a = in.al.x * z * z * sat(0.72f + 0.95f * n);
     float3 N = F.camR.xyz * in.q.x + F.camU.xyz * in.q.y - F.camF.xyz * z;
     float nl = sat(dot(N, F.sun.xyz) * 0.5f + 0.5f), vis = sunStatic(in.P, F, SM, 0.0f), t = length(in.P - F.camP.xyz);
-    float3 col = SUNP * (0.16f + 0.62f * nl * nl) * vis * sunLeft(F) + skyFill(float3(0.27f, 0.41f, 0.68f), F);
+    float3 col = SUNP * (0.16f + 0.62f * nl * nl) * vis * sunLeft(F) + skyFill(float3(0.27f, 0.41f, 0.68f), F), body = SNOWA;
+    if (dot(in.dye.xyz, in.dye.xyz) > 0.0f) { // a flare's smoke: its own colour in whatever light there is
+        body = in.dye.xyz;
+        col = body * (SUNP * (0.22f + 0.45f * nl * nl) * (0.4f + 0.6f * vis) * sunLeft(F) + skyFill(float3(0.55f, 0.65f, 0.85f), F));
+        col = underNight(col, body * (in.dye.w * 1.7f), F);
+    }
+    if (F.night.x > 0.0f)
+        col = underNight(col, body * in.lamp * 1.5f, F);
     col = weatherFog(col, t, (in.P - F.camP.xyz) / max(t, 0.01f), F);
     a *= ss(0.4f, 1.4f, t);
     return float4(col * a, a);
+}
+// spots of light in the air (LifeGlow), added over the scene: lamps, flares, flashes, sparks and shafts in snowfall
+struct GlowI {
+    F4 a; // where, radius
+    F4 b; // colour as it is to be seen; shape: 0 a point, 1 a halo, 2.x a streak whose tail is x seconds old, 3 a shaft
+    F4 c; // the far end of a streak or shaft, from the near one; its radius there
+};
+struct GloO {
+    float4 pos [[position]];
+    float2 q;
+    float3 col [[flat]];
+    float shape [[flat]];
+    float2 mv [[flat]];
+    float2 streak [[flat]]; // a spark: its length and the radius of its far end, both in radii of the head
+};
+static GloO glowQuad(uint vid, GlowI g, constant FrameU& F) {
+    GloO o;
+    o.q = float2(vid & 1u ? 1.0f : -1.0f, vid & 2u ? 1.0f : -1.0f);
+    o.shape = g.b.w;
+    o.mv = float2(0.0f);
+    o.streak = float2(0.0f, 1.0f);
+    float3 p = g.a.xyz;
+    float d = max(length(p - F.camP.xyz), 0.01f), r = g.a.w, keep = 1.0f, least = d * F.camF.w * 1.1f;
+    if (g.b.w >= 2.0f) { // stretched from one end to the other
+        float3 e = p + g.c.xyz;
+        float4 a = proj(p, F), b = proj(e, F);
+        if (a.w < 0.3f || b.w < 0.3f) {
+            o.pos = float4(0, 0, -1, 1);
+            o.col = float3(0.0f);
+            return o;
+        }
+        float2 asp = float2(F.camR.w, F.camU.w), s0 = a.xy / a.w * asp, s1 = b.xy / b.w * asp, t = s1 - s0;
+        float l = length(t);
+        t = l > 1e-6f ? t / l : float2(1, 0);
+        float r0 = max(r, least), r1 = max(g.c.w, least), end = o.q.x * 0.5f + 0.5f, w = mix(a.w, b.w, end), wide = mix(r0 / a.w, r1 / b.w, end);
+        keep = min(1.0f, 0.4f + 0.6f * r / r0);
+        float2 pq = mix(s0, s1, end) + t * (o.q.x * wide) + float2(-t.y, t.x) * (o.q.y * wide);
+        if (g.b.w >= 4.0f) { // a spark: round at both ends, and q counted in radii of the head from the head
+            float R0 = r0 / a.w, R1 = max(g.c.w, least * 0.6f) / b.w, W = max(R0, R1), along = end > 0.5f ? l + R1 : -R0;
+            pq = s0 + t * along + float2(-t.y, t.x) * (o.q.y * W);
+            o.streak = float2(l / R0, R1 / R0);
+            o.q = float2(along, o.q.y * W) / R0;
+        }
+        o.pos = float4(pq / asp * w, NEARZ, w);
+#ifdef TEMPORAL
+        if (g.b.w < 3.0f || g.b.w >= 4.0f) { // a spark: where it was a frame ago is back along its tail
+            float age = g.b.w < 3.0f ? g.b.w - 2.0f : fract(g.b.w);
+            o.mv = motion(p + g.c.xyz * min(F.gale.w / max(age, 0.02f), 1.0f) - F.pP.xyz, a.xy / a.w - F.jit.xy, F);
+        }
+#endif
+    } else {
+        float3 to = (F.camP.xyz - p) / d;
+        float pull = min(r * 0.8f, d * 0.4f); // out in front of the lamp it comes from
+        p += to * pull;
+        r *= (d - pull) / d;
+        if (r < least) {
+            keep = 0.35f + 0.65f * r / least;
+            r = least;
+        }
+        o.pos = proj(p + (F.camR.xyz * o.q.x + F.camU.xyz * o.q.y) * r, F);
+    }
+    float T = exp(-max(d - 20.0f, 0.0f) * F.wx.w * 0.45f);
+    o.col = underNight(float3(0.0f), g.b.xyz * (keep * T), F);
+    return o;
+}
+vertex GloO glowV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]], const device GlowI* I [[buffer(1)]]) {
+    return glowQuad(vid, I[iid], F);
+}
+vertex GloO sparkV(uint vid [[vertex_id]], uint iid [[instance_id]], constant FrameU& F [[buffer(0)]], const device GlowI* I [[buffer(1)]]) {
+    return glowQuad(vid, I[iid], F);
+}
+fragment FallF glowF(GloO in [[stage_in]]) {
+    float a, core = 0.0f;
+    if (in.shape >= 4.0f) { // a soft round glow drawn out along its flight, thinning and dimming to the far end
+        float s = clamp(in.q.x, 0.0f, in.streak.x), k = s / max(in.streak.x, 0.001f), w = mix(1.0f, in.streak.y, k);
+        float2 d = float2(in.q.x - s, in.q.y);
+        float r2 = dot(d, d) / max(w * w, 0.001f);
+        a = max(0.0f, 1.0f - r2);
+        a = a * a * w;
+        float piece = floor(in.shape); // 4 head, 5 tail; 6 and 7 the same with more to follow
+        if (piece == 4.0f || piece == 6.0f) // the burning head
+            core = exp(-7.0f * dot(in.q, in.q));
+        else if (in.q.x < 0.0f) // a piece of tail: no cap on the near end, or the joins show as beads
+            a = 0.0f;
+        if (piece >= 6.0f && in.q.x > in.streak.x + 0.05f) // (a hair over, so that a bend leaves no nick)
+            a = 0.0f;
+    } else if (in.shape < 0.5f) {
+        float r2 = dot(in.q, in.q);
+        a = max(0.0f, 1.0f - r2);
+        a *= a;
+    } else if (in.shape < 1.5f) {
+        float r2 = dot(in.q, in.q);
+        a = max(0.0f, 1.0f - r2);
+        a = a * a * a * 0.8f;
+    } else if (in.shape < 3.0f) { // bright at the head
+        float h = 0.5f - 0.5f * in.q.x;
+        a = max(0.0f, 1.0f - in.q.y * in.q.y) * h * ss(0.0f, 0.12f, 1.0f - h * 0.96f);
+    } else { // a shaft: soft sides, dying away from the lamp
+        float s = max(0.0f, 1.0f - in.q.y * in.q.y), along = 0.5f + 0.5f * in.q.x;
+        a = s * s * (1.0f - along) * ss(0.0f, 0.15f, along);
+    }
+    if (a < 0.004f)
+        discard_fragment();
+    FallF o;
+    o.c = float4(in.col * a + max(in.col.r, max(in.col.g, in.col.b)) * core * 0.55f, 0.0f); // nothing is taken from what is behind
+#ifdef TEMPORAL
+    o.m = float4(in.mv, 0.0f, 2.0f);
+#endif
+    return o;
 }
 fragment float4 grainF(GraO in [[stage_in]], constant FrameU& F [[buffer(0)]]) {
     float r2 = dot(in.q, in.q);
@@ -1535,6 +1745,32 @@ vertex TreO treeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
     return o;
 }
 // paint and jackets, in the order of the PT_ names in Scenery.h
+// Where a piece of the sponsors' artwork lies in the one picture that holds it all (Sponsors.h, windows/Ads.h): corner, then size
+static float4 adBox(int c) {
+    if (c < 16)
+        return float4(float(c % 4) * 0.25f, float(c / 4) * 0.0625f, 0.25f, 0.0625f);
+    if (c < 32)
+        return float4(float(c - 16) * 0.0625f, 0.25f, 0.0625f, 0.0625f);
+    if (c < 48)
+        return float4(float((c - 32) % 8) * 0.125f, 0.3125f + float((c - 32) / 8) * 0.03125f, 0.125f, 0.03125f);
+    if (c < 64)
+        return float4(float((c - 48) % 4) * 0.25f, 0.375f + float((c - 48) / 4) * 0.03125f, 0.25f, 0.03125f);
+    if (c < 80)
+        return float4(float((c - 64) % 4) * 0.25f, 0.5f + float((c - 64) / 4) * 0.0625f, 0.25f, 0.0625f);
+    return float4(float((c - 80) % 8) * 0.125f, 0.75f + float((c - 80) / 8) * 0.125f, 0.125f, 0.125f);
+}
+static float4 adLook(float4 t) { return float4(pow(max(t.xyz, 0.0f), float3(2.2f)) * 0.86f + 0.004f, t.w); } // from the page to paint
+// uv 0..1 across the piece, v down. dx, dy: how far uv moves from one pixel to the next
+static float4 adGrad(texture2d<float> AD, int c, float2 uv, float2 dx, float2 dy) {
+    float4 b = adBox(c);
+    float2 q = b.xy + b.zw * clamp(uv, 0.006f, 0.994f);
+    return adLook(AD.sample(sAni, q, gradient2d(dx * b.zw, dy * b.zw)));
+}
+// the same where there are no neighbours to ask: wide is how much of the piece one pixel covers
+static float4 adLevel(texture2d<float> AD, int c, float2 uv, float wide) {
+    float4 b = adBox(c);
+    return adLook(AD.sample(sLin, b.xy + b.zw * clamp(uv, 0.006f, 0.994f), level(max(log2(max(wide * b.z * 4096.0f, 1e-4f)), 0.0f))));
+}
 static float3 paintCol(int i) {
     if (i == 0) return float3(0.52f, 0.025f, 0.018f);
     if (i == 1) return float3(0.012f, 0.13f, 0.52f);
@@ -1566,8 +1802,27 @@ static float3 paintCol(int i) {
     if (i == 29) return float3(0.80f, 0.83f, 0.88f);
     if (i == 30) return float3(0.95f, 0.02f, 0.01f); // a start light
     if (i == 26) return float3(0.23f, 0.26f, 0.29f); // galvanised
+    if (i == 40) return float3(0.20f, 0.22f, 0.24f); // a floodlight's glass, by day
     if (i == 31) return float3(0.95f, 0.16f, 0.004f); // a letter to collect, and the light about it
     if (i == 32) return float3(0.90f, 0.015f, 0.20f);
+    if (i >= 60) { // the buildings' own (Buildings.h): windows, lanterns, timber, render, stone and roofs
+        if (i == 60 || i == 61) return float3(0.022f, 0.034f, 0.055f);
+        if (i == 62) return float3(0.75f, 0.52f, 0.22f);
+        if (i == 63) return float3(0.55f, 0.030f, 0.012f);
+        if (i == 64) return float3(0.112f, 0.068f, 0.040f);
+        if (i == 65) return float3(0.078f, 0.050f, 0.031f);
+        if (i == 66) return float3(0.235f, 0.145f, 0.072f);
+        if (i == 67) return float3(0.170f, 0.150f, 0.130f);
+        if (i == 68) return float3(0.23f, 0.040f, 0.030f);
+        if (i == 69) return float3(0.18f, 0.28f, 0.17f);
+        if (i == 70) return float3(0.60f, 0.33f, 0.070f);
+        if (i == 71) return float3(0.70f, 0.64f, 0.50f);
+        if (i == 72) return float3(0.17f, 0.23f, 0.29f);
+        if (i == 73) return float3(0.46f, 0.14f, 0.065f);
+        if (i == 74) return float3(0.25f, 0.23f, 0.21f);
+        if (i == 75) return float3(0.045f, 0.052f, 0.065f);
+        return float3(0.095f, 0.090f, 0.088f);
+    }
     return float3(0.030f, 0.033f, 0.042f);
 }
 // National flags. p.x runs from the hoist to the fly, p.y from the top down; each in its own proportions.
@@ -1692,8 +1947,13 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
                       texture2d<float> BG [[texture(0)]], depth2d_array<float> SM [[texture(1)]],
                       texture3d<float> NT [[texture(2)]], texture2d<float> Fb [[texture(3)]],
                       texture2d<float> WM [[texture(4)]], texture3d<float> Lt [[texture(5)]],
-                      texture2d<float> RS [[texture(6)]]) {
-    float4 bg = BG.sample(sRep, in.uv);
+                      texture2d<float> RS [[texture(6)]], texture2d<float> AD [[texture(7)]]) {
+    float4 bg = BG.sample(sRep, in.uv), ad = float4(0.0f);
+    if (int(in.mat) == M_AD) {
+        ad = adGrad(AD, int(round(in.var * 255.0f)), in.uv, dfdx(in.uv), dfdy(in.uv));
+        if (ad.w < 0.5f)
+            discard_fragment();
+    }
     float fw = max(fwidth(bg.w), 1e-3f), cov = 1.0f;
     float3 v = in.P - F.camP.xyz;
     float t = length(v), fp = t * F.camF.w;
@@ -1874,7 +2134,11 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
             float tx = WM.sample(sLin, float2(in.uv.x, in.uv.y)).x;
             S.alb = mix(float3(0.016f, 0.030f, 0.062f), float3(0.90f), tx);
         }
-        if (m == M_NET) {
+        if (m == M_AD) {
+            S.alb = in.ao < 0.5f ? float3(0.018f, 0.020f, 0.027f) : ad.xyz; // the back of a cut-out board: its shape, and dark
+            S.trans = 0.0f;
+            S.wrap = 0.25f;
+        } else if (m == M_NET) {
             S.alb = float3(0.86f, 0.105f, 0.0f);
             S.trans = 0.25f;
             S.wrap = 0.25f;
@@ -1893,6 +2157,22 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
                 S.gloss = 40.0f;
             }
             ao = in.ao;
+            if (c >= 64) { // boards and their grain, the joints of stonework, the mottle of render
+                float3 g = in.P;
+                if (c == 74 || c == 76) {
+                    float course = g.y * 3.3f, along = (g.x + g.z) * 1.9f + 0.5f * floor(course);
+                    float joint = max(ss(0.86f, 0.97f, fract(course)), ss(0.90f, 0.98f, fract(along))) * ow(0.05f, fp);
+                    float stone = u01(hashu(uint(int(floor(course)) * 911 + int(floor(along)))));
+                    S.alb *= (0.70f + 0.60f * stone) * (1.0f - 0.45f * joint);
+                } else if (c == 71) {
+                    S.alb *= 0.90f + 0.18f * vn3(NT, g * 2.3f, 126u);
+                } else {
+                    float gr = vn3(NT, float3(g.x * 1.2f, g.y * 14.0f, g.z * 1.2f), 123u);
+                    S.alb *= 0.90f + 0.19f * gr * ow(0.05f, fp) + 0.06f * vn3(NT, g * 3.0f, 127u);
+                    if (c != 64 && c != 75)
+                        S.alb *= 1.0f - 0.5f * ss(0.90f, 0.98f, fract(g.y * 4.2f)) * ow(0.05f, fp);
+                }
+            }
         }
         N = bump(NT, N, in.P, 26.0f, 0.10f * ow(0.04f, fp), 109u);
     }
@@ -1920,6 +2200,10 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
         } else
             col += S.alb * amb * (in.uv.y > 0.75f ? float3(0.60f, 0.88f, 1.10f) * (0.20f + 1.1f * in.var * in.var) : float3(0.55f, 0.95f, 1.25f) * (0.35f + 5.0f * in.var * in.var));
     }
+    if (F.night.x > 0.0f) {
+        float3 to, e = spotLight(in.P, N, 0.25f + 0.4f * S.trans, F, to);
+        col = underNight(col, e * S.alb * (1.9f * mix(1.0f, ao, 0.5f)), F);
+    }
     if (m == M_POLE && in.var > 0.9f) // a lit window
         col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);
     if (m == M_CROWD || m == M_PAINT) { // things on the move that shine for themselves
@@ -1928,12 +2212,32 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
             col += float3(5.0f, 2.1f, 0.10f) * (max(1.0f, 0.6f * F.mood.x) * step(0.55f, fract(F.camP.w * 1.6f)));
         else if (c == 24 || c == 25 || c == 28 || c == 30)
             col += S.alb * (F.mood.x > 1.0f ? 3.5f * F.mood.x : 0.7f);
+        else if (c == 40 && F.night.y > 0.0f) // a lamp's glass, burning
+            col = underNight(float3(0.0f), float3(3.2f, 2.8f, 2.1f), F);
         else if (c == 31 || c == 32) // lit from within, not by the day
             col = S.alb * (1.25f + 1.1f * max(F.mood.x - 1.0f, 0.0f));
     }
+    if (m == M_PAINT && int(round(in.var * 255.0f)) >= 60 && int(round(in.var * 255.0f)) <= 63) { // a building's window or lantern
+        int c = int(round(in.var * 255.0f));
+        float lit = ss(1.05f, 1.85f, F.mood.x);
+        if (c <= 61) { // glass shows the sky by day; some rooms are lit as the light goes
+            float3 pane = normalize(in.N + 1e-6f); // glass is smooth: none of the grain of the walls
+            float3 rf = reflect(rd, pane);
+            float fres = 0.22f + 0.78f * pow(1.0f - sat(abs(dot(pane, rd))), 3.0f);
+            float3 seenIn = mix(float3(0.62f, 0.70f, 0.80f), float3(0.20f, 0.36f, 0.72f), sat(rf.y * 2.0f + 0.35f * (in.P.y - floor(in.P.y))));
+            seenIn = mix(seenIn, float3(0.09f, 0.11f, 0.11f), ss(0.14f, -0.30f, rf.y)); // and the dark of the wood below it
+            col = col * 0.5f + seenIn * (fres * dot(amb, float3(0.25f, 0.62f, 0.13f)) * 1.7f);
+            if (c == 60) { // lamp light behind it: no two walls quite alike, and no hard edges
+                float tone = vn3(NT, in.P * 0.45f, 128u), low = vn3(NT, in.P * 1.7f, 129u);
+                float3 warm = mix(float3(1.55f, 0.66f, 0.15f), float3(1.60f, 0.98f, 0.40f), tone);
+                col = mix(col, warm * (0.72f + 0.22f * low) * min(0.85f + 0.14f * F.mood.x, 1.6f), lit);
+            }
+        } else
+            col = mix(col, (c == 62 ? float3(3.0f, 1.45f, 0.36f) : float3(2.6f, 0.22f, 0.07f)) * min(0.6f + 0.22f * F.mood.x, 1.9f), max(lit, 0.12f));
+    }
     PropO o;
     float3 seen = air(col, F.camP.xyz, rd, t, F, Fb);
-    if (m == M_PAINT && int(round(in.var * 255.0f)) >= 31) // through fog too
+    if (m == M_PAINT && int(round(in.var * 255.0f)) >= 31 && int(round(in.var * 255.0f)) < 60) // through fog too
         seen = mix(seen, col, 0.6f);
     o.color = float4(seen, 1.0f);
     o.mask = mask;
@@ -2000,14 +2304,15 @@ vertex TreO lifeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
     float3 q = lifeLimb(p, kind, pv, t.r.w, t.a.x, t.a.y), qn = lifeLimb(p + n * 0.02f, kind, pv, t.r.w, t.a.x, t.a.y) - q;
     TreO o;
     bool moving = t.s.w >= 0.0f;
-    o.mat = moving ? uint(M_CROWD) : uint(v.m.x);
+    bool art = uint(v.m.x) == uint(M_AD); // a sponsor's artwork, on anything still or moving as one piece
+    o.mat = moving && !art ? uint(M_CROWD) : uint(v.m.x);
     o.N = normalize(lifeTurn(moving ? qn : n, t.r.x, t.r.y, t.r.z) + 1e-6f);
     float3 P = lifeTurn(q * t.p.w, t.r.x, t.r.y, t.r.z) + t.p.xyz;
 #ifdef TEMPORAL
     o.was = lifeTurn(lifeLimb(p, kind, pv, t.s.z, t.a.w, t.a.z) * t.p.w, t.q.w, t.s.x, t.s.y) + t.q.xyz;
 #endif
     uint code = uint(v.m.y);
-    if (code >= 200u) { // clothes and kit in whatever colours this one bought
+    if (code >= 200u && !art) { // clothes and kit in whatever colours this one bought
         uint h = hashu(uint(max(t.s.w, 0.0f) * 60000.0f) * 31u + code);
         uint pick = h % 10u;
         uint col = code >= 220u ? (pick < 5u ? pick + 1u : pick + 5u) : code >= 210u ? (pick < 4u ? 12u : pick < 7u ? 13u : pick < 9u ? 9u : 11u) : pick < 8u ? pick : pick + 2u;
@@ -2016,7 +2321,7 @@ vertex TreO lifeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
         o.var = float(code) / 255.0f;
     o.P = P;
     o.q = q;
-    o.uv = uint(v.m.x) == uint(M_ICE) ? float2(v.uv) / 65535.0f : float2(0.5f, 0.5f); // ice says there whether it is an icicle
+    o.uv = uint(v.m.x) == uint(M_ICE) || art ? float2(v.uv) / 65535.0f : float2(0.5f, 0.5f); // ice says there whether it is an icicle
     o.ao = float(v.m.z) / 255.0f;
     o.inst = float4(0.0f, 1.0f, 0.0f, 1.0f);
     o.pos = proj(P, F);
@@ -2170,6 +2475,8 @@ vertex ShaO treeShV(uint vid [[vertex_id]], uint iid [[instance_id]], constant F
     o.pos = shPos(toppled(v.m.x, t.m.w, orient(float3(v.p) * t.p.w, t.r) + t.p.xyz, F, 0.0f), F, T);
     o.uv = float2(v.uv) / 65535.0f;
     o.mat = v.m.x;
+    if (uint(v.m.x) == uint(M_AD) && uint(v.m.y) >= 64u && uint(v.m.y) < 80u)
+        o.pos = float4(2.0f, 2.0f, 2.0f, 1.0f); // a cut-out board would throw a square shadow: its posts throw the only one
     return o;
 }
 fragment void treeShF(ShaO in [[stage_in]], texture2d<float> BG [[texture(0)]]) {
@@ -2369,8 +2676,309 @@ vertex RidO riderV(uint vid [[vertex_id]], constant F4& R [[buffer(1)]]) {
     o.pos = float4(o.n, 0.5f, 1.0f);
     return o;
 }
+// ================================================================ what is worn (Wardrobe.h packs it into FrameU wear)
+// Parts of a garment, the same numbers as Wardrobe.h's
+#define PT_CHEST 1
+#define PT_TAIL 2
+#define PT_SHOULDERS 3
+#define PT_ARM 4
+#define PT_ARM2 5
+#define PT_FORE 6
+#define PT_FORE2 7
+#define PT_CUFF 8
+#define PT_HOOD 9
+#define PT_THIGH 10
+#define PT_KNEE 11
+#define PT_SHIN 12
+#define PT_SEAT 13
+#define PT_POCKET 14
+#define PT_FACE 15
+#define PT_PACK 16
+#define PT_PACK_TOP 17
+#define PT_PACK_FRONT 18
+#define PT_BULGE 19
+struct Garb {
+    int top, pat, legs, legPat, head, glove, bag, boot, sponsor, sticker, graphic;
+};
+static inline Garb wearOf(constant FrameU& F) {
+    uint a = uint(F.wear[0].w), b = uint(F.wear[1].w);
+    Garb w;
+    w.top = int(a & 7u), w.pat = int((a >> 3) & 7u), w.legs = int((a >> 6) & 3u), w.legPat = int((a >> 8) & 7u), w.head = int((a >> 11) & 7u);
+    w.glove = int((a >> 14) & 3u), w.bag = int((a >> 16) & 7u), w.boot = int((a >> 19) & 3u);
+    w.sponsor = int(b & 31u) - 1, w.sticker = int((b >> 5) & 31u) - 1, w.graphic = int((b >> 10) & 3u);
+    return w;
+}
+static inline float3 wearCol(float packed) { // 0xRRGGBB as seen, to paint
+    uint c = uint(packed);
+    return pow(float3(float((c >> 16) & 255u), float((c >> 8) & 255u), float(c & 255u)) / 255.0f, 2.2f);
+}
+static inline float lumaOf(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
+static inline float3 inkOn(float3 c) { return lumaOf(c) > 0.22f ? float3(0.012f, 0.012f, 0.016f) : float3(0.80f, 0.80f, 0.78f); }
+// cloth patterns. arc: metres round the limb, y: metres along it
+static float3 weave(int pat, float3 a, float3 b, float3 c, float3 q, float arc, float y, float h, float fp, texture3d<float> NT) {
+    if (pat == 0)
+        return a;
+    if (pat == 1) { // camo
+        float n = vn3(NT, q * 13.0f, 140u), m = vn3(NT, q * 19.0f + 3.7f, 141u);
+        float3 col = mix(a, b, ss(0.10f, 0.14f, n));
+        col = mix(col, c, ss(0.22f, 0.26f, m));
+        return mix(mix(a, b, 0.4f), col, ow(0.07f, fp));
+    }
+    if (pat == 2) { // hoops
+        float t = fract(y * 9.0f);
+        float3 col = t < 0.55f ? a : t < 0.85f ? b : c;
+        return mix(mix(a, b, 0.3f), col, ow(0.05f, fp));
+    }
+    if (pat == 3) { // plaid
+        float u = fract(arc * 11.0f), v = fract(y * 11.0f);
+        float3 col = a;
+        col = mix(col, b, 0.62f * step(u, 0.40f));
+        col = mix(col, b, 0.62f * step(v, 0.40f));
+        float thin = max(step(fabs(u - 0.68f), 0.05f), step(fabs(v - 0.68f), 0.05f));
+        col = mix(col, c, 0.85f * thin);
+        return mix(mix(a, b, 0.45f), col, ow(0.045f, fp));
+    }
+    if (pat == 4) { // contour lines
+        float t = vn3(NT, q * 6.5f, 142u) * 4.5f, line = 1.0f - ss(0.07f, 0.13f, fabs(fract(t) - 0.5f));
+        return mix(a, b, line * ow(0.035f, fp) + 0.2f * (1.0f - ow(0.035f, fp)));
+    }
+    if (pat == 5) // a fade from the hem to the shoulders
+        return mix(mix(c, b, ss(0.05f, 0.45f, h)), a, ss(0.42f, 0.85f, h));
+    float n = vn3(NT, q * 8.5f, 143u), m = vn3(NT, q * 11.0f + 7.1f, 144u); // big patches
+    float3 col = mix(a, b, ss(0.14f, 0.17f, n));
+    return mix(col, c, ss(0.34f, 0.37f, m));
+}
+// a sponsor's mark or name over what is there. uv 0..1 across it, wide: how much of it a pixel covers
+static float3 decal(float3 under, texture2d<float> AD, int code, float2 uv, float wide) {
+    if (any(uv < 0.0f) || any(uv > 1.0f))
+        return under;
+    float4 t = adLevel(AD, code, uv, wide);
+    return mix(under, t.xyz, t.w);
+}
+static float3 decalInk(float3 under, float3 ink, texture2d<float> AD, int code, float2 uv, float wide) { // stitched in one colour
+    if (any(uv < 0.0f) || any(uv > 1.0f))
+        return under;
+    return mix(under, ink, sat(adLevel(AD, code, uv, wide).w * 1.25f));
+}
+static float3 badge(float3 under, texture2d<float> AD, int sp, float2 uv, float wide) { // a sewn patch: pale ground, a rim, the mark
+    float2 d = fabs(uv - 0.5f) - 0.36f;
+    float r = length(max(d, 0.0f)) + min(max(d.x, d.y), 0.0f) - 0.14f;
+    if (r > 0.0f)
+        return under;
+    float3 ground = r > -0.05f ? float3(0.03f) : float3(0.82f, 0.80f, 0.74f);
+    return decal(ground, AD, 16 + sp, uv, wide);
+}
+static inline float line1(float d, float half_, float fp) { return 1.0f - ss(half_, half_ + 0.002f + fp * 0.6f, fabs(d)); }
+
+static float3 topCloth(Garb w, int part, float3 q, float an, float tq, float hand, float fp, texture3d<float> NT, texture2d<float> AD, float3 main_, constant FrameU& F) {
+    float3 b = wearCol(F.wear[0].x), c = wearCol(F.wear[0].y);
+    float radius = part == PT_CHEST ? 0.16f : part == PT_TAIL ? 0.19f : 0.075f, arc = an * radius;
+    float h = part == PT_TAIL ? tq * 0.4f : part == PT_CHEST ? 0.4f + q.y * 1.9f : part == PT_ARM || part == PT_ARM2 ? 0.95f - tq * 0.45f : part == PT_FORE || part == PT_FORE2 ? 0.5f - tq * 0.35f : part == PT_CUFF ? 0.1f : 0.95f;
+    bool torso = part == PT_CHEST || part == PT_TAIL, arm = part >= PT_ARM && part <= PT_FORE2;
+    float3 col = main_;
+    if (w.pat != 0 && !(w.top == 5 && part == PT_HOOD)) // the flannel is worn over a hoodie, whose hood is plain
+        col = weave(w.pat, main_, b, c, q, arc, q.y, h, fp, NT);
+    float near_ = ow(0.012f, fp);
+    float front = step(0.05f, q.z);
+    if (w.top == 0) { // shell: taped zips and a yoke seam
+        if (part == PT_CHEST) {
+            col = mix(col, b, line1(q.y - 0.175f - 0.25f * fabs(q.x), 0.006f, fp) * 0.8f);
+            col = mix(col, c, front * line1(fabs(q.x) - 0.082f, 0.004f, fp) * step(0.06f, q.y) * step(q.y, 0.15f));
+        }
+        if (part == PT_TAIL)
+            col = mix(col, c, front * line1(fabs(q.x) - 0.075f - (q.y - 0.10f) * 0.5f, 0.004f, fp) * step(0.07f, q.y) * step(q.y, 0.17f));
+    } else if (w.top == 1) { // anorak: a half zip and a big pocket across the front
+        if (torso) {
+            float py = part == PT_TAIL ? q.y - 0.14f : q.y + 0.075f; // one pocket, over the join of the two
+            float pocket = front * step(fabs(q.x), 0.115f - max(py, 0.0f) * 0.45f) * step(-0.075f, py) * step(py, 0.075f);
+            col = mix(col, w.pat == 0 ? b : b * 0.9f, pocket);
+            col *= 1.0f - 0.45f * front * line1(py - 0.043f, 0.004f, fp) * step(fabs(q.x), 0.10f);
+            col = mix(col, c, front * line1(py - 0.030f, 0.008f, fp) * step(fabs(q.x), 0.016f));
+        }
+        if (part == PT_CHEST)
+            col = mix(col, c, front * line1(q.x, 0.005f, fp) * step(0.085f, q.y));
+        if (part == PT_TAIL)
+            col = mix(col, b, 0.55f * (1.0f - ss(0.025f, 0.055f, q.y)));
+    } else if (w.top == 2) { // colour blocks: a yoke and shoulders of one, hem and cuffs of another
+        if (part == PT_SHOULDERS || part == PT_HOOD || part == PT_ARM || part == PT_ARM2)
+            col = b;
+        if (part == PT_ARM || part == PT_ARM2)
+            col = mix(col, c, step(0.205f, q.y));
+        if (part == PT_CHEST) {
+            float seam = 0.150f - 0.16f * fabs(q.x);
+            col = mix(col, b, step(seam, q.y));
+            col = mix(col, c, line1(q.y - seam, 0.008f, fp));
+        }
+        if (part == PT_TAIL)
+            col = mix(col, b, step(q.y, 0.085f));
+    } else if (w.top == 3) { // puffer: stitched channels, a yoke in the second colour
+        float t = fract((part == PT_SHOULDERS ? q.x : q.y) * 15.0f + 0.25f), seam = line1((t - 0.5f) / 15.0f, 0.0035f, fp);
+        if (part == PT_SHOULDERS || part == PT_HOOD || (part == PT_CHEST && q.y > 0.168f))
+            col = b;
+        col *= 1.0f - 0.55f * seam * ow(0.05f, fp);
+        col *= 1.0f + 0.16f * cos((t - 0.5f) * 6.283f) * -1.0f * ow(0.05f, fp);
+    } else if (w.top == 4) { // long hoodie: a kangaroo pocket, drawstrings, ribbed hem and cuffs
+        if (part == PT_TAIL) {
+            float pocket = front * step(fabs(q.x), 0.125f - (q.y - 0.09f) * 0.5f) * step(0.075f, q.y) * step(q.y, 0.19f);
+            col *= 1.0f - 0.22f * pocket;
+            col = mix(col, c, front * line1(fabs(q.x) - 0.125f + (q.y - 0.09f) * 0.5f, 0.003f, fp) * step(0.085f, q.y) * step(q.y, 0.185f));
+            col = mix(col, b * (0.8f + 0.2f * step(0.5f, fract(an * 11.0f))), step(q.y, 0.045f));
+        }
+        if (part == PT_CHEST)
+            col = mix(col, c, front * line1(fabs(q.x) - 0.026f, 0.004f, fp) * step(0.075f, q.y) * step(q.y, 0.235f));
+    } else { // flannel, buttoned down the front
+        if (torso) {
+            col = mix(col, col * 0.6f, front * line1(q.x, 0.012f, fp));
+            col = mix(col, float3(0.62f, 0.58f, 0.48f), front * (1.0f - ss(0.006f, 0.006f + fp, length(float2(q.x, (fract(q.y * 14.0f) - 0.5f) / 14.0f)))));
+        }
+        if (part == PT_HOOD)
+            col = b;
+    }
+    if (torso && (w.top == 0 || w.top == 2 || w.top == 3)) // a full zip
+        col = mix(col, mix(c, float3(0.012f), 0.45f), front * line1(q.x, 0.0055f, fp));
+    if (part == PT_CUFF) {
+        col = w.top == 4 || w.top == 5 ? b * (0.8f + 0.2f * step(0.5f, fract(an * 9.0f))) : mix(col, c, 0.6f);
+        if (w.top != 4 && w.top != 5 && fabs(an) > 1.1f && fabs(an) < 2.0f && q.y > 0.03f && q.y < 0.075f)
+            col = float3(0.018f); // the tab
+    }
+    if (w.sponsor >= 0) {
+        int sp = w.sponsor, lay = sp % 3; // no two firms lay it out quite alike
+        float3 ink = inkOn(col);
+        if (part == PT_CHEST && front > 0.0f) {
+            if (lay == 0) // across the chest
+                col = decalInk(col, ink, AD, 32 + sp, float2(0.5f - hand * q.x / 0.23f, 0.5f - (q.y - 0.135f) / 0.0575f), fp / 0.23f);
+            else if (lay == 1) { // small, over the heart
+                col = decalInk(col, ink, AD, 32 + sp, float2(0.5f - (hand * q.x + 0.068f) / 0.11f, 0.5f - (q.y - 0.150f) / 0.0275f), fp / 0.11f);
+                col = decal(col, AD, 16 + sp, float2(0.5f - (hand * q.x + 0.068f) / 0.042f, 0.5f - (q.y - 0.188f) / 0.042f), fp / 0.042f);
+            } else
+                col = badge(col, AD, sp, float2(0.5f - hand * q.x / 0.095f, 0.5f - (q.y - 0.135f) / 0.095f), fp / 0.095f);
+        }
+        if (part == PT_CHEST && q.z < -0.05f) { // big across the back, seen when there is no pack over it
+            col = decal(col, AD, 16 + sp, float2(0.5f + hand * q.x / 0.13f, 0.5f - (q.y - 0.135f) / 0.13f), fp / 0.13f);
+            col = decalInk(col, ink, AD, 32 + sp, float2(0.5f + hand * q.x / 0.24f, 0.5f - (q.y - 0.042f) / 0.06f), fp / 0.24f);
+        }
+        if (arm) {
+            float out_ = part == PT_ARM || part == PT_FORE ? 1.0f : -1.0f; // which side of the sleeve faces out
+            if (part == PT_ARM && q.x * out_ > 0.035f)
+                col = badge(col, AD, sp, float2(0.5f - out_ * hand * q.z / 0.085f, 0.5f + (q.y - 0.135f) / 0.085f), fp / 0.085f);
+            if (part == PT_ARM2 && q.x * out_ > 0.03f) // the name run down the other sleeve
+                col = decalInk(col, inkOn(col), AD, 32 + sp, float2((q.y - 0.012f) / 0.215f, 0.5f + out_ * hand * q.z / 0.054f), fp / 0.215f);
+        }
+    }
+    // a bib goes over the top: its front, and the braces
+    if (w.legs == 1 && (torso || part == PT_SHOULDERS)) {
+        float3 bib = F.suit[1].xyz;
+        float brace = 0.0f, flap = 0.0f;
+        if (part == PT_CHEST) {
+            brace = line1(fabs(q.x) - 0.082f, 0.017f, fp);
+            flap = front * step(fabs(q.x), 0.105f) * step(q.y, 0.085f);
+        } else if (part == PT_SHOULDERS)
+            brace = line1(fabs(q.y - 0.165f) - 0.082f, 0.017f, fp);
+        else
+            flap = step(0.13f - 0.05f * front, q.y) * step(fabs(q.x), 0.135f);
+        col = mix(col, bib, max(brace, flap));
+        if (flap > 0.0f && part == PT_CHEST) {
+            col = mix(col, b, line1(q.y - 0.080f, 0.004f, fp));
+            col = mix(col, bib * 0.55f, line1(max(fabs(q.x) - 0.055f, fabs(q.y - 0.035f) - 0.025f), 0.003f, fp));
+        }
+        if (part == PT_CHEST && front > 0.0f && brace > 0.5f)
+            col = mix(col, float3(0.30f, 0.31f, 0.33f), step(fabs(q.y - 0.092f), 0.014f)); // buckles
+    }
+    return col;
+}
+static float3 legCloth(Garb w, int part, float3 q, float an, float tq, float hand, float fp, texture3d<float> NT, texture2d<float> AD, float3 main_, constant FrameU& F) {
+    float3 b = wearCol(F.wear[0].z), col = main_;
+    if (w.legPat != 0)
+        col = weave(w.legPat, main_, b, mix(b, float3(0.02f), 0.5f), q, an * 0.09f, q.y, tq, fp, NT);
+    if (part == PT_POCKET) { // q.y along the thigh, q.z out
+        col = col * 0.68f;
+        col = mix(col, b, line1(q.y + 0.040f, 0.011f, fp));
+        col *= 1.0f - 0.4f * line1(q.y + 0.026f, 0.004f, fp);
+        return col;
+    }
+    // one line round the leg, a little above the knee: each shape that meets there has its own idea of where that is
+    if (w.legs == 3 && (part == PT_KNEE || part == PT_SHIN || (part == PT_BULGE && tq > 0.2f) || (part == PT_THIGH && tq > 0.76f)))
+        col = b;
+    if (w.legs == 2 && (part == PT_THIGH || part == PT_KNEE || part == PT_BULGE))
+        col = mix(col, b, line1(fabs(an) - 1.57f, 0.07f, fp)); // a racing stripe down the side
+    else
+        col *= 1.0f - 0.25f * line1((fabs(an) - 1.57f) * 0.09f, 0.0025f, fp);
+    if (part == PT_SEAT)
+        col = mix(col, float3(0.020f), line1(q.y - 0.045f, 0.012f, fp) * 0.7f);
+    if (w.sponsor >= 0 && part == PT_THIGH && q.z > 0.04f && w.legs != 2)
+        col = decalInk(col, inkOn(col), AD, 32 + w.sponsor, float2(0.5f + hand * q.x / 0.11f, 0.5f + (q.y - 0.14f) / 0.0275f), fp / 0.11f);
+    return col;
+}
+// the other faces a board can have: contour lines, splatter, geometry, each in the board's own pair of colours
+static float3 boardAlt(int g, int d, float x, float y, bool base, float fp, texture3d<float> NT) {
+    float3 a, b;
+    if (d == 0) a = float3(0.80f, 0.42f, 0.03f), b = float3(0.015f, 0.018f, 0.03f);
+    else if (d == 1) a = float3(0.010f, 0.030f, 0.17f), b = float3(0.70f, 0.72f, 0.76f);
+    else if (d == 2) a = float3(0.85f, 0.30f, 0.42f), b = float3(0.86f, 0.72f, 0.55f);
+    else if (d == 3) a = float3(0.012f, 0.17f, 0.22f), b = float3(0.55f, 0.82f, 0.80f);
+    else if (d == 4) a = float3(0.012f, 0.012f, 0.016f), b = float3(0.82f, 0.52f, 0.010f);
+    else if (d == 5) a = float3(0.055f, 0.070f, 0.030f), b = float3(0.78f, 0.70f, 0.50f);
+    else if (d == 6) a = float3(0.24f, 0.60f, 0.030f), b = float3(0.012f, 0.016f, 0.012f);
+    else a = float3(0.85f, 0.62f, 0.008f), b = float3(0.30f, 0.012f, 0.012f);
+    if (base) {
+        float3 t = a;
+        a = b, b = t;
+    }
+    float2 m = float2(x * 0.15f, y * 0.785f); // metres
+    if (g == 1) {
+        float t = vn3(NT, float3(m * 6.0f, 0.5f), 150u + uint(d)) * 6.0f, line_ = 1.0f - ss(0.08f, 0.16f + fp * 20.0f, fabs(fract(t) - 0.5f));
+        return mix(a, b, line_);
+    }
+    if (g == 2) { // thrown paint: round spots of three sizes, their edges broken up
+        float3 c = a, third = mix(b, float3(0.02f, 0.30f, 0.50f), 0.7f);
+        float ragged = 0.11f * vn3(NT, float3(m * 70.0f, 0.5f), 151u);
+        for (int k = 0; k < 3; k++) {
+            float scale = k == 0 ? 8.0f : k == 1 ? 13.0f : 29.0f;
+            float2 p = m * scale + float2(0.37f, 0.61f) * float(k), i = floor(p), f = p - i;
+            uint h = hashu(uint(int(i.x) + 512) * 977u + uint(int(i.y) + 512) * 31u + uint(d * 8 + k));
+            float2 at = 0.34f + 0.32f * float2(float(h & 255u), float((h >> 8) & 255u)) / 255.0f;
+            float r = 0.12f + 0.22f * float((h >> 16) & 255u) / 255.0f, near_ = length(f - at) + ragged;
+            c = mix(c, k == 0 ? b : k == 1 ? third : float3(0.80f, 0.80f, 0.78f), 1.0f - ss(r - 0.02f, r + 0.02f + fp * scale, near_));
+        }
+        return c;
+    }
+    float2 cell = float2(m.x * 9.0f, m.y * 9.0f), i = floor(cell), f = fract(cell);
+    bool upper = (int(i.x + i.y + 40.0f) & 1) == 0 ? f.x + f.y > 1.0f : f.x > f.y;
+    uint h = hashu(uint(int(i.x) + 64) * 977u + uint(int(i.y) + 64) * 31u + (upper ? 7u : 0u) + uint(d));
+    uint k = h % 5u;
+    return k < 2u ? a : k < 4u ? b : mix(a, float3(0.80f, 0.79f, 0.74f), 0.85f);
+}
+// one sticker: at `at` metres from the board's middle, seen from its own side, turned by `turn`, size across and up
+static float3 sticker(float3 under, texture2d<float> AD, int code, float2 v, float2 at, float turn, float2 size, bool disc, float fp) {
+    float2 d = v - at;
+    float c = cos(turn), s = sin(turn);
+    float2 r = float2(c * d.x + s * d.y, c * d.y - s * d.x), uv = float2(0.5f + r.x / size.x, 0.5f - r.y / size.y);
+    if (disc) {
+        float o = length(r) - size.x * 0.56f;
+        if (o < 0.0f)
+            under = o > -0.004f ? float3(0.03f) : float3(0.84f, 0.83f, 0.80f);
+    }
+    return decal(under, AD, code, uv, fp / size.x);
+}
+static float3 boardStickers(float3 col, texture2d<float> AD, int sp, float2 v, bool base, float fp) {
+    if (fabs(v.x) > 0.16f)
+        return col;
+    int sp2 = (sp + 5) % 16, sp3 = (sp + 11) % 16;
+    if (base) { // one big one along it, and a friend
+        col = sticker(col, AD, 64 + sp, v, float2(0.0f, 0.20f), 1.45f, float2(0.50f, 0.125f), false, fp);
+        col = sticker(col, AD, 80 + sp2, v, float2(0.025f, -0.40f), -0.30f, float2(0.125f, 0.125f), false, fp);
+        col = sticker(col, AD, 16 + sp3, v, float2(-0.04f, 0.58f), 0.45f, float2(0.085f, 0.085f), true, fp);
+    } else {
+        col = sticker(col, AD, 80 + sp, v, float2(-0.015f, 0.555f), 0.22f, float2(0.135f, 0.135f), false, fp);
+        col = sticker(col, AD, 16 + sp2, v, float2(0.045f, 0.425f), -0.40f, float2(0.070f, 0.070f), true, fp);
+        col = sticker(col, AD, 64 + sp3, v, float2(0.012f, 0.010f), 1.75f, float2(0.25f, 0.0625f), false, fp);
+        col = sticker(col, AD, 64 + sp, v, float2(0.0f, -0.545f), -0.20f, float2(0.245f, 0.061f), false, fp);
+        col = sticker(col, AD, 16 + sp3, v, float2(-0.05f, -0.43f), 0.55f, float2(0.062f, 0.062f), true, fp);
+    }
+    return col;
+}
 static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n, thread const uchar* ls, int m0,
-                      texture3d<float> NT, constant FrameU& F) {
+                      texture3d<float> NT, texture2d<float> AD, constant FrameU& F) {
     float e = clamp(fp * 0.6f, 0.0022f, 0.02f);
     float2 k = float2(1.0f, -1.0f);
     int id;
@@ -2384,14 +2992,20 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
     DEV const Prim& b = prims[pid];
     float3 q;
     primD(P, b, q, NT, false);
-    int m = int(b.m.y + 0.5f);
+    int m = int(b.m.y + 0.5f), part = int((b.m.y - float(m)) * 64.0f + 0.5f);
+    bool on = F.wear[3].w > 0.5f; // nothing packed: the kit as it was first made
+    Garb w = wearOf(F);
+    float hand = dot(cross(b.X.xyz, b.Y.xyz), b.Z.xyz) > 0.0f ? 1.0f : -1.0f; // a goofy rider is a mirror image: keep lettering the right way round
     float L = max(b.o.w, 0.01f), an = atan2(q.x, q.z), dust = vn3(NT, q * 19.0f + b.e.z, 7u), cling = 0.0f;
     uint sd = uint(b.e.z);
     float tq = clamp(q.y / L, 0.0f, 1.0f), mid = ss(0.0f, 0.18f, tq) * (1.0f - ss(0.82f, 1.0f, tq));
     if (m == M_JACKET) {
         bool shell = b.Y.w < 0.10f;
         float hy = b.m.x > 3.5f ? q.y - hemY(NT, q, b.m.w, sd) : q.y;
-        S.alb = (F.suit[0].w > 0.0f ? F.suit[0].xyz : float3(0.70f, 0.130f, 0.022f)) *
+        float3 col = F.suit[0].w > 0.0f ? F.suit[0].xyz : float3(0.70f, 0.130f, 0.022f);
+        if (on)
+            col = topCloth(w, part, q, an, tq, hand, fp, NT, AD, col, F);
+        S.alb = col *
                 (0.90f + 0.12f * vn3(NT, q * 14.0f, 111u) + 0.10f * vn3(NT, q * 3.7f, 109u));
         S.alb *= mix(1.0f, 0.80f + 0.28f * ss(-0.6f, 0.7f, cloth(NT, q, L, sd)), mid);
         if (!shell) {
@@ -2409,9 +3023,16 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         S.sheen = 0.13f;
         S.spec = shell ? 0.070f : 0.028f;
         S.gloss = shell ? 20.0f : 8.0f;
+        if (on && w.top == 3) // nylon catches the light, and each channel stands proud
+            S.N = normalize(S.N + b.Y.xyz * (0.38f * sin(fract(q.y * 15.0f + 0.25f) * 6.283f) * ow(0.05f, fp))), S.spec = 0.11f, S.gloss = 26.0f;
+        if (on && w.top >= 4)
+            S.spec = 0.012f, S.sheen = 0.16f;
         cling = 0.12f;
     } else if (m == M_PANTS) {
-        S.alb = (F.suit[0].w > 0.0f ? F.suit[1].xyz : float3(0.040f, 0.041f, 0.046f)) * (0.85f + 0.30f * vn3(NT, q * 11.0f, 113u)) *
+        float3 col = F.suit[0].w > 0.0f ? F.suit[1].xyz : float3(0.040f, 0.041f, 0.046f);
+        if (on)
+            col = legCloth(w, part, q, an, tq, hand, fp, NT, AD, col, F);
+        S.alb = col * (0.85f + 0.30f * vn3(NT, q * 11.0f, 113u)) *
                 mix(1.0f, 0.72f + 0.46f * ss(-0.6f, 0.7f, cloth(NT, q, L, sd)), mid);
         S.N = bump(NT, S.N, q, 38.0f, 0.12f * ow(0.026f, fp), 109u);
         S.wrap = 0.08f;
@@ -2426,19 +3047,79 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         S.sheen = 0.060f;
         cling = 0.24f;
         S.N = bump(NT, S.N, q, 70.0f, 0.12f * ow(0.014f, fp), 115u);
-    } else if (m == M_HELMET) {
-        S.alb = F.suit[0].w > 0.0f ? F.suit[2].xyz : float3(0.030f, 0.031f, 0.034f);
-        S.spec = 0.10f;
-        S.gloss = 34.0f;
-        S.fres = 0.04f;
-        cling = 0.10f;
-        if (fabs(q.y - 0.018f) < 0.020f) {
-            S.alb = float3(0.055f, 0.055f, 0.060f);
-            S.fres = 0.0f;
-            S.spec = 0.03f;
+        if (on) {
+            float wob = 0.85f + 0.3f * vn3(NT, q * 23.0f, 107u);
+            if (part == PT_FACE)
+                S.alb = float3(0.015f, 0.015f, 0.018f) * wob;
+            else {
+                float3 col = wearCol(F.wear[2].z), palm = wearCol(F.wear[2].w);
+                if (w.glove == 1 && (b.m.x < 0.5f && b.Y.w < 0.03f || q.z > 0.012f && b.m.x < 3.5f))
+                    col = palm; // leather palms and fingers
+                if (w.glove == 2 && b.m.x > 3.5f && fabs(q.y - 0.065f) < 0.018f)
+                    col = palm;
+                if (b.m.x > 3.5f && w.glove != 2 && q.y > 0.085f)
+                    col = mix(col, float3(0.02f), 0.6f);
+                S.alb = col * wob;
+            }
         }
-        S.alb *= 1.0f - 0.8f * max(1.0f - ss(0.008f, 0.012f, fabs(fabs(q.x) - 0.045f)), 0.0f) *
-                            ss(0.075f, 0.085f, q.y) * (1.0f - ss(0.045f, 0.055f, fabs(q.z)));
+    } else if (m == M_HELMET) {
+        if (on && (w.head == 4 || w.head == 5)) { // knitted: ribs up it, a turned band, the firm's tab on one side
+            float3 main_ = F.suit[2].xyz, two = wearCol(F.wear[1].z);
+            bool bobble = b.e.y < 0.05f;
+            float rib = sin(an * 34.0f) * ow(0.022f, fp);
+            float3 col = bobble ? mix(main_, two, step(0.1f, vn3(NT, q * 60.0f, 160u)) * 0.5f + 0.5f) : main_;
+            if (!bobble && q.y < 0.022f)
+                col = w.head == 5 ? two : main_ * 0.72f;
+            if (!bobble && w.head == 5 && q.y > 0.040f && q.y < 0.062f)
+                col = two;
+            col *= 0.88f + 0.12f * rib + 0.20f * vn3(NT, q * 120.0f, 161u) * ow(0.012f, fp);
+            if (!bobble && fabs(q.y - 0.018f) < 0.011f && fabs(an) > 0.95f) // the goggle strap over the fold
+                col = wearCol(F.wear[1].y);
+            if (w.sponsor >= 0 && !bobble && fabs(q.x) > 0.06f)
+                col = badge(col, AD, w.sponsor, float2(0.5f + sign(q.x) * hand * q.z / 0.058f, 0.5f - (q.y - 0.040f) / 0.058f), fp / 0.058f);
+            S.alb = col;
+            S.N = normalize(S.N + (b.X.xyz * cos(an) - b.Z.xyz * sin(an)) * (0.30f * cos(an * 34.0f) * ow(0.022f, fp)));
+            S.spec = 0.008f;
+            S.gloss = 6.0f;
+            S.sheen = 0.20f;
+            S.fres = 0.0f;
+            S.wrap = 0.2f;
+            cling = 0.14f;
+        } else {
+            S.alb = F.suit[0].w > 0.0f ? F.suit[2].xyz : float3(0.030f, 0.031f, 0.034f);
+            S.spec = 0.10f;
+            S.gloss = 34.0f;
+            S.fres = 0.04f;
+            cling = 0.10f;
+            if (fabs(q.y - 0.018f) < 0.020f) {
+                S.alb = float3(0.055f, 0.055f, 0.060f);
+                S.fres = 0.0f;
+                S.spec = 0.03f;
+            }
+            S.alb *= 1.0f - 0.8f * max(1.0f - ss(0.008f, 0.012f, fabs(fabs(q.x) - 0.045f)), 0.0f) *
+                                ss(0.075f, 0.085f, q.y) * (1.0f - ss(0.045f, 0.055f, fabs(q.z)));
+            if (on) { // q.x across, q.y up, q.z forward; the box is the peak, whose own q.y runs forward
+                float3 two = wearCol(F.wear[1].z), col = F.suit[2].xyz;
+                bool peak = b.m.x > 0.5f;
+                if (peak)
+                    col = w.head == 2 || w.head == 1 ? two : col;
+                else {
+                    if (w.head == 1)
+                        col = mix(col, two, ss(0.050f, 0.056f, q.y + 0.10f * q.z));
+                    if (w.head == 3 && q.y > 0.03f)
+                        col = mix(col, two, max(line1(q.x, 0.015f, fp), line1(fabs(q.x) - 0.034f, 0.005f, fp)));
+                    if (w.head == 0 && fabs(q.y - 0.044f) < 0.005f)
+                        col = two;
+                    if (fabs(q.y - 0.018f) < 0.020f) // the goggle strap round it
+                        col = mix(wearCol(F.wear[1].y), float3(0.55f), line1(fabs(q.y - 0.018f) - 0.012f, 0.002f, fp));
+                    else if (w.head != 3) // vents
+                        col *= 1.0f - 0.8f * (1.0f - ss(0.008f, 0.012f, fabs(fabs(q.x) - 0.045f))) * ss(0.085f, 0.095f, q.y) * (1.0f - ss(0.045f, 0.055f, fabs(q.z)));
+                    if (w.sponsor >= 0 && fabs(q.x) > 0.075f)
+                        col = badge(col, AD, w.sponsor, float2(0.5f + sign(q.x) * hand * (q.z + 0.012f) / 0.068f, 0.5f - (q.y - 0.068f) / 0.068f), fp / 0.068f);
+                }
+                S.alb = col;
+            }
+        }
     } else if (m == M_PACK) {
         S.alb = float3(0.036f, 0.037f, 0.042f) * (0.8f + 0.4f * vn3(NT, q * 17.0f, 116u));
         S.spec = 0.040f;
@@ -2453,6 +3134,21 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
                     0.7f * (1.0f - ss(0.009f, 0.011f + fp * 0.4f, fabs(q.x + 0.004f))));
         S.alb = mix(S.alb, float3(0.13f, 0.13f, 0.135f),
                     0.6f * (1.0f - ss(0.0025f, 0.004f + fp * 0.5f, fabs(q.y - 0.075f - 0.25f * q.x * q.x))));
+        if (on) {
+            float3 main_ = wearCol(F.wear[3].x), two = wearCol(F.wear[3].y);
+            float3 col = part == PT_PACK_FRONT ? two : main_;
+            col = mix(col, float3(0.02f), line1(q.x + 0.004f, 0.009f, fp) * 0.6f * step(float(PT_PACK) - 0.5f, float(part)) * step(float(part), float(PT_PACK) + 0.5f));
+            if (part == PT_PACK_TOP)
+                col = mix(col, two, line1(q.y + 0.028f, 0.008f, fp));
+            if (w.sponsor >= 0 && q.z > 0.02f) { // the pack's back faces whoever is following
+                if (part == PT_PACK_TOP)
+                    col = decalInk(col, inkOn(col), AD, 32 + w.sponsor, float2(0.5f - hand * q.x / 0.205f, 0.5f - (q.y - 0.006f) / 0.052f), fp / 0.205f);
+                if (part == PT_PACK_FRONT || part == PT_PACK)
+                    col = badge(col, AD, w.sponsor, float2(0.5f - hand * q.x / 0.11f, 0.5f - (q.y - 0.005f) / 0.11f), fp / 0.11f);
+            }
+            col = mix(col, float3(0.105f, 0.100f, 0.095f), 0.35f * wear);
+            S.alb = col * (0.85f + 0.3f * vn3(NT, q * 17.0f, 116u));
+        }
     } else if (m == M_STRAP) {
         S.alb = float3(0.046f, 0.046f, 0.050f);
         S.spec = 0.05f;
@@ -2470,6 +3166,32 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         S.gloss = 24.0f;
         S.sheen = 0.03f;
         cling = 0.60f;
+        if (on) {
+            cling = 0.34f; // enough snow to look ridden in, not so much that the colours go
+            float3 main_ = wearCol(F.wear[2].x), trim = wearCol(F.wear[2].y), col = main_;
+            if (b.m.x > 0.5f)
+                col = trim; // sole and toe cap
+            else if (b.Y.w > b.e.y) { // the foot: q.y towards the toe, q.z up
+                if (w.boot != 1 && q.z > 0.030f && fabs(q.x) < 0.024f && fract(q.y * 42.0f) < 0.38f)
+                    col = trim;
+                if (w.boot == 1) {
+                    float r = length(float2(q.x, q.y - 0.085f));
+                    col = r < 0.021f ? (r < 0.009f ? float3(0.35f) : trim) : col;
+                }
+                if (w.boot == 2 && fabs(q.x) > 0.028f && fract((q.y - q.z * 1.4f) * 17.0f) < 0.36f && q.y > 0.04f && q.y < 0.16f)
+                    col = trim;
+                col = mix(col, trim, line1(q.z + 0.030f, 0.006f, fp));
+            } else { // the ankle: q.y up, q.z forward
+                if (w.boot != 1 && q.z > 0.040f && fabs(q.x) < 0.028f && fract(q.y * 36.0f + 0.5f * step(0.0f, q.x)) < 0.34f)
+                    col = trim;
+                if (w.boot == 1 && length(float2(q.x, q.y - 0.11f)) < 0.022f && q.z > 0.03f)
+                    col = trim;
+                if (w.boot == 2 && fabs(q.x) > 0.04f)
+                    col = mix(col, trim, line1(q.y - 0.085f + q.z * 0.6f, 0.008f, fp));
+                col = mix(col, main_ * 0.35f, line1(q.y - 0.158f, 0.014f, fp));
+            }
+            S.alb = col * (0.85f + 0.3f * vn3(NT, q * 27.0f, 107u));
+        }
     } else if (m == M_GOLD) {
         int art = int(F.suit[1].w + 0.5f); // the board: 0 the plain one
         if (q.z < 0.0f) { // waxed golden base, brushed and scratched
@@ -2482,7 +3204,7 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
                                        0.35f * vn3(NT, float3(q.x * 5.0f, q.y * 4.0f, 3.0f), 126u)));
             S.alb = mix(S.alb, float3(0.36f),
                         ss(b.X.w - 0.012f, b.X.w - 0.007f, fabs(q.x)) * (1.0f - ss(L - 0.30f, L - 0.24f, fabs(q.y))));
-            if (F.suit[0].w > 0.0f)
+            if (F.suit[0].w > 0.0f && !(on && (int(F.wear[3].z) & 1) != 0))
                 S.alb = S.alb.y * 2.3f * F.suit[2].xyz + 0.02f;
             if (art > 0)
                 S.alb = boardArt(art, q.x / b.X.w, q.y / L, true, fp) * (0.90f + 0.16f * vn3(NT, float3(q.x * 120.0f, q.y * 1.6f, 0.0f), 118u));
@@ -2496,11 +3218,37 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
             S.gloss = 60.0f;
             cling = 0.95f;
         }
+        if (on) {
+            bool base = q.z < 0.0f;
+            float x = q.x / b.X.w, y = q.y / L;
+            if (w.graphic > 0)
+                S.alb = boardAlt(w.graphic, art, x, y, base, fp, NT) * (base ? 0.92f : 1.0f);
+            if (w.sticker >= 0) // seen from its own side, in metres on a board of the usual size
+                S.alb = boardStickers(S.alb, AD, w.sticker, float2((base ? 1.0f : -1.0f) * hand * x * 0.150f, y * 0.785f), base, fp * 0.150f / b.X.w);
+            if ((int(F.wear[3].z) & 2) != 0) // stood up to be looked at: brushed clean
+                cling = min(cling, 0.10f);
+            else if (!base)
+                cling = 0.72f;
+        }
     } else if (m == M_GOGGLE) {
         S.alb = float3(0.02f, 0.015f, 0.01f);
         S.fres = 0.12f;
         S.spec = 1.2f;
         S.gloss = 220.0f;
+        if (on) { // a mirrored lens in its frame: q.x across, q.y up
+            float3 lens = wearCol(F.wear[1].x);
+            float rim = max(fabs(q.x) / b.X.w, fabs(q.y) / b.o.w);
+            if (rim > 0.80f) {
+                S.alb = wearCol(F.wear[1].y);
+                S.fres = 0.02f;
+                S.spec = 0.08f;
+                S.gloss = 30.0f;
+            } else { // sky over snow, in the tint of it
+                float t = q.y / b.o.w + 0.35f * q.x / b.X.w;
+                S.alb = lens * (0.16f + 0.95f * ss(-0.55f, 0.75f, t)) + 0.16f * line1(t - 0.18f, 0.02f, 0.20f);
+                S.fres = 0.07f;
+            }
+        }
     } else {
         S.snow = 1.0f;
         S.wrap = 0.12f;
@@ -2533,7 +3281,7 @@ struct RidF {
 fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2)]], constant FrameU& F [[buffer(0)]],
                      DEV const Prim* P [[buffer(1)]], texture3d<float> NT [[texture(0)]],
                      depth2d_array<float> SM [[texture(1)]], texture2d<float> RS [[texture(2)]],
-                     texture3d<float> Lt [[texture(3)]]
+                     texture3d<float> Lt [[texture(3)]], texture2d<float> AD [[texture(4)]]
 #ifdef TEMPORAL
                      , DEV const Prim* PP [[buffer(3)]]
 #endif
@@ -2584,7 +3332,7 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     }
     float3 Q = o + d * t;
     float fp = t * px;
-    Surf S = surfRider(Q, id, fp, P, F.nPrim, ls, m, NT, F);
+    Surf S = surfRider(Q, id, fp, P, F.nPrim, ls, m, NT, AD, F);
     if (F.own.w > 1.5f) {
         S.alb = mix(S.alb, float3(0.45f, 0.75f, 1.0f), 0.75f);
         S.spec = 0.0f;
@@ -2618,6 +3366,10 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
         float u = sat(1.0f + dot(d, S.N));
         float3 hue = auroraHue(0.5f + 0.7f * sin((Q.y - F.rider.y) * 4.5f - F.camP.w * 3.5f));
         c = mix(c, hue * 1.6f, F.slope.z * sat(0.04f + 1.2f * u * u * u)); // the edges, so the rider and jacket still read
+    }
+    if (F.night.x > 0.0f) {
+        float3 to, e = spotLight(Q, S.N, 0.2f, F, to);
+        c = underNight(c, e * alb * (1.7f * ao), F);
     }
     c = weatherFog(c, t, d, F);
     RidF q;
@@ -2894,10 +3646,15 @@ vertex UiO uiV(uint vid [[vertex_id]], uint iid [[instance_id]], const device UI
     o.k = q.k;
     return o;
 }
-fragment float4 uiF(UiO in [[stage_in]], texture2d<float> A [[texture(0)]]) {
+fragment float4 uiF(UiO in [[stage_in]], texture2d<float> A [[texture(0)]], texture2d<float> AD [[texture(1)]]) {
     float a = in.c.w;
     int ty = int(in.k.x + 0.5f);
     float2 u = in.p / (in.hs * 2.0f) + 0.5f;
+    if (ty == 6) { // a piece of the sponsors' artwork: k.y says which, uv runs across it
+        float4 b = adBox(int(in.k.y + 0.5f)), t = AD.sample(sLin, b.xy + b.zw * clamp(in.uv, 0.004f, 0.996f), level(max(log2(b.z * 4096.0f / max(in.hs.x * 2.0f, 1.0f)), 0.0f)));
+        a *= t.w;
+        return float4(t.xyz * in.c.xyz * a, a);
+    }
     if (ty == 1)
         a *= A.sample(sLin, in.uv).x;
     else if (ty == 0 || ty == 5) {

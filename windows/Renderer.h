@@ -6,6 +6,7 @@
 #include "Gpu.h"
 #include "Dlss.h"
 #include "Font.h"
+#include "Ads.h"
 #include <future>
 #include "../src/Rider.h"
 #include "../src/Field.h"
@@ -117,7 +118,7 @@ struct Renderer {
     FrameU base;
     V3 sun, sunF;
     struct Pipes {
-        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, fall, wind, puff, fin;
+        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, fall, wind, puff, glow, spark, fin;
         MTLComputePipelineState pow, light, shaft;
     } pipe[3]; // full, lite, temporal
     MTLRenderPipelineState pUp, pUI, pTreeSh, pTerSh, pImpB, pShade;
@@ -125,7 +126,7 @@ struct Renderer {
     MTLComputePipelineState kWide, kFarV, kFarB, kClear, kStamp, kMip, kSplat, kRes, kOcc, kGrains, kRidSh, kDown,
         kBlur, kCompose;
     MTLDepthStencilState dWrite, dRead, dShadow;
-    MTLTexture tC, tCN, tPack, tWear, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tSky,
+    MTLTexture tC, tCN, tPack, tWear, tW, tFC, tTL, tFb, tNT, tBG, tSM, tTrail, tTrailLv[TRAIL_MIPS + 1], tRS[2], tWM, tAds, tSky,
         tShade, tImA, tImB, vDens, vLight, vOcc;
     F4 impDim[6]; // portrait half width, foot, top
     MTLBuffer bPatchI, bFarV, bMV, bMI, bGrid, bGrain;
@@ -152,7 +153,7 @@ struct Renderer {
     }; // the last bucket holds portraits, which have no mesh
     static const int COLS = 2048, ROWS = 720, SECT = 32, RINGN = 3, MAXSPLAT = 170000, MAXGRAIN = 28000, FLAKES = 1500;
     struct Slot {
-        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff, life, cast;
+        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff, life, cast, glow;
     } slot[RINGN];
     // Life.h keeps its meshes and instances apart from the timber's: one buffer of each, and a range per shape
     static const int MAXLIFE = 1024;
@@ -240,7 +241,7 @@ struct Renderer {
         o.clampDepth = o.bias = dep == MTLPixelFormatDepth16Unorm; // the sun maps
         if (lite == 2 && dep == F_DEP) { // the temporal scene pass carries the rider's motion beside the colour
             o.color.push_back(MTLPixelFormatRGBA32Float);
-            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") && strcmp(v, "fallV") ? 1 : 2; // and that of flags, crowd, Life.h, falling snow
+            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") && strcmp(v, "fallV") && strcmp(v, "sparkV") ? 1 : 2; // and that of flags, crowd, Life.h, falling snow
             o.samples = 1;
             o.coverage = false;
         }
@@ -486,6 +487,8 @@ struct Renderer {
             jobs.push_back([=, this] { p->sky = rend("skyV", "skyF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->grain = rend("grainV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->puff = rend("puffV", "puffF", F_HDR, F_DEP, ms, 1, false, v); });
+            jobs.push_back([=, this] { p->glow = rend("glowV", "glowF", F_HDR, F_DEP, ms, 1, false, v); });
+            jobs.push_back([=, this] { p->spark = rend("sparkV", "glowF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->flake = rend("flakeV", "grainF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->fall = rend("fallV", "fallF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->wind = rend("windV", "windF", F_HDR, F_DEP, ms, 1, false, v); });
@@ -756,6 +759,7 @@ struct Renderer {
             s.prim = buf(nullptr, (1 + MAXGUEST) * 128 * sizeof(Prim)); // the player, then the rivals; 128 of them end on a 256-byte boundary
             s.was = buf(nullptr, (1 + MAXGUEST) * 128 * sizeof(Prim));
             s.puff = buf(nullptr, MAXPUFF * sizeof(PuffI));
+            s.glow = buf(nullptr, MAXGLOW * sizeof(LifeGlow));
             s.life = buf(nullptr, MAXLIFE * sizeof(LInst));
             s.cast = CO.open ? buf(nullptr, CASTS * sizeof(TInst)) : MTLBuffer();
             s.em = buf(nullptr, 400 * sizeof(EmState));
@@ -789,7 +793,12 @@ struct Renderer {
                 memset(&px[(size_t)y * w], 255, w);
         tWM = tex2(MTLPixelFormatR8Unorm, w, h, false, MTLTextureUsageShaderRead);
         put(tWM, px.data(), w);
+        if (ads.valid()) { // once: the art is handed over the first time, and the next mountain raised keeps the texture
+            tAds = tex2(MTLPixelFormatRGBA8Unorm, AdArt::W, AdArt::H, true, MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget);
+            put(tAds, ads.get().px.data(), AdArt::W * 4);
+        }
     }
+    std::future<AdArt> ads = std::async(std::launch::async, [] { return AdArt(); }); // drawn while everything else is made ready
     void setupSun() {
         auto dir = [](float el, float az) {
             el *= PI / 180;
@@ -919,6 +928,7 @@ struct Renderer {
         r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, sh.size());
         r.endEncoding();
         cb.generateMipmaps(tImA);
+        cb.generateMipmaps(tAds);
         cb.generateMipmaps(tImB);
         cb.generateMipmaps(tShade);
         cb.commit();
@@ -1257,14 +1267,20 @@ struct Renderer {
         int who = 0; // the same rider from frame to frame
         int board = 0;  // their board's graphic (Kit.h), 0 the plain one
         float size = 1; // and how tall they are drawn
+        Worn worn{};    // what they have on (Wardrobe.h); its suit is the one above
     };
     struct PuffI {
-        float x, y, z, r, a, spin, x0, x1;
+        float x, y, z, r, a, spin, dye, hot;
     };
     static const int MAXGUEST = 16; // riders besides the player that can be drawn; MAXRIV of them throw sun shadows
     static const int MAXPUFF = 760; // the rivals' snow first, then whatever Life.h is stirring
+    static const int MAXGLOW = 6000; // lamps, flares, flashes and sparks (Night.h)
+    int torch = 0;                   // the head torch option: 0 at dusk and by night, 1 on, 2 off
+    int torchOwn = -1;               // the player's torch as pressed on the run, over the option; -1 until it is
+    int lampsLit = 0;                // how many lit the last picture, for tests and proofs
     std::vector<Guest> guests;
     Suit suit{}; // the player's jacket, set by the game and kept; all zero is the orange it was made in
+    Worn worn{};      // and everything they have on; all zero is the figure as first made
     bool deck = false; // show the board by itself, large
     int board = 0; // the player's board graphic and height, likewise
     float size = 1;
@@ -1276,6 +1292,7 @@ struct Renderer {
         F4 q, bb0, bb1, own;
         Suit suit;
         int board;
+        Worn worn;
         int nPrim;
         size_t prim, tiles;
         float glow;
@@ -1302,6 +1319,38 @@ struct Renderer {
         q = {mx(-1, q.x - .004f), mx(-1, q.y - .006f), mn(1, q.z + .004f), mn(1, q.w + .006f)};
         return q.x < q.z && q.y < q.w;
     }
+    // the grade of the hour and the lamps that reach the snow this frame, for the shaders
+    void lampFrame(FrameU& F, Life& life, V3 rider, V3 ahead, float z) {
+        Hour hr = HOURS[CO.light];
+        { // under cloud the low sun has less of its colour to give
+            const float k = .62f * skyAt(z).cloud;
+            for (float* c : {hr.hi, hr.lo}) {
+                const float l = .3f * c[0] + .5f * c[1] + .2f * c[2];
+                for (int i = 0; i < 3; i++)
+                    c[i] = lrp(c[i], l * (i == 2 ? 1.10f : i ? 1.f : .95f), k);
+            }
+        }
+        F.gradeHi = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
+        F.gradeLo = {hr.lo[0], hr.lo[1], hr.lo[2], hr.amount};
+        const bool lit = nightHour();
+        Life::Lamp got[MAXLAMP];
+        float weight[MAXLAMP];
+        static const std::vector<Life::Lamp> none;
+        const V3 focus = rider + norm(v3(ahead.x, 0, ahead.z) + v3(0, 0, 1e-3f)) * 14.f;
+        const int n = pickLamps(lit ? life.lamps : none, life.moving, life.passing, focus, got, weight);
+        const float dusk = CO.light == 2 ? .72f : 1.f;
+        for (int i = 0; i < n; i++) {
+            const Life::Lamp& l = got[i];
+            const bool round = l.cone >= PI;
+            const float out = round ? -2.f : std::cos(l.cone), in = round ? -1.f : std::cos(l.cone * (l.cone < TORCH_CONE ? .08f : .45f));
+            const float k = weight[i] * dusk;
+            F.spot[i * 3] = f4(l.p, l.range);
+            F.spot[i * 3 + 1] = f4(l.dir, out);
+            F.spot[i * 3 + 2] = f4(l.col * k, 1.f / mx(.05f, in - out));
+        }
+        F.night = {(float)n, lit ? 1.f : 0.f, 0, 0};
+        lampsLit = n;
+    }
     void frame(MTLCommandBuffer cb, MTLTexture target, Sim& s, const Body& b, const Cam& cam, double simT,
                double wall, float fade, const UIBatch& ui) {
         Slot& S = slot[ring];
@@ -1314,6 +1363,10 @@ struct Renderer {
         FrameU F = base;
         F.suit[0] = suit.jacket, F.suit[1] = suit.pants, F.suit[2] = suit.helmet;
         F.suit[1].w = (float)board; // which graphic is on the deck and the base
+        for (int i = 0; i < 4; i++)
+            F.wear[i] = worn.wear[i];
+        if (deck && F.wear[3].w > 0)
+            F.wear[3].z += 2; // on show, not in the snow
         float asp = (float)T.H / T.W;
         V3 cp = cam.p;
         float dtc = (float)mx(1e-3f, (float)(wall - lastT));
@@ -1388,6 +1441,7 @@ struct Renderer {
         }
         F.slope.z = b.glow; // the Aurora about him
         Rig rig;
+        rig.cut = worn.cut;
         if (deck)
             buildDeck(b, rig);
         else {
@@ -1420,6 +1474,18 @@ struct Renderer {
         // the others: the same figure in his own colours. Each gets a tile map of just the part of the screen he covers
         std::vector<Drawn> drawn;
         int cast = 0;
+        // whose head torches are to be lit: where each head is, and which way its owner is going
+        std::vector<Life::Torch> torches;
+        auto torchOf = [&](const Rig& g, const Body& body, int who, bool own) {
+            for (const Prim& q : g.P)
+                if ((int)q.m.y == M_HELMET) {
+                    V3 way = v3(body.v.x, 0, body.v.z);
+                    torches.push_back({v3(q.o.x, q.o.y, q.o.z), len(way) > 2 ? norm(way) : headOf(body.yaw), who, own});
+                    return;
+                }
+        };
+        if (!deck)
+            torchOf(rig, b, 0, true);
         {
             size_t at = (tileScratch.size() + 63) & ~(size_t)63;
             const size_t room = S.tiles.length / sizeof(RiderTile);
@@ -1445,8 +1511,11 @@ struct Renderer {
                     veil |= away < 1.9f;
                 }
                 Rig h;
+                h.cut = g.worn.cut;
                 buildRider(g.body, (float)std::fmod(wall, 4096) + 7.3f * g.who, h);
                 sizeRig(h, g.body, g.size);
+                if (!g.ghost)
+                    torchOf(h, g.body, 1 + g.who, false);
                 const size_t n = std::min<size_t>(h.P.size(), 32 * RIDER_WORDS);
                 Drawn d;
                 d.prim = (size_t)(1 + g.who) * 128;
@@ -1474,6 +1543,7 @@ struct Renderer {
                 d.bb0 = f4(a, 0);
                 d.bb1 = f4(z, 0);
                 d.suit = g.suit;
+                d.worn = g.worn;
                 d.glow = g.ghost ? 0.f : g.body.glow;
                 d.board = g.board;
                 d.own = {(float)(x0 * RIDER_TILE), (float)(y0 * RIDER_TILE), (float)((x1 - x0 + 1) * RIDER_TILE), veil ? 2.f : 1.f};
@@ -1481,6 +1551,8 @@ struct Renderer {
             }
         }
         Life& life = *W->life; // posed here, so that play, replays and pictures all have it without asking
+        life.torches = torches, life.torchMode = torch, life.torchOwn = torchOwn, life.calm = calm, life.gale = v3(F.gale.x, F.gale.y, F.gale.z);
+        life.haze = sat(mx(F.wx.y, 160 * F.wx.w * sat(F.wx.x)));
         {
             const float tH = cam.tanH, tV = cam.tanH * asp, kH = std::sqrt(1 + tH * tH), kV = std::sqrt(1 + tV * tV);
             life.update(*W, cp, cam.r, b.p, b.speed, wall, [&](V3 c, float rad) {
@@ -1490,13 +1562,13 @@ struct Renderer {
             });
             for (const LifePuff& p : life.puffs) // age zero of a life of one: drawn as given
                 if (puffs.size() < MAXPUFF)
-                    puffs.push_back({p.p, {0, 0, 0}, p.r, p.a, p.spin, 0, -1.f});
+                    puffs.push_back({p.p, {0, 0, 0}, p.r, p.a, p.spin, 0, -1.f, p.dye, p.hot});
         }
         const int nPuff = (int)std::min<size_t>(puffs.size(), MAXPUFF);
         for (int i = 0; i < nPuff; i++) {
             const Puff& p = puffs[(size_t)i];
             const float u = p.age / p.life, fade = p.life < 0 ? 1 : ss(0, .08f, u) * (1 - u) * (1 - u);
-            ((PuffI*)S.puff.contents)[i] = {p.p.x, p.p.y, p.p.z, p.r, p.a * fade, p.spin + (p.life < 0 ? 0 : .8f * p.age), 0, 0};
+            ((PuffI*)S.puff.contents)[i] = {p.p.x, p.p.y, p.p.z, p.r, p.a * fade, p.spin + (p.life < 0 ? 0 : .8f * p.age), p.dye, p.hot};
         }
         guests.clear();
         puffs.clear();
@@ -1560,6 +1632,12 @@ struct Renderer {
         pg.grid = F.grid;
         F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, contrast ? 1.f : 0.f};
         F.lamp = life.lamp;
+        lampFrame(F, life, b.p, cam.f, b.p.z);
+        const int nGlow = (int)std::min<size_t>(life.glows.size(), MAXGLOW), nSpark = (int)std::min<size_t>(life.sparks.size(), (size_t)(MAXGLOW - nGlow));
+        if (nGlow)
+            memcpy(S.glow.contents, life.glows.data(), (size_t)nGlow * sizeof(LifeGlow));
+        if (nSpark)
+            memcpy((LifeGlow*)S.glow.contents + nGlow, life.sparks.data(), (size_t)nSpark * sizeof(LifeGlow));
         if (W->thingsSerial != thingsSeen) { // snowmen, letters and the rest (Goals.h)
             uint32_t from = W->thingsFrom, to = std::min<uint32_t>(W->thingsTo, (uint32_t)W->things.size());
             if (!thingsSeen) // new buffers: all of it
@@ -1854,7 +1932,7 @@ struct Renderer {
         auto mesh = [&](int a, int z) {
             r.setRenderPipelineState(PL.tree);
             r.setVertexBuffer(bMV, 0, 1);
-            r.setFragmentTextures({tBG, tSM, tNT, tFb, tWM, vLight, RSM});
+            r.setFragmentTextures({tBG, tSM, tNT, tFb, tWM, vLight, RSM, tAds});
             for (int m = a; m < z; m++)
                 if (!bucket[m].empty()) {
                     r.setVertexBuffer(S.inst, 0, 2);
@@ -1887,7 +1965,7 @@ struct Renderer {
                 if (temporal)
                     r.setFragmentBuffer(S.was, 0, 3);
                 r.setFragmentBuffer(S.tiles, sunTiles * sizeof(RiderTile), 2);
-                r.setFragmentTextures({tNT, tSM, RSM, vLight});
+                r.setFragmentTextures({tNT, tSM, RSM, vLight, tAds});
                 r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4);
             }
         }
@@ -1903,13 +1981,15 @@ struct Renderer {
             Q.suit[1] = d.suit.pants;
             Q.suit[1].w = (float)d.board;
             Q.suit[2] = d.suit.helmet;
+            for (int i = 0; i < 4; i++)
+                Q.wear[i] = d.worn.wear[i];
             r.setFragmentBytes(&Q, sizeof Q, 0);
             r.setVertexBytes(&d.q, sizeof d.q, 1);
             r.setFragmentBuffer(S.prim, d.prim * sizeof(Prim), 1);
             if (temporal)
                 r.setFragmentBuffer(S.was, d.prim * sizeof(Prim), 3);
             r.setFragmentBuffer(S.tiles, d.tiles * sizeof(RiderTile), 2);
-            r.setFragmentTextures({tNT, tSM, RSM, vLight});
+            r.setFragmentTextures({tNT, tSM, RSM, vLight, tAds});
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4);
         }
         if (!drawn.empty())
@@ -1918,7 +1998,7 @@ struct Renderer {
         { // the lift, then everything that moves
             r.setRenderPipelineState(PL.life);
             r.setVertexBuffer(bLV, 0, 1);
-            r.setFragmentTextures({tBG, tSM, tNT, tFb, tWM, vLight, RSM});
+            r.setFragmentTextures({tBG, tSM, tNT, tFb, tWM, vLight, RSM, tAds});
             const MR& still = lifeMr[LM_STATIC];
             if (!life.visible.empty())
                 r.setVertexBuffer(bLiftI, 0, 2);
@@ -2001,6 +2081,16 @@ struct Renderer {
             r.setRenderPipelineState(PL.fall);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, (int)(lrp(7000.f, 12000.f, F.wx.z) * (ql.lite ? .6f : 1.f)));
         }
+        if (nGlow) {
+            r.setRenderPipelineState(PL.glow);
+            r.setVertexBuffer(S.glow, 0, 1);
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nGlow);
+        }
+        if (nSpark) {
+            r.setRenderPipelineState(PL.spark);
+            r.setVertexBuffer(S.glow, (size_t)nGlow * sizeof(LifeGlow), 1);
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nSpark);
+        }
         if (F.fx.y > .01f) {
             r.setRenderPipelineState(PL.wind);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, 110);
@@ -2060,21 +2150,12 @@ struct Renderer {
         }
         U.a = {.41f * gain * (1 + 1.1f * shut) * (1 + .05f * F.wx.x), (float)(frameNo & 1023), .14f * vignette, 1.13f};
         U.b = {sx, sy, sv * (1 - F.wx.x), fade};
-        Hour hr = HOURS[CO.light];
-        { // under cloud the low sun has less of its colour to give
-            const float k = .62f * skyAt(b.p.z).cloud;
-            for (float* c : {hr.hi, hr.lo}) {
-                const float l = .3f * c[0] + .5f * c[1] + .2f * c[2];
-                for (int i = 0; i < 3; i++)
-                    c[i] = lrp(c[i], l * (i == 2 ? 1.10f : i ? 1.f : .95f), k);
-            }
-        }
         { // about a sixtieth of a second of smear, whatever the frame rate; none on a cut or a standing picture
             const float dt = mx(1 / 240.f, dtc), k = len(cv) > .5f && dtc > 0 ? mn(4.f, shutter / 60 / dt) * (calm ? .35f : 1.f) : 0;
             U.s = {k / F.W, k / F.Hh, .045f, temporal && k > 0 ? 1.f : 0.f};
         }
-        U.m = {hr.hi[0], hr.hi[1], hr.hi[2], hr.fade};
-        U.n = {hr.lo[0], hr.lo[1], hr.lo[2], hr.amount};
+        U.m = F.gradeHi;
+        U.n = F.gradeLo;
         e.setBytes(&U, sizeof U, 0);
         e.setTexture(T.b0, 0);
         e.setTexture(T.b1, 1);
@@ -2122,6 +2203,7 @@ struct Renderer {
             r.setVertexBuffer(S.ui, 0, 0);
             r.setVertexBytes(&z, sizeof z, 1);
             r.setFragmentTexture(ui.atlas, 0);
+            r.setFragmentTexture(tAds, 1);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nu);
         };
         letters();

@@ -8,13 +8,14 @@
 enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
 enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
            A_DLSS, A_GENERATE, // from here on, Windows only
-           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS,
+           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS, A_TORCH,
            A_BOOK, A_JACKET, A_WEATHER, // the records screen, and the next jacket
            A_SPECIALS,                  // the pause screen's list of special tricks, on and off
            A_KIT, A_RIDER_PREV, A_RIDER_NEXT, A_BOARD_PREV, A_BOARD_NEXT, A_WEAR_PREV, A_WEAR_NEXT, // rider, board and jacket: open or shut, and change
            A_CAREER, A_CAREER_GO, A_SEASON_PREV, A_SEASON_NEXT,
            A_STATS, A_RESPEC, A_STAT_WHEN, A_STAT_MORE, A_STAT_LESS = A_STAT_MORE + 8, // the stats page: a step on or off the nth
-           A_OFFER_YES = A_STAT_LESS + 8, A_OFFER_NO, // the lessons, offered at the first launch
+           A_PIECES = A_STAT_LESS + 8, A_PIECE_RESET, A_PIECE_MORE, A_PIECE_LESS = A_PIECE_MORE + 16, // the wardrobe page, and one along or back on its nth row
+           A_OFFER_YES = A_PIECE_LESS + 16, A_OFFER_NO, // the lessons, offered at the first launch
            A_FRONT, A_ROW0, // back to the front page, and A_ROW0 + n its nth row (windows/Menu.h)
            A_PLAY0 = A_ROW0 + 16, // A_PLAY0 + n picks the nth mode of the menu, the tour last
            A_SWATCH = A_PLAY0 + 16, // and A_SWATCH + n the nth jacket
@@ -155,8 +156,14 @@ struct Pad {
             return (mode == M_TITLE || modeTime > .5f) && (pressed & (K::Jump | K::Menu)) ? A_START : A_NONE;
         if (pressed & K::Menu)
             return A_PAUSE;
+#ifdef _WIN32
+        // the D-pad's right is the head torch on the run, so neither side of it steers: that is the stick's work
+        if (!in.steer)
+            in.steer = steer;
+#else
         if (!in.steer)
             in.steer = down & (K::Right | K::Left) ? float(bool(down & K::Right)) - float(bool(down & K::Left)) : steer;
+#endif
         if (!in.lean)
             in.lean = lean;
         in.brake = std::max(in.brake, down & K::Down ? 1.f : brake);
@@ -164,6 +171,10 @@ struct Pad {
         in.jump |= bool(down & K::Jump);
         if (!in.flip)
             in.flip = float(bool(down & K::Frontflip)) - float(bool(down & K::Backflip));
+#ifdef _WIN32
+        if (pressed & K::Right)
+            return A_TORCH;
+#endif
         return A_NONE;
     }
 };

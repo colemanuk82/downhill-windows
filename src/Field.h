@@ -483,6 +483,7 @@ struct Ghost {
 struct Puff {
     V3 p, v;
     float r, a, spin, age, life;
+    float dye = 0, hot = 0; // a flare's coloured smoke (Night.h); 0 is snow
 };
 struct Rival {
     Sim s;

@@ -20,6 +20,7 @@ enum LifeMesh {
     LM_HELIPARK, // the rotors of the helicopter that stands (its body is in LM_STATIC)
     LM_SLED, LM_SIT0, LM_SIT1, LM_SIT2,                                // Company.h: a rescue sled and people sitting in the snow, set down
     LM_FARFOLK0, LM_FARFOLK1, LM_FARFOLK2,                             // the far crowd of an open mountain: three jackets, past 30 m
+    LM_FLAREFAN,                                                       // a spectator holding a flare (Night.h)
     LM_N
 };
 // how a vertex moves about its pivot: lifeV in Shaders.metal
@@ -37,12 +38,20 @@ struct LifeChunk {
 struct LifePuff {
     V3 p;
     float r, a, spin;
+    float dye = 0, hot = 0; // coloured smoke: red, green and blue packed in bytes (0 is snow), and how much its flare lights it
 };
 struct LifeSound {
     float dist = 1e9f, pan = 0; // metres from the camera; -1 left, +1 right
 };
 struct LifeSounds {
     LifeSound lift, birds, heli, groomer, drone, snowmobile; // snowmobile: left unset, it is silent
+    float bang = 0, bangSide = 0, whistle = 0, whistleSide = 0; // a firework heard this frame: how loud 0..1, and where
+};
+// A spot of light in the air, drawn over the scene (glowV in Shaders.metal): a lamp's glass, a flare, a spark, a shaft in snowfall
+struct LifeGlow {
+    float x, y, z, r;          // where, and its radius in metres
+    float cr, cg, cb, shape;   // colour as it should look after the hour's grade; 0 a point, 1 a soft halo, 2 a streak, 3 a shaft
+    float dx, dy, dz, r1;      // the far end of a streak or a shaft, from the near one, and its radius there
 };
 struct AirPlan; // Air.h
 struct Life {
@@ -90,6 +99,56 @@ struct Life {
         double t = -1e9;
         float seed = 0;
     };
+    // A light that stands where it is put: a floodlight's head, a lantern over a door, a window's spill. Anyone may add one while
+    // the course is planned; they are lit at dusk and by night only, and the renderer takes the nearest few each frame (Night.h).
+    struct Lamp {
+        V3 p;           // where the light leaves from: clear of the wall or lamp glass it comes out of
+        V3 dir;         // which way it points (unit); of no account for one that shines all round
+        float range;    // metres at which it has died away
+        float cone;     // half angle, radians; PI or more shines all round
+        V3 col;         // 1 lights white snow facing it, close by, about as brightly as the day does; warm is (1, .8, .55)
+    };
+    std::vector<Lamp> lamps;
+    // ---- the night (Night.h). Set by the renderer before update()
+    struct Torch {
+        V3 head, way; // a rider's head, and which way they are going
+        int who;      // the same one from frame to frame
+        bool own;     // the player's
+    };
+    std::vector<Torch> torches;
+    int torchMode = 0;   // the option: 0 at dusk and by night, 1 always, 2 never
+    int torchOwn = -1;   // the player's own, turned on or off on the run: -1 while torchMode has the say
+    bool calm = false;   // no camera flashes and no fireworks
+    float haze = 0;      // 0..1: falling snow or mist, which shows a beam
+    V3 gale = {1, -1, .35f}; // the wind, m/s, which the smoke goes with
+    // planned: where coloured flares burn, and for how long of how often
+    struct Flare {
+        V3 p;                       // the burning end
+        int colour;
+        float offset, period, burn; // seconds
+    };
+    std::vector<Flare> flares;
+    // made by update() each frame
+    std::vector<Lamp> moving; // head torches, flares
+    std::vector<Lamp> passing; // a camera flash, a firework: these always have their place
+    std::vector<LifeGlow> glows, sparks; // sparks move, and say so to the upscaler
+    struct Night {
+        struct Head { // a lamp's glass, for its own glow: how far it throws to the snow (0 a lantern)
+            V3 p, dir;
+            float reach, cone;
+            V3 colour;
+        };
+        std::vector<Head> heads;
+        std::vector<V3> posts; // where a mast, a lantern or a flare stands in the snow
+        int trialKind = -1; // a firework of this kind alone, from trialAt: only the pictures ask
+        double trialAt = 0;
+        V3 way[24] = {};                       // where each torch is looking, eased
+        double flashAt = -1e9, nextFlash = 0;  // the last camera flash, and no other before this
+        V3 flashP{};
+        double airAt = -1e9, trickAt = -1e9;   // last high off the snow, last landed
+        double finishAt = -1e9;                // the line crossed, or -1e9
+        double heardFrom = -1;                 // fireworks up to here have been heard
+    } night;
     // ---- planned
     std::vector<V3> towers;      // feet of the lift, top station first
     std::vector<float> towerH;   // cable height over each
@@ -119,6 +178,14 @@ struct Life {
     Mesh mesh[LM_N];
     std::vector<LifeChunk> chunks;
     std::vector<V3> standing; // the ground every sign, net, rope, pole and flag takes, in order down the hill (Safety.h)
+    // the sponsors' things (Adverts.h): the middle of its foot, half its length along the ground, what it is, whose, and where it belongs
+    struct Advert {
+        V3 p, half;
+        int kind, firm, group;
+    };
+    std::vector<Advert> adverts;
+    size_t adTris = 0;
+    size_t adStart = ~(size_t)0; // the chunk of those round the start, left off with its posts and hut
     // ---- per frame
     std::vector<LInst> draw[LM_N];
     std::vector<uint32_t> visible; // chunks of the static mesh
@@ -163,8 +230,14 @@ static uint lifeSeed() {
         h = (h ^ (uint)(uint8_t)c) * 16777619u;
     return h;
 }
-// is something of Safety.h's within d metres of this spot? People and machines step aside for it
+// is something of Safety.h's within d metres of this spot, or a board of Adverts.h's? People and machines step aside for it
 static bool signNear(const Life& L, float x, float z, float d) {
+    for (auto& a : L.adverts)
+        if (a.group < 3 && std::fabs(a.p.z - z) < d + 4) { // AG_BUILT is on a ramp or a deck
+            const float hl = std::hypot(a.half.x, a.half.z), t = hl > 0 ? std::max(-hl, std::min(hl, ((x - a.p.x) * a.half.x + (z - a.p.z) * a.half.z) / hl)) : 0;
+            if (std::hypot(a.p.x + (hl > 0 ? a.half.x / hl * t : 0) - x, a.p.z + (hl > 0 ? a.half.z / hl * t : 0) - z) < d)
+                return true;
+        }
     auto it = std::lower_bound(L.standing.begin(), L.standing.end(), z - d, [](const V3& p, float v) { return p.z < v; });
     for (; it != L.standing.end() && it->z < z + d; ++it)
         if (std::fabs(it->x - x) < d && std::hypot(it->x - x, it->z - z) < d)
@@ -284,6 +357,15 @@ struct LifeB { // small shapes, each able to hang from a pivot
         const uint32_t i = vtx(m, a, n, mat, paint(col), 1), j = vtx(m, b, n, mat, paint(col), 1), k = vtx(m, c, n, mat, paint(col), 1);
         tri3(m, i, j, k);
     }
+    // a sponsor's artwork (Sponsors.h) facing cross(up, right): middle, half width, half height. Seen from behind it is mirrored, so give
+    // a board two. Not for a part that turns about a pivot of its own (begin, end): the pivot is kept where the picture would go
+    void ad(V3 c, V3 right, V3 up, int code) {
+        const V3 n = norm(cross(up, right));
+        const float t = (code + .25f) / 255.f;
+        const uint32_t i = vtx(m, c - right + up, n, M_AD, t, 1, 0, 0), j = vtx(m, c + right + up, n, M_AD, t, 1, 1, 0),
+                       k = vtx(m, c - right - up, n, M_AD, t, 1, 0, 1), l = vtx(m, c + right - up, n, M_AD, t, 1, 1, 1);
+        quad4(m, i, j, k, l);
+    }
     void begin() { mark = m.v.size(); }
     void end(int kind, float py, float pz = 0) { // everything since begin() turns about (py, pz)
         for (size_t i = mark; i < m.v.size(); i++) {
@@ -307,6 +389,8 @@ inline void LifeB::drum(V3 a, V3 b, float r, int sides, int col) {
 // colours past PT_NETPOST, then codes that lifeV swaps for a colour picked by each instance's seed
 enum { PT_BROWN = 18, PT_DARKFUR, PT_CREAM, PT_RUSSET, PT_RAVEN, PT_BEACON, PT_LAMP, PT_REDLAMP, PT_STEEL, PT_STRAW, PT_GREENLAMP, PT_PLOUGH, PT_STARTRED };
 enum { PT_COAT = 200, PT_TROUSER = 210, PT_GEAR = 220 };
+enum { PT_FLOOD = 40 }; // lamp glass: dull by day, burning at dusk and by night (treeF)
+static const float FLARE_ARM = 2.2f, FLARE_STICK = .28f; // how far out a held flare's arm goes, radians, and how long it is
 
 static void chairMesh(Mesh& m, int riders, bool far) {
     LifeB b{m};
@@ -405,7 +489,7 @@ static void fanMesh(Mesh& m, int v) {
     }
     for (int s = -1; s <= 1; s += 2) {
         const V3 top = v3(s * .21f, sh, .01f);
-        const bool one = s > 0 && (v == 1 || v == 3 || v == 5);
+        const bool one = s > 0 && (v == 1 || v == 3 || v == 5 || v == 6);
         V3 el = v3(s * .28f, sh - .28f, .02f), hand = v3(s * .30f, sh - .54f, .07f);
         if (v == 2) // hands together in front
             el = v3(s * .27f, sh - .24f, .14f), hand = v3(s * .075f, sh - .13f, .38f);
@@ -423,6 +507,8 @@ static void fanMesh(Mesh& m, int v) {
             b.rod(hand - UP * .02f, hand - UP * .22f, .038f, .095f, 8, PT_NETPOST);
             b.cube(hand.x, hand.y - .24f, hand.z, .02f, .025f, .02f, PT_SLATE);
         }
+        if (v == 6 && one) // a road flare, held by its foot: it points on along the arm
+            b.rod(hand, hand - UP * FLARE_STICK, .026f, .022f, 6, PT_RED);
         if (v == 5 && one) {
             const V3 tip = hand - UP * .62f; // hangs from the hand at rest: flies over the head when the arm goes up
             b.rod(hand + UP * .08f, tip, .012f, .012f, 4, PT_SLATE);
@@ -820,6 +906,7 @@ static int fanPick(float q) { // more arms in the air than anything, a few of ev
 }
 #include "Dressing.h"
 #include "Air.h"
+#include "Night.h"
 
 // ---------------------------------------------------------------- planning
 static void planCompany(World&, Life&); // Company.h
@@ -982,6 +1069,8 @@ static void planLife(World& W) {
                 L.guns.push_back(ground(x, z));
         }
     for (auto& h : CO.houses) {
+        if (CO.id == "longfall3" && h.z < 5500) // the empty hamlet: no one's fire is lit
+            continue;
         const float yw = h.yaw * PI / 180, x = W.xc(h.z) + h.dx;
         const V3 r = rightOf(yw) * (h.w * .22f), c = v3(x + r.x, 0, h.z + r.z);
         L.chimneys.push_back(v3(c.x, W.H(x, h.z) + h.h + h.w * .24f + .6f, c.z));
@@ -1014,6 +1103,9 @@ static void planLife(World& W) {
     roofCaves(W, L);
     stageBuild(W, L);
     dressCourse(W, L);
+    raiseBuildings(W, L);
+    dressAdverts(W, L);
+    planNight(W, L);
     stageMeshes(L);
     chairMesh(L.mesh[LM_CHAIR0], 0, false);
     chairMesh(L.mesh[LM_CHAIR1], 1, false);
@@ -1023,6 +1115,7 @@ static void planLife(World& W) {
     for (int k = 0; k < 6; k++)
         fanMesh(L.mesh[LM_SPECT + k], k);
     fanMesh(L.mesh[LM_FAN], -1);
+    fanMesh(L.mesh[LM_FLAREFAN], 6);
     for (int k = 2; k < 5; k++)
         personMesh(L.mesh[LM_PATROL + k - 2], k);
     for (int k = 0; k < 4; k++)
@@ -1079,6 +1172,7 @@ static LInst lifeInst(const LifePose& c, const LifePose& w, float scale, float s
             {w.p.x, w.p.y, w.p.z, w.yaw},
             {w.pitch, w.roll, w.phase, seed}};
 }
+template <class Seen> static void nightFrame(const World& W, Life& L, V3 eye, V3 player, float speed, double now, float dt, Seen seen); // Night.h
 template <class Put> void Life::stage(const World& W, V3 player, float speed, double now, float dt, bool past, Put put) {
     // ---- the start: red lights as the count runs down, green with the off, and the wand swinging out of the way
     const bool waiting = countdown > 0 || (player.z < 3 && speed < .5f);
@@ -1175,7 +1269,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
     };
     auto h01 = [](uint a) { return u01(hashu(a)); };
     for (size_t i = 0; i < chunks.size(); i++)
-        if (!(bare && i == gateChunk) && away(chunks[i].c) < chunks[i].far_ + chunks[i].r && seen(chunks[i].c, chunks[i].r))
+        if (!(bare && (i == gateChunk || i == adStart)) && away(chunks[i].c) < chunks[i].far_ + chunks[i].r && seen(chunks[i].c, chunks[i].r))
             visible.push_back((uint32_t)i);
 
     // ---- chairs
@@ -1320,9 +1414,14 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
             fwd = .04f * sway - .12f * k;
         } else if (p.mesh == LM_FLAGFAN) {
             out = 1.9f + .25f * std::sin(t * 2.4f + ph) + k * (.35f + .45f * std::sin(t * 8 + ph));
+        } else if (p.mesh == LM_FLAREFAN) {
+            out = FLARE_ARM;
+            fwd = 0;
         } else if (p.mesh == LM_PATROL)
             fwd = -.06f - (d < 30 && dz < 8 ? .9f : 0.f) * k;
-        if (p.mesh != LM_PHOTO && p.mesh != LM_PATROL && p.mesh != LM_SKIER) // some of them jump; a ski tourer stands
+        if (p.mesh == LM_FLAREFAN) // held steady: the light is where the hand was planned to be
+            c.yaw = p.yaw, c.roll = 0, p.turn = 0;
+        if (p.mesh != LM_PHOTO && p.mesh != LM_PATROL && p.mesh != LM_SKIER && p.mesh != LM_FLAREFAN) // some of them jump; a ski tourer stands
             c.p.y += std::fabs(std::sin(t * 7.5f + ph)) * .16f * k * (p.seed > .55f ? 1.f : 0.f);
         const bool fan = p.mesh <= LM_FLAGFAN;
         // the far crowd of an open mountain has its own jackets (other maps keep LM_FAN)
@@ -1551,6 +1650,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
                  .10f + .52f * a * (.5f + .5f * s), .6f * (1 - a / 2.3f), k * 2.1f, 90);
         }
     }
+    nightFrame(W, *this, eye, player, speed, now, dt, seen);
 }
 
 #include "Company.h" // the other riders on an open face: planned by planLife(), posed in update()

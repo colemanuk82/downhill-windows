@@ -9,12 +9,12 @@
 #include <vector>
 
 // riding actions that can be given other keys. Keys are scan codes (with 0x100 for the extended ones), so they stay put on any layout
-enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, B_BOOST, B_STANCE, NBIND };
+enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, B_BOOST, B_STANCE, B_TORCH, NBIND };
 inline constexpr const char* BIND_NAMES[NBIND] = {"Carve left", "Carve right", "Tuck", "Brake", "Jump and grab", "Backflip, shove left", "Frontflip, shove right",
-                                                  "Mark this spot", "Back on the line", "Restart", "Show or hide HUD", "Photo mode", "Skip music track", "Boost", "Swap stance"};
-inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track", "boost", "stance"};
+                                                  "Mark this spot", "Back on the line", "Restart", "Show or hide HUD", "Photo mode", "Skip music track", "Boost", "Swap stance", "Head torch on or off"};
+inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track", "boost", "stance", "torch"};
 inline constexpr int BIND_DEF[NBIND][2] = {{0x14B, 0x1E}, {0x14D, 0x20}, {0x148, 0x11}, {0x150, 0x1F}, {0x39, 0}, {0x2C, 0}, {0x2D, 0},
-                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}, {0x2A, 0}, {0x2E, 0}};
+                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}, {0x2A, 0}, {0x2E, 0}, {0x26, 0}};
 inline constexpr int FRAME_LIMITS[] = {0, 60, 90, 120, 144, 165, 240};
 
 inline int arrowCode(int scan) { // the number pad's arrows, with Num Lock off, count as the arrows
@@ -50,7 +50,7 @@ struct Options {
     // ---- sound, 0..100. sound mirrors the M key
     int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0, announcer = 2, announcerVol = 100;
     // ---- riding. rivals mirrors the title's V
-    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1;
+    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1, torch = 0;
     // ---- pad
     int deadZone = 15, stickSens = 100, vibration = 100, swapTriggers = 0;
     // ---- accessibility
@@ -145,6 +145,7 @@ inline const std::vector<OptItem>& optItems() {
     static const char* const LEVEL[] = {"Cruising", "Quick", "Fierce"};
     static const char* const DIST[] = {"Close", "Normal", "Far"};
     static const char* const HIGH[] = {"Low", "Normal", "High"};
+    static const char* const TORCH[] = {"Auto", "On", "Off"};
     static const char* const PARTS[] = {"Full", "Minimal", "Off"};
     static const char* const TUCK[] = {"Hold", "Press to switch"};
     static const std::vector<OptItem> items = [] {
@@ -200,6 +201,7 @@ inline const std::vector<OptItem>& optItems() {
         action(T_RIDE, K_ACTION, "tipsAgain", "Show tips again", DO_TIPS, "Each tip is shown once. This brings them all back");
         choice(T_RIDE, "camDistance", "Camera distance", &O::camDistance, DIST, 3, "How far behind the rider the camera follows");
         choice(T_RIDE, "camHeight", "Camera height", &O::camHeight, HIGH, 3, "How far above the rider the camera sits");
+        choice(T_RIDE, "headTorch", "Head torch", &O::torch, TORCH, 3, "Auto lights it at dusk and by night");
         slider(T_RIDE, "shake", "Camera shake", &O::shake, 0, 100, 5, F_PERCENT, "Judder from rough snow, landings and knocks");
 
         for (int i = 0; i < NBIND; i++)
@@ -212,7 +214,7 @@ inline const std::vector<OptItem>& optItems() {
         slider(T_ACCESS, "hudSize", "HUD size", &O::hudSize, 80, 140, 10, F_PERCENT, "Size of everything shown while riding");
         choice(T_ACCESS, "hudParts", "HUD", &O::hudParts, PARTS, 3, "Minimal keeps speed, time or score, and warnings");
         toggle(T_ACCESS, "contrast", "High contrast gates", &O::contrast, "Yellow and black gate panels");
-        toggle(T_ACCESS, "calm", "Reduce flashes and shake", &O::calm, "Steadier camera, no gate flash, no pulsing");
+        toggle(T_ACCESS, "calm", "Reduce flashes and shake", &O::calm, "Steadier camera, no gate or camera flashes, no fireworks");
         choice(T_ACCESS, "tuckToggle", "Tuck", &O::tuckToggle, TUCK, 2, "Press once to tuck, again or brake to stand up");
         toggle(T_ACCESS, "gateArrow", "Always show next gate", &O::gateArrow, "An arrow and distance even while the gate is in view");
         toggle(T_ACCESS, "bigTips", "Larger tips", &O::bigTips, "Bigger text for riding tips");
@@ -240,6 +242,15 @@ inline void Options::load(const std::function<int(const char*, int)>& read) {
             const int k = read((std::string(s ? "key2_" : "key_") + BIND_IDS[i]).c_str(), BIND_DEF[i][s]);
             bind[i][s] = k && !keyReserved(k) ? k : 0;
         }
+    // a file from before the torch had a key may give L to something else: the torch moves over, the rest keep theirs
+    for (int spare : {0x22, 0x24, 0x25, 0x16}) { // G, J, K, U
+        bool taken = false;
+        for (int i = 0; i < NBIND; i++)
+            taken |= i != B_TORCH && bind[B_TORCH][0] && (bind[i][0] == bind[B_TORCH][0] || bind[i][1] == bind[B_TORCH][0]);
+        if (!taken)
+            break;
+        bind[B_TORCH][0] = spare;
+    }
     for (int i = 0; i < NBIND * 2; i++) // a file edited by hand into two uses of one key, or none for an action
         for (int j = 0; j < i; j++)
             bad |= bind[i / 2][i % 2] && bind[i / 2][i % 2] == bind[j / 2][j % 2];

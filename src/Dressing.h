@@ -307,6 +307,7 @@ static void stageBuild(const World& W, Life& L) {
 
 #include "Landmarks.h"
 #include "Safety.h"
+#include "Buildings.h"
 
 // ---------------------------------------------------------------- an open mountain: where the runs part, and what is hidden
 static int gradeFace(int grade) { return grade == 0 ? (int)PT_BLUE : grade == 1 ? (int)PT_RED : (int)PT_BLACK; }
@@ -428,6 +429,41 @@ static void dressOpen(const World& W, Life& L) {
 }
 
 // ---------------------------------------------------------------- the dressing
+// is there room beside the run, out of everyone's way and hiding nothing the rider needs to see? Between za and zb down the hill
+static bool dressRoom(const World& W, const Life& L, float x, float z, float pad, float za, float zb) {
+    const float off = std::fabs(x - W.xc(z)) - W.hw(z);
+    if (z < za || z > zb || off < .3f || !sceneryClear(W, x, z, pad) || std::fabs(x - liftX(L, z)) < 4.5f + pad)
+        return false;
+    for (int i = 0; i < NGATE; i++)
+        if (std::fabs(z - W.gates[i].z) < 9 && std::fabs(x - W.gates[i].x) < 8 + pad)
+            return false;
+    for (auto& g : W.poles)
+        if (std::fabs(z - g.z) < 5 && std::fabs(x - g.x) < 4.5f + pad)
+            return false;
+    for (auto& k : KICKS)
+        if (z > k.z - k.L - 6 && z < k.z + 42 && std::fabs(x - W.xc(k.z) - k.dx) < k.hw + 4 + pad)
+            return false;
+    for (auto& d : DROPS)
+        if (z > d.z - 6 && z < d.z + 14 && off < 3)
+            return false;
+    for (auto& net : W.nets)
+        if (off < 4 && net.side * (x - W.xc(z)) > 0 && z > net.p.front().z - 4 && z < net.p.back().z + 4)
+            return false;
+    for (auto& p : L.people)
+        if (std::hypot(p.p.x - x, p.p.z - z) < 1.6f + pad)
+            return false;
+    for (auto& a : L.animals)
+        if (std::hypot(a.home.x - x, a.home.z - z) < 1.6f + pad)
+            return false;
+    for (auto& q : L.skiers)
+        if (z > q.z0 - 4 && z < q.z1 + 4 && std::fabs(std::fabs(x - W.xc(z) - q.side * (W.hw(z) + q.off))) < 2.2f + pad)
+            return false;
+    for (auto& q : L.groomers)
+        if (std::fabs(q.z - z) < q.travel + 6 && std::fabs(q.x - x) < 5 + pad)
+            return false;
+    return true;
+}
+
 static void dressCourse(const World& W, Life& L) {
     const float zf = Z_FINISH, stretch = 60;
     if (CO.open)
@@ -439,40 +475,7 @@ static void dressCourse(const World& W, Life& L) {
     std::vector<Mesh> part((size_t)(zf / stretch) + 2);
     Rng R{lifeSeed() ^ 0xd1e5u};
     auto mesh = [&](float z) -> Mesh& { return part[std::min(part.size() - 1, (size_t)mx(0, z / stretch))]; };
-    // is there room beside the run, out of everyone's way and hiding nothing the rider needs to see?
-    auto room = [&](float x, float z, float pad) {
-        const float off = std::fabs(x - W.xc(z)) - W.hw(z);
-        if (z < 22 || z > zf - 52 || off < .3f || !sceneryClear(W, x, z, pad) || std::fabs(x - liftX(L, z)) < 4.5f + pad)
-            return false;
-        for (int i = 0; i < NGATE; i++)
-            if (std::fabs(z - W.gates[i].z) < 9 && std::fabs(x - W.gates[i].x) < 8 + pad)
-                return false;
-        for (auto& g : W.poles)
-            if (std::fabs(z - g.z) < 5 && std::fabs(x - g.x) < 4.5f + pad)
-                return false;
-        for (auto& k : KICKS)
-            if (z > k.z - k.L - 6 && z < k.z + 42 && std::fabs(x - W.xc(k.z) - k.dx) < k.hw + 4 + pad)
-                return false;
-        for (auto& d : DROPS)
-            if (z > d.z - 6 && z < d.z + 14 && off < 3)
-                return false;
-        for (auto& net : W.nets)
-            if (off < 4 && net.side * (x - W.xc(z)) > 0 && z > net.p.front().z - 4 && z < net.p.back().z + 4)
-                return false;
-        for (auto& p : L.people)
-            if (std::hypot(p.p.x - x, p.p.z - z) < 1.6f + pad)
-                return false;
-        for (auto& a : L.animals)
-            if (std::hypot(a.home.x - x, a.home.z - z) < 1.6f + pad)
-                return false;
-        for (auto& q : L.skiers)
-            if (z > q.z0 - 4 && z < q.z1 + 4 && std::fabs(std::fabs(x - W.xc(z) - q.side * (W.hw(z) + q.off))) < 2.2f + pad)
-                return false;
-        for (auto& q : L.groomers)
-            if (std::fabs(q.z - z) < q.travel + 6 && std::fabs(q.x - x) < 5 + pad)
-                return false;
-        return true;
-    };
+    auto room = [&](float x, float z, float pad) { return dressRoom(W, L, x, z, pad, 22, zf - 52); };
     // a place 'off' metres outside the edge, on the side asked for if it will do, else the other
     auto spot = [&](float z, float& side, float off, float pad, float& x) {
         for (int t = 0; t < 2; t++, side = -side) {
@@ -535,19 +538,6 @@ static void dressCourse(const World& W, Life& L) {
     if (FORK_GATE >= 0)
         warn(W.gates[FORK_GATE].z - 55, "FORK", PT_BLUE, PT_WHITE);
     warn(zf - 110, "SLOW", PT_YELLOW, PT_BLACK);
-    // ---- banners for firms that do not exist
-    static const char* const FIRM[7] = {"KESTREL", "NORDWIND", "PINEBREW", "VARGA", "TARN & CO", "HOLLOW PEAK", "OTTER WAX"};
-    static const int CLOTH[7][2] = {{PT_NAVY, PT_WHITE}, {PT_RED, PT_WHITE}, {PT_GREEN, PT_CREAM}, {PT_BLACK, PT_YELLOW},
-                                    {PT_WHITE, PT_MAROON}, {PT_TEAL, PT_WHITE}, {PT_YELLOW, PT_NAVY}};
-    int firm = (int)(R() * 6.99f);
-    for (float z = 90; z < zf - 80; z += R.r(110, 180)) {
-        float side = R() < .5f ? -1.f : 1.f;
-        if (spot(z, side, 2.6f, 1.8f, x)) {
-            LifeB b{mesh(z), M_PAINT};
-            const int k = firm++ % 7;
-            signBoard(b, W, x, z, side, 3.4f, .8f, .45f, CLOTH[k][0], CLOTH[k][1], FIRM[k]);
-        }
-    }
     if (village) { // split rail fences, hay bales and woodpiles
         for (float z = 45; z < zf - 70; z += R.r(30, 55)) {
             float side = R() < .5f ? -1.f : 1.f;
@@ -678,3 +668,5 @@ static void dressCourse(const World& W, Life& L) {
         L.chunks.push_back({first, (uint32_t)q.i.size(), (lo + hi) * .5f, len(hi - lo) * .5f});
     }
 }
+
+#include "Adverts.h"

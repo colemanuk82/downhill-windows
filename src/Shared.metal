@@ -86,6 +86,7 @@ struct Prim { // rider signed-distance primitive
 };
 
 #define MAXDOWN 12
+#define MAXLAMP 16 // lights on the snow at once (Night.h)
 struct FrameU {
     F4 camP;          // w time
     F4 camR;          // w tangent of half width
@@ -108,6 +109,7 @@ struct FrameU {
     F4 pP, pR, pU, pF; // the previous frame's camera, for motion vectors
     F4 own;     // which figure this draw is: its tile map's corner in pixels and its width; 0 the player, 1 a rival, 2 a ghost
     F4 suit[3]; // jacket, trousers, helmet and board; w 1 to use them
+    F4 wear[4]; // what the figure is wearing (Wardrobe.h): packed colours and pieces; wear[3].w 0 for the plain kit
     F4 wx;     // weather: cloud, snowfall, storm (each 0..1); haze per metre, 0 none
     F4 wind;   // how far the falling snow has been carried, m (wrapped); w gust 0..1
     F4 gale;   // how fast it is going, m/s; w the last frame's length, s
@@ -115,6 +117,9 @@ struct FrameU {
     F4 slope;  // the ground under the rider: fall per metre in x and z; 0 0
     F4 downA[MAXDOWN], downB[MAXDOWN]; // flags ridden over, the nearest few: the foot of each, and which way it went; how far it falls, how long ago (s, less than none if unused), and how wide it is
     F4 riv[MAXRIV]; // rivals near enough to throw a shadow: where they stand, and how tall
+    F4 night;       // lamps on the snow; 1 when the lamps that stand are burning; 0 0
+    F4 gradeLo, gradeHi; // the hour's grade, as finalF has it (PostU n and m): w how much of it; w how much colour it takes
+    F4 spot[MAXLAMP * 3]; // the lamps: where and how far; which way and the cosine of its edge; colour and how sharp the edge is
     int W, Hh, nPrim, frame;
 };
 
@@ -178,7 +183,8 @@ enum {
     M_NATION = 34,
     M_CROWD = 35,
     M_PAINT = 36,
-    M_ICE = 37 // the inside of a glacier: var is how much day comes through it
+    M_ICE = 37, // the inside of a glacier: var is how much day comes through it
+    M_AD = 38   // artwork of a made-up firm (Sponsors.h): var picks it, uv runs across it
 };
 
 // ---------------------------------------------------------------- scalar maths

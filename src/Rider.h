@@ -2,6 +2,7 @@
 // Boots are welded to the bindings, limbs solved by two-bone IK, garments hung over them. Adapted from the film's leader rig.
 #pragma once
 #include "Sim.h"
+#include "Wardrobe.h"
 
 struct Fr {
     V3 o, f, r, u;
@@ -29,6 +30,9 @@ static V3 spinV(V3 v, V3 k, float a) {
 
 struct Rig {
     std::vector<Prim> P;
+    Cut cut; // the shapes of what is worn (Wardrobe.h); set before building, and left alone by it
+    // which part of a garment the last one is, so the shader knows where pockets and badges go. Rides in the material's fraction
+    void part(int k) { P.back().m.y += k / 64.f; }
     // type 0: elliptical round cone.  type 4: open garment tube with a real hem
     void cone(V3 a, V3 b, float r1, float r2, V3 front, float sx, float sz, int mat, float k, float fold, int grp,
               int type = 0) {
@@ -424,32 +428,54 @@ static void buildRider(const Body& body, float t, Rig& R) {
     const int gp = 10;
     R.cone(hip - pr * .045f - pu * .045f - pf * .012f, hip + pr * .045f - pu * .045f - pf * .012f, .136f, .136f, pf,
            .95f, 1.0f, M_PANTS, .06f, .011f, gp);
+    R.part(PT_SEAT);
+    const float cutL = R.cut.legs == LEGS_SLIM ? .91f : 1.f;
     for (int i = 0; i < 2; i++) {
         float bend = 1 - sat((len(ank[i] - hj[i]) - .45f) / .40f), fo = .012f + .005f * bend;
         V3 up = norm(knee[i] - ank[i]), K1 = knee[i] + norm(hj[i] - knee[i]) * .060f, K2 = knee[i] - up * .060f;
-        R.cone(hj[i], K1, .109f, .096f, B.r, 1.0f, 1.05f, M_PANTS, .055f, fo, gp);
-        R.cone(K1, K2, .093f, .090f, B.r, 1.0f, 1.04f, M_PANTS, .055f, fo, gp);
-        R.cone(K2, ank[i] + up * .10f, .091f, .088f, B.r, 1.0f, 1.05f, M_PANTS, .055f, fo, gp);
+        R.cone(hj[i], K1, .109f * cutL, .096f * cutL, B.r, 1.0f, 1.05f, M_PANTS, .055f, fo, gp);
+        R.part(PT_THIGH);
+        R.cone(K1, K2, .093f * cutL, .090f * cutL, B.r, 1.0f, 1.04f, M_PANTS, .055f, fo, gp);
+        R.part(PT_KNEE);
+        R.cone(K2, ank[i] + up * .10f, .091f * cutL, .088f * cutL, B.r, 1.0f, 1.05f, M_PANTS, .055f, fo, gp);
+        R.part(PT_SHIN);
         R.cone(mixv(hj[i], knee[i], .52f), mixv(knee[i], ank[i], .50f), lrp(.045f, .068f, bend),
                lrp(.045f, .064f, bend), B.r, 1, 1, M_PANTS, .075f, fo, gp);
+        R.part(PT_BULGE);
         R.cone(ank[i] + up * .004f - toeD[i] * .006f, ank[i] + up * .20f, .100f, .092f, toeD[i], 1.0f, 1.08f, M_PANTS,
                .045f, .012f, gp, 4);
+        R.part(PT_SHIN);
     }
+    if (R.cut.legs == LEGS_CARGO) // a bellows pocket on the outside of each thigh
+        for (int i = 0; i < 2; i++) {
+            const V3 along = norm(knee[i] - hj[i]), out0 = pr * (i ? 1.f : -1.f), outw2 = norm(out0 - along * dot(out0, along));
+            R.box(mixv(hj[i], knee[i], .63f) + outw2 * .092f, along, outw2, .058f, .074f, .022f, .018f, M_PANTS, .022f, .003f, gp);
+            R.part(PT_POCKET);
+        }
     const int gj = 11;
     float flap = .010f * gn(t * 7.0f, 3.f, 213u) * sat(b.speed / 8);
     V3 lsh = chest - cr * .165f + cu * .035f, rsh = chest + cr * .165f + cu * .035f;
-    R.cone(hip - pu * (.078f + flap) + pf * (.006f + flap) + pr * (.012f + flap), mid + cu * .03f, .180f, .150f,
+    const float fat = R.cut.top == TOP_PUFFER ? 1.065f : 1.f, long_ = R.cut.top == TOP_HOODIE ? .075f : 0.f;
+    R.cone(hip - pu * (.078f + long_ + flap) + pf * (.006f + flap) + pr * (.012f + flap), mid + cu * .03f, .180f * fat + .12f * long_, .150f * fat,
            norm(pf + cf), 1.10f, .98f, M_JACKET, .060f, .0175f, gj, 4);
-    R.cone(mid, chest, .149f, .150f, cf, 1.16f, .90f, M_JACKET, .07f, .016f, gj);
-    R.cone(lsh, rsh, .083f, .083f, cf, 1.0f, 1.0f, M_JACKET, .07f, .010f, gj);
+    R.part(PT_TAIL);
+    R.cone(mid, chest, .149f * fat, .150f * fat, cf, 1.16f, .90f, M_JACKET, .07f, .016f, gj);
+    R.part(PT_CHEST);
+    R.cone(lsh, rsh, .083f * fat, .083f * fat, cf, 1.0f, 1.0f, M_JACKET, .07f, .010f, gj);
+    R.part(PT_SHOULDERS);
     V3 neck = chest + cu * .150f, hoodC = neck - cf * .105f + cu * .004f;
     R.cone(chest + cu * .07f, neck + cu * .02f, .096f, .080f, cf, 1.05f, 1.0f, M_JACKET, .05f, .008f, gj);
-    R.cone(neck - cr * .088f - cf * .012f - cu * .015f, hoodC - cr * .034f, .045f, .072f, cu, 1.0f, .92f, M_JACKET,
-           .035f, .015f, gj);
-    R.cone(hoodC + cr * .026f - cu * .012f, neck + cr * .088f - cf * .012f - cu * .015f, .068f, .045f, cu, 1.0f, .92f,
-           M_JACKET, .035f, .015f, gj);
-    R.cone(hoodC - cr * .046f - cu * .046f - cf * .006f, hoodC + cr * .046f - cu * .046f - cf * .006f, .050f, .050f, cu,
-           1.0f, .90f, M_JACKET, .045f, .012f, gj); // the hood's slack, resting on the pack
+    if (R.cut.head != HEAD_HOOD) { // the hood lies down the back
+        R.cone(neck - cr * .088f - cf * .012f - cu * .015f, hoodC - cr * .034f, .045f, .072f, cu, 1.0f, .92f, M_JACKET,
+               .035f, .015f, gj);
+        R.part(PT_HOOD);
+        R.cone(hoodC + cr * .026f - cu * .012f, neck + cr * .088f - cf * .012f - cu * .015f, .068f, .045f, cu, 1.0f, .92f,
+               M_JACKET, .035f, .015f, gj);
+        R.part(PT_HOOD);
+        R.cone(hoodC - cr * .046f - cu * .046f - cf * .006f, hoodC + cr * .046f - cu * .046f - cf * .006f, .050f, .050f, cu,
+               1.0f, .90f, M_JACKET, .045f, .012f, gj);
+        R.part(PT_HOOD);
+    }
     // hands: heel edge reaches low over the snow with the leading arm; toe edge points it down the new line
     V3 lh = chest + B.f * (.47f + .06f * sway) - rt * .15f - UP * .27f + hd * .06f,
        rh = chest - B.f * (.36f + .06f * sway2) + rt * .36f - UP * .19f;
@@ -544,12 +570,17 @@ static void buildRider(const Body& body, float t, Rig& R) {
         V3 S = i ? rsh : lsh, E = i ? re : le, H = i ? rh : lh, d = norm(H - E);
         float bend = 1 - sat((len(H - S) - .30f) / .27f);
         V3 E1 = E - norm(E - S) * .058f, E2 = E + d * .058f;
-        R.cone(S + cu * .006f, S + (E - S) * .34f, .087f, .077f, cf, 1, 1, M_JACKET, .055f, .0110f,
+        R.cone(S + cu * .006f, S + (E - S) * .34f, .087f * fat, .077f * fat, cf, 1, 1, M_JACKET, .055f, .0110f,
                gj); // the shoulder of the jacket, cut full
-        R.cone(S, E1, .079f, .067f, cf, 1, 1, M_JACKET, .050f, .0115f + .003f * bend, gj);
-        R.cone(E1, E2, .066f, .063f, cf, 1, 1, M_JACKET, .042f, .0120f + .003f * bend, gj);
-        R.cone(E2, H - d * .085f, .063f, .055f, cf, 1, 1, M_JACKET, .038f, .0115f + .003f * bend, gj);
+        R.part(PT_ARM + i);
+        R.cone(S, E1, .079f * fat, .067f * fat, cf, 1, 1, M_JACKET, .050f, .0115f + .003f * bend, gj);
+        R.part(PT_ARM + i);
+        R.cone(E1, E2, .066f * fat, .063f * fat, cf, 1, 1, M_JACKET, .042f, .0120f + .003f * bend, gj);
+        R.part(PT_FORE + i);
+        R.cone(E2, H - d * .085f, .063f * fat, .055f * fat, cf, 1, 1, M_JACKET, .038f, .0115f + .003f * bend, gj);
+        R.part(PT_FORE + i);
         R.cone(H - d * .046f, H - d * .150f, .061f, .057f, cf, 1, 1, M_JACKET, .030f, .008f, gj, 4);
+        R.part(PT_CUFF);
     }
     for (int i = 0; i < 2; i++) {
         V3 E = i ? re : le, H = i ? rh : lh, d = norm(H - E), pn = norm(cross(d, i ? cf : cf * -1.f)),
@@ -581,44 +612,89 @@ static void buildRider(const Body& body, float t, Rig& R) {
     gz = norm(gz - hu * dot(gz, hu)); // a neck only turns so far
     V3 hc = neck + norm(cu + hu) * .105f + gz * .022f, hr = cross(hu, gz);
     R.cone(neck - cu * .03f, hc, .066f, .070f, cf, 1, 1, M_GLOVE, .02f, .006f, 14);
-    R.cone(hc + hu * .004f, hc + hu * .040f, .122f, .112f, gz, .93f, 1.12f, M_HELMET, .02f, 0, 15);
-    R.box(hc + gz * .118f + hu * .052f, gz, hu, .078f, .030f, .007f, .007f, M_HELMET, .03f, 0, 15);
-    for (int i = 0; i < 2; i++)
+    R.part(PT_FACE);
+    // the forehead is left clear whatever is on the head: a lamp goes there at night
+    const int hat = R.cut.head;
+    if (hat == HEAD_HOOD) { // up over the lot, open at the face
+        R.cone(hc - gz * .034f - hu * .004f, hc - gz * .030f + hu * .052f, .130f, .116f, gz, .96f, 1.08f, M_JACKET, .02f, .004f, 15);
+        R.part(PT_HOOD);
+        R.cone(neck - cf * .060f, hc - gz * .060f, .076f, .098f, cf, 1.1f, .95f, M_JACKET, .045f, .012f, 15);
+        R.part(PT_HOOD);
+    } else if (hat == HEAD_BEANIE || hat == HEAD_BOBBLE) {
+        R.cone(hc + hu * .012f - gz * .006f, hc + hu * .070f - gz * .022f, .111f, .083f, gz, .95f, 1.08f, M_HELMET, .02f, .002f, 15);
+        if (hat == HEAD_BOBBLE)
+            R.cone(hc + hu * .170f - gz * .040f, hc + hu * .182f - gz * .044f, .040f, .040f, gz, 1, 1, M_HELMET, .012f, .006f, 15);
+    } else {
+        R.cone(hc + hu * .004f, hc + hu * .040f, .122f, .112f, gz, .93f, 1.12f, M_HELMET, .02f, 0, 15);
+        const float peak = hat == HEAD_PEAK ? 1.f : 0.f;
+        R.box(hc + gz * (.118f + .022f * peak) + hu * .052f, gz, hu, .078f + .008f * peak, .030f + .022f * peak, .007f, .007f, M_HELMET, .03f, 0, 15);
+    }
+    for (int i = 0; i < 2; i++) {
         R.cone(hc + hr * (i ? .090f : -.090f) - hu * .015f - gz * .012f,
                hc + hr * (i ? .082f : -.082f) - hu * .078f + gz * .012f, .044f, .034f, hr, 1.0f, .62f, M_GLOVE, .02f, 0,
                16);
+        R.part(PT_FACE);
+    }
     R.box(hc + gz * .114f - hu * .016f, hu, gz, .086f, .043f, .032f, .029f, M_GOGGLE, 0, 0, 20);
     R.box(hc - gz * .137f + hu * .022f, hu, gz * -1.f, .024f, .013f, .006f, .004f, M_BUCKLE, 0, 0,
           23); // goggle strap clip
-    R.box(hip + pu * .012f - pf * .158f - pr * .070f, norm(pu + pr * .08f), pf * -1.f + pr * -.35f, .052f, .062f, .012f,
-          .010f, M_PACK, 0, .004f, 22); // dark patch pocket on the jacket's tail
-    // pack: half full and slumped, with webbing and haul loop
     const int gk = 17;
-    V3 pk = chest - cu * .090f - cf * .197f, py = norm(cu + cf * .05f + cr * (.045f + .03f * sway)), bk = cf * -1.f;
-    R.box(pk, py, bk, .134f, .195f, .070f, .066f, M_PACK, .03f, .012f, gk);
-    R.box(pk + py * .160f + cf * .006f - cr * .008f, norm(py + cr * .07f), bk, .120f, .052f, .076f, .048f, M_PACK, .03f,
-          .011f, gk);
-    R.box(pk - py * .068f - cf * .064f + cr * .007f, py, bk, .096f, .102f, .034f, .032f, M_PACK, .022f, .010f, gk);
-    R.cone(pk + py * .214f - cr * .022f, pk + py * .214f + cr * .022f, .010f, .010f, cf, .6f, 1.0f, M_STRAP, .006f, 0,
-           18);
-    R.box(pk - py * .052f - cf * .103f, py, bk, .108f, .0095f, .0035f, .003f, M_STRAP, .004f, .0012f,
-          18); // compression strap
-    for (int i = 0; i < 2; i++) {
-        float q = i ? 1 : -1;
-        R.box(pk + py * .012f + cr * (q * .076f) - cf * .098f, py, bk, .0095f, .172f, .0035f, .003f, M_STRAP, .004f,
-              .0012f, 18);
-        R.box(pk + py * .070f + cr * (q * .076f) - cf * .103f, py, bk, .0150f, .017f, .0055f, .003f, M_BUCKLE, 0, 0,
-              21);
-        R.cone(pk + cr * (q * .135f) - py * .15f, pk + cr * (q * .135f) - py * .01f, .032f, .030f, cf, .8f, 1.2f,
-               M_PACK, .012f, .004f, gk);
-        V3 top = chest + cr * (q * .092f) + cu * .122f - cf * .055f;
-        R.cone(pk + cr * (q * .085f) + py * .15f + cf * .03f, top, .017f, .019f, cu, 1.5f, .6f, M_STRAP, .012f, 0, 18);
-        R.cone(top, chest + cr * (q * .118f) + cf * .125f + cu * .02f, .019f, .017f, cf, 1.5f, .6f, M_STRAP, .012f, 0,
+    const int bag = R.cut.bag;
+    if (bag == BAG_PACK) {
+        R.box(hip + pu * .012f - pf * .158f - pr * .070f, norm(pu + pr * .08f), pf * -1.f + pr * -.35f, .052f, .062f, .012f,
+              .010f, M_PACK, 0, .004f, 22); // dark patch pocket on the jacket's tail
+        // pack: half full and slumped, with webbing and haul loop
+        V3 pk = chest - cu * .090f - cf * .197f, py = norm(cu + cf * .05f + cr * (.045f + .03f * sway)), bk = cf * -1.f;
+        R.box(pk, py, bk, .134f, .195f, .070f, .066f, M_PACK, .03f, .012f, gk);
+        R.part(PT_PACK);
+        R.box(pk + py * .160f + cf * .006f - cr * .008f, norm(py + cr * .07f), bk, .120f, .052f, .076f, .048f, M_PACK, .03f,
+              .011f, gk);
+        R.part(PT_PACK_TOP);
+        R.box(pk - py * .068f - cf * .064f + cr * .007f, py, bk, .096f, .102f, .034f, .032f, M_PACK, .022f, .010f, gk);
+        R.part(PT_PACK_FRONT);
+        R.cone(pk + py * .214f - cr * .022f, pk + py * .214f + cr * .022f, .010f, .010f, cf, .6f, 1.0f, M_STRAP, .006f, 0,
                18);
-        V3 a = pk - py * .16f + cr * (q * .12f) - cf * .03f,
-           w = UP * -.07f - hd * ((.05f + .03f * gn(t * 9, i * 3.f, 214u)) * sat(b.speed / 8)) +
-               rt * (.04f * gn(t * 8, 9.f + i, 215u));
-        R.cone(a, a + w, .006f, .005f, cf, 1.6f, .5f, M_STRAP, 0, 0, 19);
+        R.box(pk - py * .052f - cf * .103f, py, bk, .108f, .0095f, .0035f, .003f, M_STRAP, .004f, .0012f,
+              18); // compression strap
+        for (int i = 0; i < 2; i++) {
+            float q = i ? 1 : -1;
+            R.box(pk + py * .012f + cr * (q * .076f) - cf * .098f, py, bk, .0095f, .172f, .0035f, .003f, M_STRAP, .004f,
+                  .0012f, 18);
+            R.box(pk + py * .070f + cr * (q * .076f) - cf * .103f, py, bk, .0150f, .017f, .0055f, .003f, M_BUCKLE, 0, 0,
+                  21);
+            R.cone(pk + cr * (q * .135f) - py * .15f, pk + cr * (q * .135f) - py * .01f, .032f, .030f, cf, .8f, 1.2f,
+                   M_PACK, .012f, .004f, gk);
+            V3 top = chest + cr * (q * .092f) + cu * .122f - cf * .055f;
+            R.cone(pk + cr * (q * .085f) + py * .15f + cf * .03f, top, .017f, .019f, cu, 1.5f, .6f, M_STRAP, .012f, 0, 18);
+            R.cone(top, chest + cr * (q * .118f) + cf * .125f + cu * .02f, .019f, .017f, cf, 1.5f, .6f, M_STRAP, .012f, 0,
+                   18);
+            V3 a = pk - py * .16f + cr * (q * .12f) - cf * .03f,
+               w = UP * -.07f - hd * ((.05f + .03f * gn(t * 9, i * 3.f, 214u)) * sat(b.speed / 8)) +
+                   rt * (.04f * gn(t * 8, 9.f + i, 215u));
+            R.cone(a, a + w, .006f, .005f, cf, 1.6f, .5f, M_STRAP, 0, 0, 19);
+        }
+    } else if (bag == BAG_SMALL || bag == BAG_ROLL) { // a small flat one, or a tall one with its top rolled down
+        const bool tall = bag == BAG_ROLL;
+        V3 pk = chest - cu * (tall ? .070f : .100f) - cf * (tall ? .205f : .178f), py = norm(cu + cf * .05f + cr * (.03f * sway)), bk = cf * -1.f;
+        R.box(pk, py, bk, tall ? .132f : .106f, tall ? .225f : .148f, tall ? .078f : .048f, tall ? .045f : .046f, M_PACK, .02f, .007f, gk);
+        R.part(PT_PACK);
+        if (tall)
+            R.cone(pk + py * .250f - cr * .100f, pk + py * .250f + cr * .100f, .050f, .050f, cu, 1.0f, .8f, M_PACK, .016f, .005f, gk);
+        else
+            R.box(pk - py * .040f - cf * .048f, py, bk, .074f, .062f, .020f, .019f, M_PACK, .012f, .005f, gk);
+        R.part(tall ? PT_PACK_TOP : PT_PACK_FRONT);
+        for (int i = 0; i < 2; i++) {
+            float q = i ? 1 : -1;
+            V3 top = chest + cr * (q * .092f) + cu * .122f - cf * .055f;
+            R.cone(pk + cr * (q * .075f) + py * (tall ? .17f : .11f) + cf * .03f, top, .017f, .019f, cu, 1.5f, .6f, M_STRAP, .012f, 0, 18);
+            R.cone(top, chest + cr * (q * .118f) + cf * .125f + cu * .02f, .019f, .017f, cf, 1.5f, .6f, M_STRAP, .012f, 0, 18);
+        }
+    } else if (bag == BAG_BUM) { // round the hips, sat on the small of the back
+        V3 at = hip + pu * .030f - pf * .175f;
+        R.box(at, pr, pf * -1.f, .052f, .112f, .048f, .044f, M_PACK, .012f, .004f, gk);
+        R.part(PT_PACK_FRONT);
+        for (int i = 0; i < 2; i++)
+            R.cone(at + pr * (i ? .09f : -.09f), hip + pu * .045f + pr * (i ? .175f : -.175f), .016f, .016f, pu, 1.4f, .5f, M_STRAP, .01f, 0, 18);
     }
     if (std::fabs(b.cork) > .01f) {
         V3 c = hip;
