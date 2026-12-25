@@ -3950,7 +3950,7 @@ static int proofVillage(const char* dir) {
                 continue;
             seen[b.kind] = true;
             const V3 f = headOf(b.yaw), r = rightOf(b.yaw), c = v3(b.x, b.floor, b.z);
-            const float back = b.rad * 1.35f + 3.5f;
+            const float back = b.rad * 1.35f + (b.kind == BK_KIOSK ? 6.5f : 3.5f);
             shoot(std::string("k") + std::to_string(b.kind), c + f * back + r * (back * .42f) + UP * (1.8f + buildEaves(b) * .35f), c + UP * (buildEaves(b) * .55f), .56f, ground(W.xc(b.z), b.z - 6)); // the rider beside it: the snow is drawn finest round them
         }
         for (size_t i = 0; i < CO.houses.size(); i += std::max<size_t>(1, CO.houses.size() / 3)) {

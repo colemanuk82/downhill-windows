@@ -284,6 +284,7 @@ struct Kit3 { // one building's own frame: u across the front, y up from its flo
             const float a = i * PI * 2 / 9, b = a + PI * 2 / 9;
             B.quad(top, top + r * .001f, p(a, .62f, hh * .72f), p(b, .62f, hh * .72f), SNOWY);
             B.quad(p(a, .62f, hh * .72f), p(b, .62f, hh * .72f), p(a, 1, -.06f), p(b, 1, -.06f), SNOWY);
+            B.quad(p(a, 1, -.06f), p(b, 1, -.06f), p(a, 1.12f, -.8f), p(b, 1.12f, -.8f), SNOWY); // and on down, where the snow is drawn a little lower than it lies
         }
     }
     void drifts(float hw, float hd, float vc) {
@@ -362,9 +363,11 @@ struct Kit3 { // one building's own frame: u across the front, y up from its flo
             box(F, u + s * (hw - .04f), y + .5f, v + deep * .5f, .03f, .48f, deep * .5f, P(rail));
         icicles(at(u - hw, y - .08f, v + deep), at(u + hw, y - .08f, v + deep), .75f, .2f);
     }
-    void woodpile(float u, float v, float hw, int rows, int face) {
-        const V3 n = out(face), a = along(face), c = at(u, 0, v);
-        const float g = mx(ground(u, v), -.05f);
+    void woodpile(float u, float v, float hw, int rows, int face, bool floor = true) { // floor: never lower than that; or on the snow, leaning with it
+        const V3 n = out(face), a0 = along(face), c = at(u, 0, v);
+        const float du = dot(a0, r) * hw, dv = dot(a0, f) * hw, lean = floor ? 0.f : (ground(u + du, v + dv) - ground(u - du, v - dv)) / (2 * hw);
+        const float g = floor ? mx(ground(u, v), -.05f) : ground(u, v);
+        const V3 a = a0 + UP * lean;
         for (int row = 0; row < rows; row++)
             for (float q = -hw + (row & 1) * .1f; q < hw; q += .25f) {
                 const V3 p = c + a * q + UP * (g + .11f + row * .19f);
@@ -758,8 +761,11 @@ static void raiseOne(Kit3& k, const World::Build& b, int nth, int lot) {
             k.window(k.at(s * hw, 1.5f, vc), s > 0 ? 2 : 3, .9f, .9f, PT_WHITE, -1, R() > .4f);
         // a firm's board over the front, and another's mark on the side
         const float bw = mn(hw * .9f, 2.6f);
-        k.box(k.F, 0, eaves + .42f, fv + .72f, bw + .06f, bw * .25f + .06f, .04f, k.P(PT_SLATE));
-        k.T.ad(k.at(0, eaves + .42f, fv + .77f), k.along(0) * bw, UP * (bw * .25f), AD_WIDE + firm);
+        const float by = eaves + .52f + bw * .25f; // its foot clear of the snow on the roof
+        for (int s = -1; s <= 1; s += 2)
+            k.box(k.F, s * bw * .7f, by - .3f, fv + .66f, .04f, bw * .25f + .3f, .04f, k.P(PT_SLATE));
+        k.box(k.F, 0, by, fv + .72f, bw + .06f, bw * .25f + .06f, .04f, k.P(PT_SLATE));
+        k.T.ad(k.at(0, by, fv + .77f), k.along(0) * bw, UP * (bw * .25f), AD_WIDE + firm);
         k.T.ad(k.at(hw + .02f, 2.15f, vc + hd * .55f), k.along(2) * .4f, UP * .4f, AD_MARK + (firm + 3) % NSPONSOR);
         k.sign(k.at(0, 2.42f, fv + .14f), 0, PICK(HIRES), style, mn(.045f, b.w / (4.f * std::strlen(PICK(HIRES)) + 10)));
         k.rack(hw * .35f, fv + .85f, mn(hw * .6f, 1.9f));
@@ -798,7 +804,8 @@ static void raiseOne(Kit3& k, const World::Build& b, int nth, int lot) {
         for (int s = -1; s <= 1; s += 2) {
             const V3 w = k.at(s * hw * .6f, .34f, vc + s * 0 + hd * .72f);
             k.F.rod(w, w + k.f * .2f, .34f, .34f, 12, k.P(PT_BLACK));
-            k.disc(w + k.f * .205f, k.f, .15f, 10, PT_METAL);
+            k.disc(w + k.f * .201f, k.f, .34f, 12, PT_BLACK);
+            k.disc(w + k.f * .215f, k.f, .15f, 10, PT_METAL);
         }
         const float wv = vc + hd * .85f;
         k.box(k.B, -.2f, base + 1.7f, wv + .012f, hw * .58f, .48f, .012f, k.P(PB_LIT));
@@ -996,7 +1003,7 @@ static void raiseHouse(Kit3& k, const HouseK& h, float lo, float mid, bool rideR
         k.box(k.B, u, y1 + rise + .85f, 0, .3f, .06f, .3f, SNOWY);
     }
     if (!rideRoof && (sd >> 12) % 3 == 0)
-        k.woodpile((door == 2 ? -1.f : 1.f) * (hw + .5f), R.r(-hd * .4f, hd * .4f), mn(1.4f, hd * .5f), 4, door == 2 ? 3 : 2);
+        k.woodpile((door == 2 ? -1.f : 1.f) * (hw + .5f), R.r(-hd * .4f, hd * .4f), mn(1.4f, hd * .5f), 4, door == 2 ? 3 : 2, false);
     for (int s = -1; s <= 1; s += 2) {
         k.drift(R.r(-hw * .5f, hw * .5f), s * (hd + .2f), R.r(1.f, 1.8f), R.r(.5f, .9f), .35f);
         k.drift(s * (hw + .2f), R.r(-hd * .6f, hd * .6f), R.r(.45f, .7f), R.r(.9f, 1.8f), .3f);
@@ -1048,7 +1055,7 @@ static void raiseBuildings(World& W, Life& L) {
         { // stone steps down from the door, where the floor stands above the snow
             const float fv = b.hv - b.front, u = 0;
             float y = -.02f, v = fv + (b.kind == BK_CABIN ? 1.3f : .35f);
-            for (int i = 0; i < 12 && y - k.ground(u, v) > .2f; i++, y -= .2f, v += .3f)
+            for (int i = 0; i < 12 && b.kind != BK_STAND && y - k.ground(u, v) > .2f; i++, y -= .2f, v += .3f)
                 k.box(k.F, u, (y + k.ground(u, v) - .3f) * .5f, v, .7f, (y - k.ground(u, v) + .3f) * .5f, .16f, k.P(PB_STONE));
         }
         // a trodden way from the front toward the run, never on to it

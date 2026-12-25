@@ -462,7 +462,7 @@ kernel void farBake(uint2 id [[thread_position_in_grid]], constant Geo& g [[buff
                             ow(17.0f, fp));
         float tl = g.treeline + 150.0f * n1 + 70.0f * n2,
               fr = (1.0f - ss(tl - 60.0f, tl + 50.0f, h0)) * (1.0f - ss(1.25f, 1.70f, sl)) * b,
-              river = 1.0f - ss(g.river, g.river + 20.0f, h0 + 9.0f * n1);
+              river = (1.0f - ss(g.river, g.river + 20.0f, h0 + 9.0f * n1)) * (1.0f - ss(0.08f, 0.22f, sl)); // on the flat only: ice does not lie on a hillside
         if (river > 0.0f)
             S.alb = mix(S.alb, float3(0.52f, 0.70f, 0.86f),
                         0.55f * river * ss(0.20f, 0.02f, fabs(gn(x / 260.0f, z / 260.0f, 164u))));
