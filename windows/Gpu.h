@@ -392,6 +392,22 @@ static MTLBuffer makeStatic(const void* data, size_t n) {
     vkCmdCopyBuffer(gpu.setupStream(), s.p->b, d.p->b, 1, &c);
     return d;
 }
+// A small part of it that changes now and then (a smashed snowman): written again between frames, after whatever is still
+// reading. `stage` is the caller's, one for each frame that may be in flight
+static void patchStatic(const MTLBuffer& d, size_t off, const void* data, size_t n, MTLBuffer& stage) {
+    if (!d || !n || off + n > d.length)
+        return;
+    if (!stage || stage.length < n)
+        stage = makeBuffer(n + n / 2, HOST);
+    if (!stage)
+        return;
+    memcpy(stage.contents, data, n);
+    std::lock_guard<std::recursive_mutex> g(gpu.lock);
+    VkCommandBuffer c = gpu.setupStream();
+    fullBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkBufferCopy q{0, off, n};
+    vkCmdCopyBuffer(c, stage.p->b, d.p->b, 1, &q);
+}
 
 // ================================================================ textures
 struct TextureImpl {

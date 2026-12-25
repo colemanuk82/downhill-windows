@@ -253,7 +253,7 @@ struct Rough {
     template <class W> void build(const W& w) {
         clear();
         // the short Halden that the self-test is pinned to stays as it was; there is nothing to wear in a pipe
-        if ((!CO.real() && CO.edition == 0) || CO.mode == MODE_PIPE || CO.zigzag) // ruts and tips run down x: not on legs across the hill
+        if ((!CO.real() && CO.edition == 0) || CO.mode == MODE_PIPE || CO.zigzag || CO.open) // ruts and tips run down x: not on legs across the hill
             return;
         seed = 2166136261u;
         for (char c : CO.id)

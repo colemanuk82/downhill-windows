@@ -149,6 +149,15 @@ unlucky_3 | So close, maybe!
 goal_1 | Goal!
 goal_2 | Job done!
 snowman_1 | Snowman!
+career_1 | Career!
+rival_2_1 | Bastien!
+rival_1_1 | Yuna!
+rival_3_1 | Dax!
+rival_6_1 | Tama!
+promoted_1 | Season passed!
+champion_1 | Champion!
+unlocked_1 | Something new!
+points_1 | Stat points!
 mode_checkpoint_1 | Checkpoint!
 mode_knockout_1 | Knockout!
 mountain_powderbirch_1 | Powder Birches!
@@ -159,3 +168,7 @@ mountain_longnight_1 | Longnight Sweep!
 mountain_schistribs_1 | Schist Ribs!
 mountain_cedarladder_1 | Cedar Ladder!
 mountain_chamoisstair_1 | Chamois Stair!
+aurora_1 | Aurora!
+aurora_2 | Light it up!
+special_1 | Signature move!
+special_2 | Outrageous!

@@ -1,0 +1,37 @@
+{
+ "name": "The Long Fall",
+ "mode": "race",
+ "level": "Expert",
+ "lat": 61.05,
+ "lon": -146.6,
+ "heading": 255,
+ "start_height": 1508.916259765625,
+ "z_finish": 6400.0,
+ "gates": [
+  {
+   "z": 40,
+   "x": 0
+  },
+  {
+   "z": 6386,
+   "x": 0
+  }
+ ],
+ "stats": {
+  "drop_m": 1496,
+  "length_z": 6400.0,
+  "kickers": 13,
+  "rails": 10,
+  "routes": 0,
+  "trees": 80000,
+  "rocks": 5067,
+  "hollow_filled_m": 6.51,
+  "share_mended": 0.0075,
+  "fails": []
+ },
+ "attribution": [
+  "Mountain shape: Copernicus GLO-30. Every run, cliff and tree is invented.",
+  "produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+  "The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30"
+ ]
+}

@@ -177,7 +177,8 @@ enum {
     M_NET = 33,
     M_NATION = 34,
     M_CROWD = 35,
-    M_PAINT = 36
+    M_PAINT = 36,
+    M_ICE = 37 // the inside of a glacier: var is how much day comes through it
 };
 
 // ---------------------------------------------------------------- scalar maths

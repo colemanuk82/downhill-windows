@@ -85,6 +85,10 @@ static inline float3 weatherFog(float3 c, float t, float3 d, constant FrameU& F)
     return mix(hazeCol(d, F), c, T);
 }
 // 1 on the line from the lens to the rider and the piste just past, where nothing thrown up may hide things
+// The Aurora's colours, green running to violet. F.slope.z is how strongly the figure being drawn has it, 0 to 1
+static inline float3 auroraHue(float k) {
+    return mix(float3(0.06f, 1.0f, 0.45f), float3(0.55f, 0.16f, 1.0f), sat(k));
+}
 static inline float inSight(float3 p, constant FrameU& F) {
     float3 a = p - F.camP.xyz, b = F.rider.xyz + float3(0.0f, 1.0f, 0.0f) - F.camP.xyz;
     float la = max(length(a), 0.01f), lb = max(length(b), 0.01f);
@@ -214,8 +218,8 @@ static float4 sunAt(float3 P, constant FrameU& F, thread uint& k) {
     k = 0u;
     if (i < 0 || i >= int(F.shB.w))
         return float4(0.0f, 0.0f, 0.0f, 1.0f);
-    k = uint(i);
     float4 T = F.tile[i];
+    k = uint(T.w); // which layer holds it: on an open mountain a few take turns, following the rider
     float2 uv = float2((a - T.x) / F.shP.y + 0.5f, 0.5f - (b - T.y) / F.shP.y);
     return float4(uv, 0.5f - (dot(P, F.sun.xyz) - T.z + 0.05f) / F.shP.z, max(fabs(uv.x - 0.5f), fabs(uv.y - 0.5f)));
 }
@@ -674,6 +678,30 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
                 Q.N = bump(NT, Q.N, P, 2.1f, 0.65f, 92u);
                 rockMat(Q, P, ss(0.60f, 0.84f, Q.N.y + 0.2f * vn3(NT, P * 2.4f, 91u)), NT);
             }
+            float face = G.rnx > 0 ? ss(1.15f, 1.65f, length(cn.xy)) * (1.0f - ss(110.0f, 190.0f, t)) : 0.0f;
+            if (face > 0.0f) { // a cliff near enough to touch: beds of rock laid across it, joints down it, and snow on the ledges alone
+                float wv = 1.5f * vn3(NT, P * 0.085f, 140u) + 0.30f * vn3(NT, P * 0.42f, 141u), y = P.y + 0.20f * P.x - 0.12f * P.z + wv;
+                float bed = fract(y / 1.7f), thin = fract(y / 0.37f + 0.35f * vn3(NT, P * 1.1f, 142u)), id = u01(hashu(uint(int(floor(y / 1.7f)) + 4096)));
+                float a1 = vn3(NT, P * 1.05f, 143u), a2 = vn3(NT, P * 3.4f, 144u) * ow(0.30f, fp), a3 = vn3(NT, P * 10.0f, 145u) * ow(0.10f, fp);
+                float shelf = ss(0.80f, 0.98f, bed) * ow(1.7f, fp), under = (1.0f - ss(0.0f, 0.16f, bed)) * ow(1.7f, fp);
+                float joint = 1.0f - ss(0.012f, 0.055f, fabs(vn3(NT, P * float3(0.50f, 0.11f, 0.50f) + 0.10f * a1, 146u)));
+                float hgt = 0.5f + 0.32f * a1 + 0.20f * a2 + 0.10f * a3 + 0.16f * shelf - 0.30f * under - 0.35f * joint;
+                float3 M = normalize(float3(-cn.x, 1.0f, -cn.y));
+                M = normalize(M + float3(0.0f, 0.95f * shelf - 0.75f * under + 0.30f * (ss(0.75f, 1.0f, thin) - ss(0.25f, 0.0f, thin)) * ow(0.37f, fp), 0.0f));
+                M = bump(NT, bump(NT, bump(NT, M, P, 1.05f, 0.85f, 143u), P, 3.4f, 0.60f * ow(0.30f, fp), 144u), P, 10.0f, 0.34f * ow(0.10f, fp), 145u);
+                float3 c = mix(float3(0.070f, 0.070f, 0.076f), float3(0.235f, 0.208f, 0.180f), sat(0.25f + 0.55f * id + 0.30f * a1 + 0.12f * a2));
+                c = mix(c, float3(0.20f, 0.13f, 0.085f), 0.35f * ss(0.15f, 0.45f, vn3(NT, P * float3(0.30f, 0.75f, 0.30f), 147u))); // rust, washed down
+                c *= (0.55f + 0.75f * sat(hgt)) * (1.0f - 0.55f * joint) * (0.88f + 0.24f * thin * ow(0.37f, fp));
+                // what a ledge will hold: whole faces blown bare, and here and there one bed that has kept its snow a long way
+                float wide = vn3(NT, P * float3(0.040f, 0.055f, 0.040f), 149u), kept = vn3(NT, float3(P.x * 0.045f, floor(y / 1.7f) * 0.61f, P.z * 0.045f), 150u);
+                float lie = ss(0.50f, 0.57f, M.y + 0.22f * (hgt - 0.5f) + 0.05f * vn3(NT, P * 0.55f, 148u) - 0.09f + 0.42f * wide + 0.34f * shelf * ss(0.0f, 0.22f, kept));
+                float edge = ss(0.40f, 0.52f, -cn.w + 0.55f * (hgt - 0.5f) + 0.10f * a2); // bare where the rock stands up through the snow
+                Q.alb = mix(Q.alb, mix(c, SNOWA, lie), face);
+                Q.snow = mix(Q.snow, lie, face);
+                Q.N = normalize(mix(Q.N, M, face));
+                Q.spec = mix(Q.spec, 0.05f * (1.0f - lie), face);
+                k = mix(k, edge, face);
+            }
             S.alb = mix(S.alb, Q.alb, k);
             S.snow = mix(1.0f, Q.snow, k);
             S.N = normalize(mix(S.N, Q.N, k));
@@ -726,6 +754,12 @@ fragment float4 terrainF(TerO in [[stage_in]], constant FrameU& F [[buffer(0)]],
         float a = dot(d, h), b = fabs(dot(d, float2(-h.y, h.x))), w = 2.0f + a * 0.45f;
         if (a > 0.0f && a < 30.0f && b < w)
             col += float3(0.85f, 0.76f, 0.56f) * (0.7f * F.mood.x * lk * ss(0.0f, 2.0f, a) * (1.0f - ss(6.0f, 30.0f, a)) * (1.0f - ss(w * 0.5f, w, b)));
+    }
+    if (F.slope.z > 0.0f) { // its light on the snow about him
+        float2 d = P.xz - F.rider.xz;
+        float r2 = dot(d, d);
+        if (r2 < 16.0f && fabs(P.y - F.rider.y) < 5.0f)
+            col = mix(col, col * auroraHue(r2 / 7.0f) * 1.5f, 0.75f * F.slope.z * exp(-r2 * 0.35f));
     }
     return float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
 }
@@ -1017,6 +1051,7 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
         return;
     }
     float3 inv = 1.0f / float3(GX, GY, GZ), Ls = float3(0.0f), La = float3(0.0f);
+    float lit = 0.0f, far = 0.0f; // the Aurora in the spray: how much of what is seen is his wake, and how far behind him
     float rn = ign(float2(id) + F.jit.z), clr = clamp(length(F.rider.xyz - ro), 1.4f, 5.5f), Tr = 1.0f, wsum = 0.0f, tp = 0.0f,
           cs = dot(rd, F.sun.xyz), hg = 0.64f / pow(1.36f - 1.2f * cs, 1.5f), hb = 0.36f / pow(1.64f - 1.6f * cs, 1.5f),
           ph = min(0.27f * hg + 0.10f * hb + 0.17f, 2.2f), t = t0;
@@ -1046,6 +1081,12 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
             float a = 1.0f - exp(-sg * dt), w = Tr * a, tau = Lt.sample(sZero, q, level(0.0f)).x;
             Ls += SUNP * w * (ph * exp(-2.0f * tau) + 0.15f * exp(-0.45f * tau)) * (1.0f - 0.5f * F.wx.x);
             La += w * float3(0.27f, 0.41f, 0.68f) * (0.42f + 0.58f * exp(-0.55f * tau));
+            if (F.slope.z > 0.0f) {
+                float3 off = ro + rd * u - F.rider.xyz;
+                float k = w * exp(-dot(off, off) * 0.012f);
+                lit += k;
+                far += k * length(off);
+            }
             wsum += w;
             tp += w * u;
             Tr *= 1.0f - a;
@@ -1056,7 +1097,12 @@ kernel void powder(uint2 id [[thread_position_in_grid]], constant FrameU& F [[bu
     }
     if (wsum > 0.003f)
         Ls *= sunStatic(ro + rd * (tp / wsum), F, SM, 0.12f);
-    O.write(float4((Ls + La) * 0.90f, 0.10f + 0.90f * Tr), id); // even the thickest cloud lets a little through
+    float3 col = (Ls + La) * 0.90f;
+    if (lit > 0.0f) {
+        float bright = dot(col, float3(0.3f, 0.55f, 0.15f));
+        col = mix(col, auroraHue(far / lit / 7.0f) * (bright * 1.7f), 0.85f * F.slope.z * sat(lit / max(wsum, 0.001f)));
+    }
+    O.write(float4(col, 0.10f + 0.90f * Tr), id); // even the thickest cloud lets a little through
 }
 struct Grain {
     F4 p, v;
@@ -1314,6 +1360,63 @@ fragment float4 grainF(GraO in [[stage_in]], constant FrameU& F [[buffer(0)]]) {
                   a);
 }
 
+// The boards of Kit.h, in its order from 1, each with its own base and top sheet. x across and y along the board, -1 to 1;
+// w is roughly a pixel on it, so that the edges of the shapes do not crawl
+static inline float artStep(float edge, float v, float w) { return ss(edge - w, edge + w, v); }
+static inline float3 boardArt(int d, float x, float y, bool base, float fp) {
+    float w = clamp(fp * 4.0f, 0.004f, 0.25f), ax = fabs(x);
+    if (d == 1) { // Razorline: two long rails of colour, and a slash across
+        float3 ground = base ? float3(0.80f, 0.82f, 0.86f) : float3(0.010f, 0.030f, 0.17f);
+        float rail = artStep(0.52f, ax, w) * (1.0f - artStep(0.70f, ax, w));
+        float slash = 1.0f - artStep(0.05f, fabs(y - 0.12f * x - 0.45f), w * 0.2f);
+        float3 c = mix(ground, base ? float3(0.015f, 0.06f, 0.36f) : float3(0.55f, 0.58f, 0.62f), rail);
+        return mix(c, float3(0.62f, 0.018f, 0.020f), slash);
+    }
+    if (d == 2) { // Softserve: soft waves
+        float t = y * 5.5f + 0.55f * sin(x * 3.1f + y * 2.0f);
+        float band = artStep(0.0f, sin(t * 2.2f), w * 4.0f);
+        return base ? mix(float3(0.86f, 0.72f, 0.55f), float3(0.80f, 0.16f, 0.30f), band)
+                    : mix(float3(0.85f, 0.30f, 0.42f), float3(0.30f, 0.72f, 0.52f), band);
+    }
+    if (d == 3) { // Porpoise: a sea, and something round in it
+        float sea = artStep(0.10f + 0.16f * sin(x * 4.0f), y, w * 0.3f);
+        float r = length(float2(x, (y - 0.55f) * 5.0f));
+        float spot = 1.0f - artStep(0.62f, r, w);
+        float3 c = base ? mix(float3(0.78f, 0.82f, 0.84f), float3(0.012f, 0.22f, 0.28f), sea)
+                        : mix(float3(0.012f, 0.17f, 0.22f), float3(0.70f, 0.78f, 0.80f), sea);
+        return mix(c, float3(0.80f, 0.20f, 0.05f), spot);
+    }
+    if (d == 4) { // Longshot: chevrons, all pointing the same way
+        float f = fract(y * 3.2f + ax * 0.9f);
+        float chev = artStep(0.62f, f, w * 2.0f) * artStep(0.12f, y + 0.55f, w);
+        float mid_ = 1.0f - artStep(0.12f, ax, w);
+        return base ? mix(float3(0.82f, 0.52f, 0.010f), float3(0.012f, 0.012f, 0.014f), mid_)
+                    : mix(float3(0.012f, 0.012f, 0.016f), float3(0.82f, 0.52f, 0.010f), chev);
+    }
+    if (d == 5) { // Ridgeback: a line of peaks
+        float peak = 0.34f * fabs(fract(x * 1.3f + 0.25f) * 2.0f - 1.0f) + 0.10f * fabs(fract(x * 3.7f) * 2.0f - 1.0f);
+        float under = artStep(peak - 0.55f, y, w * 0.3f);
+        float crest = 1.0f - artStep(0.035f, fabs(y + 0.55f - peak), w * 0.3f);
+        float3 c = base ? mix(float3(0.055f, 0.030f, 0.016f), float3(0.60f, 0.20f, 0.015f), under)
+                        : mix(float3(0.060f, 0.075f, 0.030f), float3(0.13f, 0.16f, 0.055f), under);
+        return mix(c, float3(0.78f, 0.70f, 0.50f), crest);
+    }
+    if (d == 6) { // Grasshopper: spots
+        float2 g = float2(x * 1.6f + 4.0f, y * 7.5f + 8.0f);
+        g.x += 0.5f * step(0.5f, fract(floor(g.y) * 0.5f));
+        float r = length(float2(fract(g.x), fract(g.y)) - 0.5f);
+        float spot = 1.0f - artStep(0.30f, r, w * 3.0f);
+        float ring = spot * artStep(0.17f, r, w * 3.0f);
+        return base ? mix(float3(0.012f, 0.016f, 0.012f), float3(0.30f, 0.70f, 0.030f), ring)
+                    : mix(float3(0.24f, 0.60f, 0.030f), float3(0.012f, 0.016f, 0.012f), spot);
+    }
+    // Hornet: warning stripes, and an arrowhead on the base
+    float stripe = artStep(0.5f, fract(y * 4.0f + x * 0.55f), w * 2.0f);
+    float head = 1.0f - artStep(0.0f, ax * 0.55f + y - 0.62f, w * 0.3f);
+    float tip = head * artStep(0.18f, y, w * 0.3f);
+    return base ? mix(float3(0.014f, 0.012f, 0.012f), float3(0.85f, 0.62f, 0.008f), tip)
+                : mix(float3(0.85f, 0.62f, 0.008f), float3(0.014f, 0.012f, 0.012f), stripe);
+}
 // ================================================================ timber, rock, gates
 struct Vtx {
     packed_float3 p;
@@ -1454,6 +1557,8 @@ static float3 paintCol(int i) {
     if (i == 29) return float3(0.80f, 0.83f, 0.88f);
     if (i == 30) return float3(0.95f, 0.02f, 0.01f); // a start light
     if (i == 26) return float3(0.23f, 0.26f, 0.29f); // galvanised
+    if (i == 31) return float3(0.95f, 0.16f, 0.004f); // a letter to collect, and the light about it
+    if (i == 32) return float3(0.90f, 0.015f, 0.20f);
     return float3(0.030f, 0.033f, 0.042f);
 }
 // National flags. p.x runs from the hoist to the fly, p.y from the top down; each in its own proportions.
@@ -1658,6 +1763,38 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
                           0.55f * N.y - 0.25f * N.z);
         S.alb = mix(S.alb, SNOWA, 0.9f * pl);
         S.snow = pl;
+    } else if (m == M_ICE) { // broken faces of old blue ice, paler where it is thin and along its cracks
+        float3 fc = normalize(cross(dfdy(in.P), dfdx(in.P)));
+        if (dot(fc, rd) > 0.0f)
+            fc = -fc;
+        if (dot(N, rd) > 0.0f)
+            N = -N;
+        N = normalize(mix(N, fc, 0.45f));
+        N = bump(NT, bump(NT, N, in.P, 0.8f, 0.70f, 126u), in.P, 3.6f, 0.40f * ow(0.28f, fp), 127u);
+        float big = vn3(NT, in.P * 0.30f, 128u), cloud = vn3(NT, in.P * 0.85f + 5.0f, 129u), crack = 0.0f;
+        for (int i = 0; i < 3; i++) { // long clean breaks, each seen only for part of its way
+            float3 d = i == 0 ? float3(0.80f, 0.25f, 0.55f) : i == 1 ? float3(-0.35f, 0.62f, 0.70f) : float3(0.15f, 0.93f, -0.33f);
+            float c = dot(in.P, d) * (0.34f + 0.11f * float(i)) + 0.10f * big + 0.37f * float(i), l = fabs(fract(c) - 0.5f);
+            float part = ss(0.05f, 0.35f, vn3(NT, in.P * 0.38f + 11.0f * float(i), 130u));
+            crack = max(crack, part * (1.0f - ss(0.002f, 0.007f + 0.6f * fp, l)));
+        }
+        float air_ = ss(0.40f, 0.62f, vn3(NT, in.P * 9.0f, 133u)) * ss(0.05f, 0.40f, cloud) * ow(0.11f, fp); // trapped bubbles, in the cloudy parts
+        S.alb = mix(float3(0.008f, 0.056f, 0.165f), float3(0.22f, 0.50f, 0.74f), sat(in.var + 0.22f * big - 0.04f));
+        S.alb = mix(S.alb, float3(0.30f, 0.50f, 0.66f), 0.22f * ss(0.0f, 0.5f, cloud));
+        S.alb = mix(S.alb, float3(0.46f, 0.66f, 0.80f), 0.20f * crack * ow(0.12f, fp) + 0.22f * air_);
+        S.trans = 0.25f;
+        S.wrap = 0.35f;
+        S.spec = 0.30f;
+        S.gloss = 60.0f;
+        if (in.uv.x > 0.75f) { // an icicle: nearly clear, white where it has air in it, the least blue
+            N = normalize(mix(N, normalize(in.N + 1e-6f) * (dot(in.N, rd) > 0.0f ? -1.0f : 1.0f), 0.6f)); // round, not broken
+            float thick = sat(dot(N, -rd));
+            float vein = ss(-0.05f, 0.45f, vn3(NT, in.P * float3(13.0f, 1.6f, 13.0f), 134u) + 0.35f * cloud); // threads of air down its length; the rest is clear, and shows dim what is behind
+            S.alb = mix(float3(0.115f, 0.155f, 0.195f), float3(0.50f, 0.61f, 0.72f), sat(0.75f * vein * (0.35f + 0.65f * thick) + 0.12f));
+            S.trans = 0.50f;
+            S.spec = 0.55f;
+            S.gloss = 90.0f;
+        }
     } else {
         if (dot(N, rd) > 0.0f)
             N = -N;
@@ -1742,11 +1879,23 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
     if (vis > 0.0f && t < 24.0f)
         vis *= sunRider(in.P, F, RS, 0.37f, 0.05f) * exp(-0.6f * lightTau(in.P, F, Lt));
     float3 amb = skyFill(snowAmb(N, 0.42f + 0.25f * hgt), F);
+    bool hang = m == M_ICE && in.uv.x > 0.75f;
+    if (hang) // it passes on light from all round, so it is lit from the snow as much as from the blue above
+        amb = mix(amb, float3(0.97f, 1.0f, 1.04f) * dot(amb, float3(0.25f, 0.62f, 0.13f)), 0.50f);
     float3 col = sunShade(S, rd, L) * vis * mix(1.0f, ao, 0.55f) * sunLeft(F) +
                  S.alb * amb * mix(float3(1.0f), float3(0.86f, 0.93f, 1.0f), S.snow) * (ao * 0.95f);
     col += F.fx.z * (S.alb * amb * 0.7f + float3(0.016f, 0.024f, 0.040f) * (0.4f + 0.6f * ao)); // dusk does not turn boughs to holes
     if (S.snow > 0.6f && vis > 0.0f && t < 22.0f && m == M_SNOW)
         col += SUNC * glitter(float3(in.P.x, 0.0f, in.P.z + in.P.y), N, normalize(L - rd), fp) * 3.0f * vis * (1.0f - F.wx.x);
+    if (m == M_ICE) { // the day in it
+        if (hang) { // no colour of its own: what it mirrors, most of all along its edges
+            float3 rf = reflect(rd, N);
+            float g = 1.0f - sat(dot(N, -rd)), l = dot(amb, float3(0.25f, 0.62f, 0.13f));
+            float3 seen = mix(float3(0.80f, 0.84f, 0.90f), float3(0.50f, 0.62f, 0.82f), sat(rf.y)) * l * 1.6f;
+            col = mix(col, seen, 0.12f + 0.60f * g * g * g) + float3(0.90f, 0.97f, 1.05f) * (l * g * g * (0.45f + 0.75f * vis));
+        } else
+            col += S.alb * amb * float3(0.55f, 0.95f, 1.25f) * (0.35f + 5.0f * in.var * in.var);
+    }
     if (m == M_POLE && in.var > 0.9f) // a lit window
         col = float3(2.6f, 1.35f, 0.42f) * (0.75f + 0.25f * in.uv.y) * max(F.mood.x, 1.0f);
     if (m == M_CROWD || m == M_PAINT) { // things on the move that shine for themselves
@@ -1755,9 +1904,14 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
             col += float3(5.0f, 2.1f, 0.10f) * (max(1.0f, 0.6f * F.mood.x) * step(0.55f, fract(F.camP.w * 1.6f)));
         else if (c == 24 || c == 25 || c == 28 || c == 30)
             col += S.alb * (F.mood.x > 1.0f ? 3.5f * F.mood.x : 0.7f);
+        else if (c == 31 || c == 32) // lit from within, not by the day
+            col = S.alb * (1.25f + 1.1f * max(F.mood.x - 1.0f, 0.0f));
     }
     PropO o;
-    o.color = float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
+    float3 seen = air(col, F.camP.xyz, rd, t, F, Fb);
+    if (m == M_PAINT && int(round(in.var * 255.0f)) >= 31) // through fog too
+        seen = mix(seen, col, 0.6f);
+    o.color = float4(seen, 1.0f);
     o.mask = mask;
 #ifdef TEMPORAL
     o.m = float4(0.0f);
@@ -1838,7 +1992,7 @@ vertex TreO lifeV(uint vid [[vertex_id]], uint iid [[instance_id]], constant Fra
         o.var = float(code) / 255.0f;
     o.P = P;
     o.q = q;
-    o.uv = float2(0.5f, 0.5f);
+    o.uv = uint(v.m.x) == uint(M_ICE) ? float2(v.uv) / 65535.0f : float2(0.5f, 0.5f); // ice says there whether it is an icicle
     o.ao = float(v.m.z) / 255.0f;
     o.inst = float4(0.0f, 1.0f, 0.0f, 1.0f);
     o.pos = proj(P, F);
@@ -2005,6 +2159,8 @@ vertex ShaO terShV(uint vid [[vertex_id]], constant FrameU& F [[buffer(0)]], con
     float2 o = float2(float(q % nx), float(q / nx)) +
                float2(c == 1u || c == 2u || c == 4u ? 1.0f : 0.0f, c == 2u || c == 4u || c == 5u ? 1.0f : 0.0f);
     float2 p = float2(-0.5f * float(nx), T.w - 170.0f) + o;
+    if (T.w < -9000.0f) // laid round the middle of its own tile, wherever on the mountain that is
+        p = floor((F.shA.xyz * T.x + F.shB.xyz * T.y + F.sun.xyz * T.z).xz) + o - float2(0.5f * float(nx), 170.0f);
     ShaO r;
     r.pos = shPos(float3(p.x, groundTex(p, G, C, W) - 0.06f, p.y), F, T);
     r.uv = float2(0.0f);
@@ -2291,6 +2447,7 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
         S.sheen = 0.03f;
         cling = 0.60f;
     } else if (m == M_GOLD) {
+        int art = int(F.suit[1].w + 0.5f); // the board: 0 the plain one
         if (q.z < 0.0f) { // waxed golden base, brushed and scratched
             S.alb =
                 float3(0.66f, 0.39f, 0.085f) * (0.86f + 0.10f * vn3(NT, float3(q.x * 120.0f, q.y * 1.6f, 0.0f), 118u) +
@@ -2303,11 +2460,13 @@ static Surf surfRider(float3 P, int pid, float fp, DEV const Prim* prims, int n,
                         ss(b.X.w - 0.012f, b.X.w - 0.007f, fabs(q.x)) * (1.0f - ss(L - 0.30f, L - 0.24f, fabs(q.y))));
             if (F.suit[0].w > 0.0f)
                 S.alb = S.alb.y * 2.3f * F.suit[2].xyz + 0.02f;
+            if (art > 0)
+                S.alb = boardArt(art, q.x / b.X.w, q.y / L, true, fp) * (0.90f + 0.16f * vn3(NT, float3(q.x * 120.0f, q.y * 1.6f, 0.0f), 118u));
             S.spec = 0.20f;
             S.gloss = 46.0f;
             S.fres = 0.045f;
         } else {
-            S.alb = float3(0.055f, 0.050f, 0.046f);
+            S.alb = art > 0 ? boardArt(art, q.x / b.X.w, q.y / L, false, fp) : float3(0.055f, 0.050f, 0.046f);
             S.fres = 0.04f;
             S.spec = 0.10f;
             S.gloss = 60.0f;
@@ -2430,6 +2589,11 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     if (F.fx.z > 0.0f) { // a thin cold rim, so that nobody is ever a silhouette against the dark
         float u = sat(1.0f + dot(d, S.N));
         c += float3(0.42f, 0.56f, 0.90f) * (F.fx.z * u * u * u * ao * 0.9f);
+    }
+    if (F.slope.z > 0.0f) { // bands of it climbing him and the board, brightest round the edges
+        float u = sat(1.0f + dot(d, S.N));
+        float3 hue = auroraHue(0.5f + 0.7f * sin((Q.y - F.rider.y) * 4.5f - F.camP.w * 3.5f));
+        c = mix(c, hue * 1.6f, F.slope.z * sat(0.04f + 1.2f * u * u * u)); // the edges, so the rider and jacket still read
     }
     c = weatherFog(c, t, d, F);
     RidF q;

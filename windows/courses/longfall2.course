@@ -1,0 +1,74 @@
+# The Long Fall: written by make_open.py, do not edit by hand
+id longfall2
+name The Long Fall
+place Chugach, Alaska
+level Expert
+mode race
+open 1
+side 900
+finish 6600
+edition 0
+sun 11 35.0
+sunfar 14 40.0
+light golden
+river -1133
+treeline -1876
+fog -133
+stage 2 of 3|Blue Tongue
+next longfall3
+hidden 1
+gate 40.0 1.65
+gate 6586.0 0.00
+kick 700.0 83.48 2.0 13 3.4
+kick 1150.0 117.44 2.0 13 3.4
+kick 1400.0 586.87 2.0 13 3.4
+kick 2350.0 3.31 2.0 13 3.4
+kick 2400.0 -393.29 2.0 13 3.4
+kick 2950.0 -18.84 2.0 13 3.4
+kick 3180.0 20.42 2.0 13 3.4
+kick 2000.0 -454.33 2.0 13 3.4
+kick 1900.0 775.16 2.0 13 3.4
+kick 4350.0 41.57 2.0 13 3.4
+kick 4700.0 -353.82 2.0 13 3.4
+kick 4900.0 419.28 2.0 13 3.4
+kick 5350.0 -101.53 2.0 13 3.4
+kick 5900.0 225.64 2.0 13 3.4
+kick 5700.0 -543.96 2.0 13 3.4
+kick 2640.0 -598.04 4.0 15 9.0
+rail pipe 4722.0 -389.39 0.32 4750.0 -363.11 0.32 0.6
+rail pipe 4752.0 -354.51 0.32 4778.0 -328.89 0.32 0.6
+house 4750.0 -359.1 35 3.0 16.0 2.6
+drop_at Blue Tongue|265|-30|-7
+drop_at Stride Edge|2600|-440|50
+feature Blue Tongue|1000|-200|150
+feature The Cracks|2000|190|90
+feature The Icefall|2720|90|130
+feature Iron Door|3420|430|60
+feature The Great Gate|3420|260|90
+feature Moraine Alley|1700|-640|90
+feature The Lost Plane|4750|-440|70
+feature The Nunatak|4700|110|150
+secret 1000 -640
+secret 2350 620
+secret 3500 300
+secret 5250 -800
+gorge 2640 52 -520 -330 -362 7 The Giant's Stride
+cave 1620 -307.7 1920 -160.9 12 10 The Blue Crevasse
+cp 1640 -302.6
+cp 1660 -297.0
+cp 1680 -290.8
+cp 1700 -283.9
+cp 1720 -276.2
+cp 1740 -267.9
+cp 1760 -259.1
+cp 1780 -249.7
+cp 1800 -239.8
+cp 1820 -228.8
+cp 1840 -216.7
+cp 1860 -203.4
+cp 1880 -189.5
+cp 1900 -175.2
+wreck 4750 -440.0 35
+credit Mountain shape: Copernicus GLO-30. Every run, cliff and tree is invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

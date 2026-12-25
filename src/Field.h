@@ -21,7 +21,8 @@ struct Person {
 };
 static const int NRIVAL = 5;
 static const int NPEOPLE = 15; // the first five race and tour; all of them turn out for a knockout
-static const Person PEOPLE[NPEOPLE] = {
+// not const: riding as one of the five seats somebody else under their number (Kit.h, seatRider)
+static Person PEOPLE[NPEOPLE] = {
     {"Mika", "Finland", {{.020f, .150f, .62f, 1}, {.52f, .54f, .56f, 1}, {.75f, .78f, .80f, 1}}, .34f, .985f, .95f, {.30f, .60f, 1.f}},
     {"Yuna", "Japan", {{.62f, .035f, .24f, 1}, {.055f, .050f, .075f, 1}, {.66f, .64f, .66f, 1}}, .22f, 1.010f, 1.45f, {1.f, .42f, .70f}},
     {"Bastien", "France", {{.055f, .40f, .075f, 1}, {.16f, .12f, .070f, 1}, {.045f, .20f, .060f, 1}}, .10f, .965f, .80f, {.40f, .90f, .42f}},
@@ -42,7 +43,7 @@ static const int KO_OUT = NPEOPLE - 1; // eliminations: sixteen start, and the l
 static const int NLEVELS = 3;
 static const char* const LEVEL_NAMES[NLEVELS] = {"Cruising rivals", "Quick rivals", "Fierce rivals"};
 
-static const char* const PLAY_NAMES[NPLAY] = {"Score run", "Race", "Time trial", "Slalom", "Practice", "Freeride", "Checkpoint", "Knockout"};
+static const char* const PLAY_NAMES[NPLAY] = {"Score run", "Race", "Time trial", "Slalom", "Practice", "Freeride", "Checkpoint", "Knockout", "Lessons"};
 static const char* const PLAY_NOTES[NPLAY] = {
     "Gates, tricks and the clock, all for points",
     "Six riders, one line. Land tricks for speed, and miss no gates",
@@ -51,8 +52,12 @@ static const char* const PLAY_NOTES[NPLAY] = {
     "Others on the hill, no result. Mark a spot and ride it again",
     "The mountain to yourself, on or off the piste",
     "The clock runs down. Every gate you make buys more seconds",
-    "Sixteen riders. Be last through a knockout gate and you are out"};
+    "Sixteen riders. Be last through a knockout gate and you are out",
+    "Thirteen short lessons, one thing at a time. All thirteen earns a jacket",
+};
 static bool canPlay(int play, const World& W) {
+    if (CO.open) // ridden anywhere: nothing that hangs on one line of gates, and no company where there are no runs to meet it on
+        return play == PLAY_LESSONS || play == PLAY_SCORE || play == PLAY_TRIAL || play == PLAY_FREE || ((play == PLAY_RACE || play == PLAY_PRACTICE) && !CO.routes.empty());
     if (play == PLAY_TRIAL && CO.mode == MODE_PIPE)
         return false; // straight down the middle of a pipe is no race against anything
     if (play == PLAY_SLALOM)
@@ -77,6 +82,7 @@ struct Par {
     static constexpr float BANK = 13, SPARE = 7, TIGHTEN = .22f; // seconds, seconds left to the tidy rider, and top-to-bottom squeeze
     std::vector<float> give;
     float full = 0;
+    int bestWay = 0; // on an open mountain, the quickest
     void splits(World& W) {
         Sim s;
         s.deep = true; // under the player's own rules, falls and all
@@ -136,8 +142,10 @@ struct Par {
         for (float& v : give)
             v = std::ceil(v * 10) / 10;
     }
-    static Sim ride(World& W, int play, bool tricks, bool flips = false) {
+    static Sim ride(World& W, int play, bool tricks, bool flips = false, int way = 0) {
         Sim s;
+        s.way = way;
+        s.dropAtTop = std::clamp(way, 0, std::max(0, (int)CO.dropAts.size() - 1));
         s.rival = s.deep = true;
         s.play = play;
         s.reset(&W);
@@ -149,9 +157,40 @@ struct Par {
         }
         return s;
     }
-    void measure(World& W) {
+    void measure(World& W, bool stageOnly = false) {
         give.clear();
         full = 0;
+        bestWay = 0;
+        if (CO.open) { // the quickest and the best paid of all the ways down, each ridden by a machine
+            const int n = (int)W.open.ways.size();
+            std::vector<Sim> did((size_t)n * 4);
+            par(n * 4, [&](int k) { did[(size_t)k] = ride(W, k % 4 < 2 ? PLAY_TRIAL : PLAY_SCORE, k % 4 > 0, k % 4 == 3, k / 4); });
+            plain = race = 1e9f;
+            neat = score = 0;
+            slalom = 0;
+            for (int k = 0; k < n * 4; k++) {
+                const Sim& s = did[(size_t)k];
+                if (k % 4 == 0)
+                    plain = mn(plain, s.clock), W.open.ways[(size_t)(k / 4)].time = s.clock;
+                if (k % 4 < 2 && s.clock < race)
+                    race = s.clock, bestWay = k / 4;
+                if (k % 4 == 2)
+                    neat = std::max(neat, s.score);
+                if (k % 4 == 3)
+                    score = std::max(score, s.score);
+            }
+            flat = score < neat * 23 / 20;
+            if (flat)
+                score = neat * 23 / 20;
+            if (CO.stage == 1 && CO.stages > 1 && !stageOnly) { // the marks are for the whole descent, of which only the top is up: how the rest compares was measured beforehand (OpenTest.h)
+                float k[4];
+                for (int i = 0; i < 4; i++)
+                    k[i] = CO.whole[i] > 0 ? CO.whole[i] : (float)CO.stages;
+                race *= k[0], plain *= k[1];
+                score = std::lround((double)score * k[2]), neat = std::lround((double)neat * k[3]);
+            }
+            return;
+        }
         if (canPlay(PLAY_CHECKPOINT, W))
             splits(W);
         plain = ride(W, PLAY_TRIAL, false).clock;
@@ -223,12 +262,18 @@ static int knockoutMedal(int place) { return place <= 0 ? 0 : place == 1 ? 1 : p
 struct MountainRecord {
     int medal[NPLAY] = {};   // by mode; practice and freeride have none
     bool ridden[NPLAY] = {}; // a best is held, on some snow
-    uint goals = 0, men = 0;
+    uint goals = 0, men = 0; // bit per goal done (Goals.h), bit per snowman smashed
+    int goalsDone() const {
+        int n = 0;
+        for (int k = 0; k < 16; k++)
+            n += (goals >> k) & 1u;
+        return n;
+    }
     // medals are kept by the mountain's name; times, scores and finds by the page for its present length (Course::book)
     void load(const ReadInt& read, const std::string& id, const std::string& page = "") {
         *this = {};
         const std::string& now = page.empty() ? id : page;
-        static const char* const BEST[NPLAY] = {"bestScore", "racePlace", "trialMs", "slalomMs", nullptr, nullptr, "cpLeftMs", "koPlace"};
+        static const char* const BEST[NPLAY] = {"bestScore", "racePlace", "trialMs", "slalomMs", nullptr, nullptr, "cpLeftMs", "koPlace", nullptr};
         for (int p = 0; p < NPLAY; p++) {
             if (!BEST[p])
                 continue;
@@ -244,7 +289,15 @@ struct MountainRecord {
                     ridden[p] |= read(recordKey("cpDist", now, d), 0) > 0;
             }
         }
-        goals = (uint)read("goals_" + now, 0) & 31u;
+        // a page from when there were five goals counts what it had, until the mountain is next loaded and reads it properly
+        if (read("goals2_" + now, -1) < 0)
+            goals = (uint)read("goals_" + now, 0) & 31u;
+        else { // one bit for each done: which bit means nothing here, only how many
+            int n = 0;
+            for (int k = 0; k < NGOALKEY; k++)
+                n += read("goal_" + std::string(GOAL_KEYS[k]) + "_" + now, 0) != 0;
+            goals = (1u << std::min(n, 16)) - 1u;
+        }
         men = (uint)read("snowmen_" + now, 0) & 31u;
     }
 };
@@ -254,6 +307,13 @@ struct Totals { // since the book was begun
     float air = 0; // seconds
     long trick = 0;
     std::string trickName;
+    uint32_t specials = 0; // bit per special trick ever landed
+    int specialCount() const {
+        int n = 0;
+        for (int i = 0; i < NSPECIAL; i++)
+            n += (int)(specials >> i & 1u);
+        return n;
+    }
     void load(const ReadInt& read, const ReadStr& text) {
         runs = std::max(0, read("totRuns", 0));
         falls = std::max(0, read("totFalls", 0));
@@ -261,6 +321,7 @@ struct Totals { // since the book was begun
         air = std::max(0, read("totAirMs", 0)) / 1000.f;
         trick = std::max(0, read("totTrick", 0));
         trickName = text("totTrickName");
+        specials = (uint32_t)std::max(0, read("totSpecials", 0)) & ((1u << NSPECIAL) - 1);
     }
     void save(const WriteInt& write, const WriteStr& text) const {
         write("totRuns", runs);
@@ -269,18 +330,20 @@ struct Totals { // since the book was begun
         write("totAirMs", (int)std::lround(air * 1000));
         write("totTrick", (int)trick);
         text("totTrickName", trickName);
+        write("totSpecials", (int)specials);
     }
 };
 
-// ---------------------------------------------------------------- jackets: six from the start, six for what has been done
-enum JacketNeed { J_FREE, J_GOLDS, J_MEDALS, J_SNOWMEN };
+// ---------------------------------------------------------------- jackets: six from the start, nine for what has been done
+// what opens a jacket, a board or a rider: medals, snowmen, goals done on any mountain, career seasons passed, or lessons
+enum JacketNeed { J_FREE, J_GOLDS, J_MEDALS, J_SNOWMEN, J_GOALS, J_SEASON, J_LESSONS, J_STARS }; // a star: every goal on a mountain
 struct Jacket {
     const char* name;
     Suit suit;     // all zero is the orange the rider was made in
     float hud[6];  // jacket, then trousers, as the interface draws them
     int need, count;
 };
-static const int NJACKET = 12;
+static const int NJACKET = 18;
 static const Jacket JACKETS[NJACKET] = {
     {"Orange", {}, {.90f, .42f, .10f, .22f, .23f, .25f}, J_FREE, 0},
     {"Teal", {{.010f, .24f, .23f, 1}, {.040f, .045f, .055f, 1}, {.030f, .031f, .034f, 1}}, {.10f, .55f, .53f, .22f, .23f, .26f}, J_FREE, 0},
@@ -294,29 +357,63 @@ static const Jacket JACKETS[NJACKET] = {
     {"Glacier", {{.55f, .70f, .80f, 1}, {.070f, .16f, .30f, 1}, {.75f, .80f, .85f, 1}}, {.77f, .86f, .91f, .30f, .44f, .58f}, J_GOLDS, 3},
     {"Rose", {{.80f, .22f, .30f, 1}, {.62f, .60f, .58f, 1}, {.80f, .22f, .30f, 1}}, {.91f, .51f, .58f, .81f, .80f, .79f}, J_SNOWMEN, 20},
     {"Black and gold", {{.012f, .012f, .014f, 1}, {.55f, .34f, .030f, 1}, {.55f, .34f, .030f, 1}}, {.11f, .11f, .12f, .77f, .62f, .19f}, J_GOLDS, 8},
+    {"Summit", {{.85f, .10f, .005f, 1}, {.75f, .76f, .78f, 1}, {.030f, .031f, .034f, 1}}, {.93f, .36f, .06f, .91f, .91f, .93f}, J_STARS, 5},
+    {"Midnight", {{.016f, .012f, .075f, 1}, {.016f, .012f, .075f, 1}, {.60f, .66f, .72f, 1}}, {.13f, .11f, .30f, .13f, .11f, .30f}, J_STARS, 10},
+    {"White out", {{.82f, .83f, .85f, 1}, {.78f, .80f, .82f, 1}, {.80f, .52f, .015f, 1}}, {.95f, .96f, .97f, .90f, .91f, .93f}, J_STARS, -1}, // every mountain
+    {"Signal red", {{.80f, .030f, .012f, 1}, {.75f, .76f, .78f, 1}, {.75f, .78f, .80f, 1}}, {.93f, .18f, .11f, .88f, .89f, .90f}, J_GOALS, 10},
+    {"Champion", {{.75f, .76f, .78f, 1}, {.55f, .34f, .030f, 1}, {.75f, .78f, .80f, 1}}, {.90f, .90f, .92f, .77f, .62f, .19f}, J_SEASON, 3},
+    {"Instructor", {{.50f, .010f, .012f, 1}, {.75f, .76f, .78f, 1}, {.030f, .031f, .034f, 1}}, {.76f, .08f, .09f, .10f, .10f, .12f}, J_LESSONS, 13},
 };
 struct Tally {
-    int golds = 0, silvers = 0, bronzes = 0, snowmen = 0;
+    int golds = 0, silvers = 0, bronzes = 0, snowmen = 0, goals = 0;
+    int stars = 0, mountains = 0; // mountains with every goal done, and how many were counted
+    void mountain(const MountainRecord& r, int offered) {
+        add(r);
+        goals -= std::max(0, r.goalsDone() - offered); // a smaller list counts no more than it has
+        mountains++;
+        stars += r.goalsDone() >= offered;
+    }
+    int seasons = 0; // career seasons passed
+    int lessons = 0;
     void add(const MountainRecord& r) {
         for (int m : r.medal)
             golds += m == 1, silvers += m == 2, bronzes += m == 3;
-        for (int k = 0; k < 5; k++)
-            snowmen += (r.men >> k) & 1u;
+        for (uint32_t m = r.men; m; m &= m - 1) // every bit set, however many a mountain has
+            snowmen++;
+        for (uint32_t m = r.goals; m; m &= m - 1)
+            goals++;
     }
     int medals() const { return golds + silvers + bronzes; }
-    bool open(int j) const {
-        const Jacket& q = JACKETS[j];
-        return q.need == J_FREE || (q.need == J_GOLDS ? golds : q.need == J_MEDALS ? medals() : snowmen) >= q.count;
+    bool has(int need, int count) const {
+        if (need == J_STARS)
+            return count < 0 ? mountains > 0 && stars >= mountains : stars >= count;
+        return need == J_FREE || (need == J_GOLDS ? golds : need == J_MEDALS ? medals() : need == J_SNOWMEN ? snowmen : need == J_GOALS ? goals : need == J_LESSONS ? lessons : seasons) >= count;
     }
+    bool open(int j) const { return has(JACKETS[j].need, JACKETS[j].count); }
 };
-static std::string jacketNeeds(int j) { // "3 golds"
-    const Jacket& q = JACKETS[j];
-    if (q.need == J_FREE)
+static std::string needText(int need, int count) { // "3 golds"
+    static const char* const SEASON[3] = {"Pass Home Hills", "Pass the Border Cup", "Pass the World Circuit"};
+    if (need == J_FREE)
         return "";
-    const char* what = q.need == J_GOLDS ? "gold" : q.need == J_MEDALS ? "medal" : "snowman";
-    if (q.count == 1)
+    if (need == J_STARS)
+        return count < 0 ? std::string("all stars") : std::to_string(count) + " stars";
+    if (need == J_SEASON)
+        return SEASON[std::clamp(count - 1, 0, 2)];
+    if (need == J_LESSONS)
+        return "lessons";
+    const char* what = need == J_GOLDS ? "gold" : need == J_MEDALS ? "medal" : need == J_GOALS ? "goal" : "snowman";
+    if (count == 1)
         return std::string("1 ") + what;
-    return std::to_string(q.count) + " " + (q.need == J_SNOWMEN ? "snowmen" : what + std::string("s"));
+    return std::to_string(count) + " " + (need == J_SNOWMEN ? "snowmen" : what + std::string("s"));
+}
+static std::string jacketNeeds(int j) { return needText(JACKETS[j].need, JACKETS[j].count); }
+static std::string pathText(const Tally& t, int need, int count) { // "Win 6 golds: 2 so far"
+    if (need == J_FREE || need == J_SEASON)
+        return need == J_FREE ? "" : needText(need, count) + " in the career";
+    const int have = need == J_GOLDS ? t.golds : need == J_MEDALS ? t.medals() : need == J_SNOWMEN ? t.snowmen : need == J_GOALS ? t.goals : t.lessons;
+    const std::string what = need == J_LESSONS ? "Pass " + std::to_string(count) + " lessons"
+                             : (need == J_SNOWMEN ? "Find " : need == J_GOALS ? "Do " : "Win ") + needText(need, count);
+    return what + ": " + std::to_string(std::min(have, count)) + " so far";
 }
 
 // ---------------------------------------------------------------- the ghost
@@ -365,11 +462,13 @@ struct Ghost {
         best.clear();
         bestTime = 0;
         float t = 0;
-        if (fread(h, sizeof h, 1, f) != 1 || h[0] != MAGIC || h[1] != sizeof(Body) || h[2] > 30 * 700 || fread(&t, 4, 1, f) != 1)
+        // a ghost saved before the last four numbers were added to Body is read with them at nothing
+        if (fread(h, sizeof h, 1, f) != 1 || h[0] != MAGIC || (h[1] != sizeof(Body) && h[1] != sizeof(Body) - 16) || h[2] > 30 * 700 || fread(&t, 4, 1, f) != 1)
             return false;
-        std::vector<Body> b(h[2]);
-        if (fread(b.data(), sizeof(Body), b.size(), f) != b.size())
-            return false;
+        std::vector<Body> b(h[2], Body{});
+        for (Body& q : b)
+            if (fread(&q, h[1], 1, f) != 1)
+                return false;
         for (const Body& q : b)
             for (size_t i = 0; i < sizeof(Body) / 4; i++)
                 if (!std::isfinite(((const float*)&q)[i]))
@@ -413,6 +512,9 @@ struct Field {
     int place = 1, bestPlace = 0;
     Rng R{90210};
     int bumped = -1; // who the player just ran into
+    int floored = 0; // riders the player has put down this run (Goals.h)
+    int downed = 0;  // rivals the player has put down this event
+    float grow = 0;  // the career: how much the rivals have come on by this season, m/s^2
     float sinceFall = 99; // since anyone fell: they do not all go at once
     // knockout: the gates that each take one rider, how many have, who went in order (-1 the player), and the player's gate
     std::vector<int> cuts, gone;
@@ -439,6 +541,8 @@ struct Field {
         count = 0;
         place = 1;
         bumped = -1;
+        floored = 0;
+        downed = 0;
         sinceFall = 99;
         cuts.clear();
         gone.clear();
@@ -512,7 +616,10 @@ struct Field {
                 q.s.start();
                 q.lane = R.r(-3, 3);
                 const float z = mn(15.f + 34 * i + R.r(0, 14), Z_FINISH * .8f);
-                q.s.dropIn(W->lineX(z) + q.lane * .5f, z, W->spineYaw(z), 7 + R.r(0, 5));
+                if (CO.open)
+                    q.s.dropIn(W->open.x(q.s.way, z), z, W->open.yaw(q.s.way, z), 7 + R.r(0, 5));
+                else
+                    q.s.dropIn(W->lineX(z) + q.lane * .5f, z, W->spineYaw(z), 7 + R.r(0, 5));
                 q.body = q.s.cur;
             }
         }
@@ -528,11 +635,19 @@ struct Field {
         q.s.goofy = i % 3 == 1;
         q.s.careless = level == 0 ? .06f : level == 2 ? .06f : .1f; // cruising riders blunder into the bumps most
         q.wander = R.r(0, 100);
+        if (CO.open && W->open.runs) { // each has his own idea of the way; in a race, of the quick ways
+            int way = (int)(hashu((uint)i * 91u + (uint)(R() * 1000)) % (uint)W->open.runs);
+            for (int k = 0; k < W->open.runs && play == PLAY_RACE && !W->open.quick(way); k++)
+                way = (way + 1) % W->open.runs;
+            q.s.way = way;
+        }
         // in a race they ride a little harder, having falls to make up
-        q.skill = PEOPLE[i].speed + push(level) + (play == PLAY_PRACTICE ? R.r(-1.5f, .1f) : (play == PLAY_KNOCKOUT ? KO_PACE : .28f) + R.r(-.10f, .10f));
+        q.skill = PEOPLE[i].speed + (i == star ? STAR_PACE : 0) + grow + push(level) + (play == PLAY_PRACTICE ? R.r(-1.5f, .1f) : (play == PLAY_KNOCKOUT ? KO_PACE : .28f) + R.r(-.10f, .10f));
         q.fallDue = R.r(14, fallGap(level)); // the first can come early, never off the line
     }
     static constexpr float KO_PACE = .30f;
+    static constexpr float STAR_PACE = .14f;
+    int star = -1; // the career's rival, who tries that bit harder; nobody outside a career
     bool holding() const { return count > 0; }
     // A rider who has gone long enough without a mistake makes one, at a moment where one could happen, and where the player
     // can see it if that does not mean waiting long
@@ -557,7 +672,7 @@ struct Field {
         const char* why = nullptr;
         if (landed)
             why = std::fabs(s.steerS) > .3f ? "Bad landing" : "Over-rotated";
-        else if (std::fabs(s.p.x - W->xc(s.p.z)) > W->hw(s.p.z) - 1.5f)
+        else if (!CO.open && std::fabs(s.p.x - W->xc(s.p.z)) > W->hw(s.p.z) - 1.5f)
             why = "Into the net";
         else if (std::fabs(s.steerS) > .55f && s.spd > 13)
             why = "Caught an edge";
@@ -613,6 +728,13 @@ struct Field {
             }
             const float gap = W->along(me.p.z) - W->along(q.s.p.z);
             q.s.urge = q.skill;
+            if (CO.open && q.s.phase == RIDE)
+                for (auto& f : W->open.forks) // where two runs part, he may think better of it
+                    if (q.s.p.z < f.z && q.s.p.z + q.s.v.z * dt >= f.z && (q.s.way == f.a || q.s.way == f.b) && std::fabs(q.s.p.x - W->open.x(q.s.way, f.z)) < 12) {
+                        if (const int to = R() < .5f ? f.a : f.b; play != PLAY_RACE || W->open.quick(to))
+                            q.s.way = to;
+                        break;
+                    }
             const bool racingYou = pack() && me.phase == RIDE;
             if (racingYou) {
                 const float left = 1 - W->along(me.p.z) / W->along(Z_FINISH);
@@ -627,16 +749,30 @@ struct Field {
                 q.s.urge += b + patch;
             }
             float lane = q.lane + 1.7f * gn(q.s.p.z * .013f + q.wander, 0, 611u);
+            const bool coach = play == PLAY_LESSONS; // keeps alongside, to be shoved
+            if (coach) {
+                lane = me.p.x - W->lineX(me.p.z) + 1.3f * q.lane;
+                if (q.s.phase == RIDE && !q.s.air && q.s.tumbleT <= 0)
+                    q.s.spd += (mx(3.f, me.spd + mx(-4.f, mn(4.f, gap * .8f))) - q.s.spd) * mn(1.f, 3 * dt);
+                if (std::fabs(gap) > 25 && q.s.tumbleT <= 0 && me.tumbleT <= 0) // left behind: back to their side
+                    q.s.dropIn(me.p.x + 1.4f * q.lane, me.p.z, me.dir, mx(6.f, me.spd));
+            }
             // fierce riders lean on you, quick ones when the mood takes them, cruising ones keep out of the way
-            const bool hunting = racingYou && q.grudge;
+            const bool hunting = racingYou && q.grudge && (!CO.open || std::fabs(W->open.x(q.s.way, me.p.z) - me.p.x) < 18);
             const bool mean = hunting || (racingYou && &q == nearest && (level == 2 || (level == 1 && gn((float)me.time * .11f + q.wander, 3, 733u) > .3f)));
             if (mean && std::fabs(gap) < 12) // get alongside first
                 q.s.urge += mx(-1.2f, mn(1.2f, gap * .3f));
             if (hunting && std::fabs(gap) < 70) { // on to your line, waiting if he is ahead and chasing hard if not
-                lane = me.p.x - W->lineX(me.p.z);
+                lane = me.p.x - (CO.open ? W->open.x(q.s.way, me.p.z) : W->lineX(me.p.z));
                 q.s.urge += gap > 2 ? 1.0f : gap < -4 ? -1.2f : 0.f;
             }
             Input in = autopilot(q.s, true, lane);
+            // the fierce ones show off now and then: one air in four of those with room for it
+            if (level == 2 && q.s.air && q.s.big && q.s.airT > .22f && q.s.airT - dt <= .22f && q.s.estimate(q.s.p, q.s.v) > 1.25f) {
+                const uint32_t h = hash2((int)q.s.p.z, q.who, 911u);
+                if (h % 4 == 0 && q.s.startSpecial((int)(h >> 8) % NSPECIAL))
+                    q.s.aurora = 6; // and it shows about them for a while
+            }
             if (q.s.phase == RIDE && !q.s.air) { // room for whoever is just ahead or alongside
                 auto give = [&](const Sim& o) {
                     const V3 d = o.p - q.s.p, h = headOf(q.s.dir), rt = rightOf(q.s.dir);
@@ -644,12 +780,14 @@ struct Field {
                     if (f > -1 && f < 9 && std::fabs(l) < 1.7f && std::fabs(d.y) < 4)
                         in.steer = mx(-1, mn(1, in.steer + (l > 0 ? -1 : 1) * .55f * (1 - std::fabs(l) / 1.7f)));
                 };
-                if (!mean)
+                if (coach)
+                    in.steer = mx(-1, mn(1, in.steer + (me.p.x + 1.3f * q.lane - q.s.p.x) * .25f));
+                else if (!mean)
                     give(me);
                 else { // alongside: a shove of the shoulder, then room for a while
                     const V3 d = me.p - q.s.p;
                     const float f = dot(d, headOf(q.s.dir)), l = dot(d, rightOf(q.s.dir));
-                    if (q.lunge == 0 && std::fabs(me.p.x - W->xc(me.p.z)) < W->hw(me.p.z) && std::fabs(f) < 2.5f && std::fabs(l) < 4.f && std::fabs(d.y) < 2 && !me.air)
+                    if (q.lunge == 0 && (CO.open || std::fabs(me.p.x - W->xc(me.p.z)) < W->hw(me.p.z)) && std::fabs(f) < 2.5f && std::fabs(l) < 4.f && std::fabs(d.y) < 2 && !me.air)
                         q.lunge = 1.1f;
                     if (q.lunge > 0)
                         in.steer = mx(-1, mn(1, in.steer + (l > 0 ? .75f : -.75f)));
@@ -671,7 +809,8 @@ struct Field {
             const int fellBefore = q.s.crashes;
             q.s.topples = me.topples;
             q.s.step(in);
-            stumble(q, me, flying && !q.s.air, fellBefore, dt);
+            if (!coach)
+                stumble(q, me, flying && !q.s.air, fellBefore, dt);
             q.s.bumpT += dt;
             q.s.pulse = Pulse();
             if (q.finish < 0 && q.s.phase == DONE)
@@ -692,7 +831,11 @@ struct Field {
                     q.lane = R.r(-3.2f, 3.2f);
                     if (!behind)
                         q.skill += 1.3f;
-                    q.s.dropIn(W->lineX(z) + q.lane * .5f, z, W->spineYaw(z), behind ? 11.f : me.spd + 3);
+                    if (CO.open) { // on whichever run is nearest
+                        q.s.way = W->open.nearest(me.p.x, z);
+                        q.s.dropIn(W->open.x(q.s.way, z), z, W->open.yaw(q.s.way, z), behind ? 11.f : me.spd + 3);
+                    } else
+                        q.s.dropIn(W->lineX(z) + q.lane * .5f, z, W->spineYaw(z), behind ? 11.f : me.spd + 3);
                 }
             }
             if (play != PLAY_KNOCKOUT || len(q.s.p - me.p) < 90) // a crowd's far spray is not worth its drawing
@@ -717,6 +860,8 @@ struct Field {
             Sim* down = nullptr;
             if (knock(me, r[i].s, &down))
                 bumped = r[i].who;
+            floored += down == &r[i].s;
+            downed += down == &r[i].s;
             if (down == &r[i].s && !r[i].grudge) {
                 r[i].grudge = true;
                 me.say(std::string(PEOPLE[r[i].who].name) + " is coming for you", "", 2);
@@ -818,11 +963,16 @@ struct Field {
         him.spd *= .92f;
         const std::string name = PEOPLE[at->who].name;
         if (him.wobble > 0 || std::fabs(him.lean) > .62f) {
+            const int was = him.crashes;
             him.crash("Put down");
+            floored += him.crashes > was;
+            me.stoke(.10f);
+            downed++;
             me.say(at->grudge ? name + " goes down again" : name + " is coming for you", "", 2);
             at->grudge = true;
         } else {
             him.wobble = 1.5f;
+            me.stoke(.07f);
             me.say("Shoved " + name, "", 1);
         }
     }
@@ -872,16 +1022,17 @@ struct Field {
             if (yours && closing > 1.8f) {
                 const int was = him.crashes;
                 him.crash("Put down");
+                you.stoke(.10f);
                 if (down && him.crashes > was)
                     *down = &him;
-            } else if (!yours && his && closing > 2.0f) {
+            } else if (!yours && his && closing > 2.0f * you.kit.tough) {
                 him.barge = himAt > 0 ? 1 : -1, him.bargeT = 0;
                 if (you.wobble > 0) {
                     you.crash("Knocked off your feet");
                     if (down)
                         *down = &you;
                 } else {
-                    you.wobble = 1.2f;
+                    you.wobble = 1.2f / you.kit.tough;
                     you.say("Off balance", "Ride it out", 2);
                 }
             }

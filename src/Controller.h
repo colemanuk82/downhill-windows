@@ -10,8 +10,15 @@ enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE
            A_DLSS, A_GENERATE, // from here on, Windows only
            A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS,
            A_BOOK, A_JACKET, A_WEATHER, // the records screen, and the next jacket
-           A_PLAY0, // A_PLAY0 + n picks the nth mode of the menu, the tour last
-           A_SWATCH = A_PLAY0 + 16 }; // and A_SWATCH + n the nth jacket
+           A_SPECIALS,                  // the pause screen's list of special tricks, on and off
+           A_KIT, A_RIDER_PREV, A_RIDER_NEXT, A_BOARD_PREV, A_BOARD_NEXT, A_WEAR_PREV, A_WEAR_NEXT, // rider, board and jacket: open or shut, and change
+           A_CAREER, A_CAREER_GO, A_SEASON_PREV, A_SEASON_NEXT,
+           A_STATS, A_RESPEC, A_STAT_WHEN, A_STAT_MORE, A_STAT_LESS = A_STAT_MORE + 8, // the stats page: a step on or off the nth
+           A_OFFER_YES = A_STAT_LESS + 8, A_OFFER_NO, // the lessons, offered at the first launch
+           A_FRONT, A_ROW0, // back to the front page, and A_ROW0 + n its nth row (windows/Menu.h)
+           A_PLAY0 = A_ROW0 + 16, // A_PLAY0 + n picks the nth mode of the menu, the tour last
+           A_SWATCH = A_PLAY0 + 16, // and A_SWATCH + n the nth jacket
+           A_MAP = A_SWATCH + 64, A_SPOT0 }; // the map of an open mountain, and A_SPOT0 + n the nth place to start from
 
 struct PadLabels {
     const char *jump, *back, *menu, *brake, *tuck, *backflip, *frontflip, *view;
@@ -67,7 +74,7 @@ inline PadReport readPad(GCExtendedGamepad* p) {
 struct Pad {
     using K = PadReport;
 #ifdef _WIN32
-    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MENU, A_OPTIONS, A_PHOTO, A_QUIT};
+    static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MENU, A_OPTIONS, A_PHOTO, A_SPECIALS, A_QUIT};
 #else
     static constexpr Act rows[] = {A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT};
 #endif

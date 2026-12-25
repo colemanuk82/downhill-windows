@@ -195,8 +195,14 @@ struct RailK { // something to grind: from (z0, dx0) to (z1, dx1), its riding ed
     int type;
     float z0, dx0, h0, z1, dx1, h1, w;
 };
+struct CaveK { // a tunnel: the tool has cut its trench in the ground, and the engine lays the roof
+    std::string name;
+    float w = 12, h = 9;
+    std::vector<V3> p; // z, x
+};
 struct PipeK { // a superpipe on the centre line: flat bottom, round transitions, two walls
     float z0, z1, flat, R, h;
+    int way = -1; // a canyon on an open mountain: the ground is shaped already, and it follows this run, not the centre line
     float rise() const { return mn(h, .94f * R); }
     float reach() const { return std::sqrt(mx(0, R * R - (R - rise()) * (R - rise()))); } // flat bottom to lip, across
     float lip() const { return flat + reach(); }
@@ -204,7 +210,29 @@ struct PipeK { // a superpipe on the centre line: flat bottom, round transitions
 struct HouseK {
     float z, dx, yaw, w, d, h;
 };
+// An open mountain (Open.h) and what is written about it in the .course
+struct RouteK { // a named run: z, x and half width of each point
+    std::string name;
+    int grade = 1; // 0 easy .. 3 expert
+    std::vector<V3> p;
+};
+struct DropAtK { // where the helicopter sets you down
+    std::string name;
+    float z, x, yaw;
+};
+struct FeatureK { // a natural feature with a name
+    std::string name;
+    float z, x, r;
+};
 enum CourseMode { MODE_RACE, MODE_PARK, MODE_PIPE, MODE_AIR };
+// how many goals a mountain asks (Goals.h): a pipe and a big air hill have less on them to ask about
+static int goalsOffered(int mode) { return mode == MODE_PIPE ? 7 : mode == MODE_AIR ? 8 : 10; }
+// A goal's name for good, whatever its words say. The record book keeps "goal_NAME_BOOK" for each one done, and elsewhere it
+// is known as "BOOK/NAME": never rename one, only add to the end
+static const char* const GOAL_KEYS[] = {"snowmen", "rails", "drops", "kickers", "flags", "rivals", "score1", "score2", "score3", "spot",
+                                        "combo", "grind", "speed", "clean", "air", "letters", "secret", "top3", "first",
+                                        "places", "cairns", "gorge", "trap", "runs"};
+static const int NGOALKEY = (int)(sizeof GOAL_KEYS / sizeof *GOAL_KEYS);
 // Everything that makes one course. Halden is written here. The others are surveyed mountains, read from courses/NAME.course (text) and
 // courses/NAME.dhc (heights, range, trees); windows/tools/bake_course.py makes both.
 struct Course {
@@ -230,6 +258,35 @@ struct Course {
     int crowd = -1; // people at the finish; -1: by the course
     int edition = 0; // goes up when a mountain is re-laid: times, scores, ghosts and finds on the old one no longer count
     std::string book() const { return edition ? id + "~" + std::to_string(edition) : id; } // its page of the record book
+    bool open = false, hidden = false; // ridden anywhere; reached only from the mountain above it
+    float side = 850;                  // how far either side of x = 0
+    std::vector<RouteK> routes;
+    std::vector<DropAtK> dropAts;
+    std::vector<FeatureK> features;
+    std::vector<GateK> secrets;        // z, and x itself
+    struct GorgeK { // a cut right across: jumped, or crossed by the bridge beside
+        float z, gap, x0, x1, bx, bw; // the near edge and how wide it is; from x0 to x1 its edges run straight; the bridge
+        std::string name;
+        int feature = -1;
+    };
+    std::vector<GorgeK> gorges;
+    std::vector<GateK> traps;          // speed traps: z, and x itself
+    struct GroupK {
+        float z, x;
+        int n;
+    };
+    std::vector<GroupK> groups;        // people standing about
+    std::vector<CaveK> caves;
+    struct CanyonK {
+        std::string run, name;
+        PipeK pipe{};
+    };
+    std::vector<CanyonK> canyons;      // where the walls of a gully throw a rider like those of a pipe
+    std::string nextId, stageName;     // a descent too long for one course goes on in another
+    int stage = 0, stages = 0;
+    float whole[4] = {};               // on the first of them: how many times its own par the whole descent takes, by time with and without tricks, and by score with and without flips
+    bool wild() const { return open && routes.empty(); } // no runs, no people: a mountain as it is
+    bool goesOn() const { return !nextId.empty(); }      // its foot is the top of another: nothing stands there
     // the survey
     float nx0 = 0, nz0 = 0, ncell = 0, flo = 0;
     int nnx = 0, nnz = 0;
@@ -320,7 +377,84 @@ struct Course {
                 in >> treeline;
             else if (k == "fog")
                 in >> fog;
-            else if (k == "gate") {
+            else if (k == "open")
+                in >> open;
+            else if (k == "hidden")
+                in >> hidden;
+            else if (k == "side")
+                in >> side;
+            else if (k == "whole")
+                in >> whole[0] >> whole[1] >> whole[2] >> whole[3];
+            else if (k == "next")
+                in >> nextId;
+            else if (k == "stage") {
+                std::string of;
+                in >> stage >> of >> stages;
+                const std::string s = rest();
+                stageName = s.empty() || s[0] != '|' ? s : s.substr(1);
+            } else if (k == "route" || k == "drop_at" || k == "feature") {
+                std::vector<std::string> q(1);
+                for (char c : rest())
+                    if (c == '|')
+                        q.emplace_back();
+                    else
+                        q.back() += c;
+                q.resize(4);
+                auto num = [&](int i) { return (float)atof(q[(size_t)i].c_str()); };
+                if (k == "route") {
+                    static const char* const G[4] = {"easy", "medium", "hard", "expert"};
+                    RouteK t;
+                    t.name = q[0];
+                    for (int g = 0; g < 4; g++)
+                        if (q[1] == G[g])
+                            t.grade = g;
+                    routes.push_back(t);
+                } else if (k == "drop_at")
+                    dropAts.push_back({q[0], num(1), num(2), num(3)});
+                else
+                    features.push_back({q[0], num(1), num(2), mx(5.f, num(3))});
+            } else if (k == "rp") {
+                V3 q{};
+                if (in >> q.x >> q.y >> q.z && !routes.empty() && (routes.back().p.empty() || q.x > routes.back().p.back().x + .5f))
+                    routes.back().p.push_back(q);
+            } else if (k == "gorge") {
+                GorgeK g{};
+                if (in >> g.z >> g.gap >> g.x0 >> g.x1 >> g.bx >> g.bw && g.gap > 3 && g.x1 > g.x0) {
+                    g.name = rest();
+                    gorges.push_back(g);
+                }
+            } else if (k == "speedtrap") {
+                GateK g{};
+                if (in >> g.z >> g.dx)
+                    traps.push_back(g);
+            } else if (k == "crowd_at") {
+                GroupK g{};
+                if (in >> g.z >> g.x >> g.n)
+                    groups.push_back(g);
+            } else if (k == "cave") {
+                float a, b, c, d;
+                CaveK q;
+                if (in >> a >> b >> c >> d >> q.w >> q.h && c > a + 10) {
+                    q.name = rest();
+                    q.p = {v3(a, b, 0), v3(c, d, 0)};
+                    caves.push_back(q);
+                }
+            } else if (k == "cp") {
+                V3 q{};
+                if (in >> q.x >> q.y && !caves.empty() && q.x > caves.back().p[caves.back().p.size() - 2].x && q.x < caves.back().p.back().x)
+                    caves.back().p.insert(caves.back().p.end() - 1, q);
+            } else if (k == "canyon") {
+                CanyonK q;
+                if (in >> q.pipe.z0 >> q.pipe.z1 >> q.pipe.flat >> q.pipe.R >> q.pipe.h >> q.run && q.pipe.R > 1) {
+                    std::replace(q.run.begin(), q.run.end(), '_', ' ');
+                    q.name = rest();
+                    canyons.push_back(q);
+                }
+            } else if (k == "secret") {
+                GateK g{};
+                if (in >> g.z >> g.dx)
+                    secrets.push_back(g);
+            } else if (k == "gate") {
                 GateK g{};
                 if (in >> g.z >> g.dx)
                     gates.push_back(g);
@@ -360,7 +494,22 @@ struct Course {
             }
         }
         end = finish + 76;
-        if (mode == MODE_RACE) // he comes down further along now that it is steeper, so a gate just past a landing stands nearer the lip's own line
+        for (auto& q : caves) // each is a place worth a name, reached a little way in
+            if (!q.name.empty() && features.size() < 32) {
+                const float u = mn(.4f, 25 / mx(1.f, q.p[1].x - q.p[0].x));
+                features.push_back({q.name, lrp(q.p[0].x, q.p[1].x, u), lrp(q.p[0].y, q.p[1].y, u), .6f * q.w});
+            }
+        for (auto& q : gorges)
+            if (features.size() < 32) { // found by clearing it, not by going there: no radius
+                q.feature = (int)features.size();
+                features.push_back({q.name.empty() ? "The Gorge" : q.name, q.z + .5f * q.gap, .5f * (q.x0 + q.x1), 0});
+            }
+        for (auto& q : canyons)
+            for (auto& t : routes)
+                for (size_t i = 0; t.name == q.run && !q.name.empty() && features.size() < 32 && i + 1 < t.p.size(); i++)
+                    if (const float z = q.pipe.z0 + 50; t.p[i].x <= z && t.p[i + 1].x > z)
+                        features.push_back({q.name, z, lrp(t.p[i].y, t.p[i + 1].y, (z - t.p[i].x) / (t.p[i + 1].x - t.p[i].x)), q.pipe.lip()});
+        if (mode == MODE_RACE && !open) // he comes down further along now that it is steeper, so a gate just past a landing stands nearer the lip's own line
             for (GateK& g : gates) {
                 auto settle = [&](float z, float dx) {
                     if (g.z > z + 15 && g.z < z + 85)
@@ -387,7 +536,7 @@ struct Course {
         return steeper * (in(z - a, b - a) + mx(0.f, z - b) - in(z - c, d - c) - mx(0.f, z - d));
     }
     void steepen() {
-        if ((mode != MODE_RACE && mode != MODE_PARK) || zigzag) // a switchback's pitch is all its own
+        if ((mode != MODE_RACE && mode != MODE_PARK) || zigzag || open) // a switchback's pitch is all its own, and an open face joins on to others
             return;
         auto at = [&](float x, float z) {
             const int i = std::clamp((int)((x - nx0) / ncell), 0, nnx - 1), j = std::clamp((int)((z - nz0) / ncell), 0, nnz - 1);
@@ -474,6 +623,10 @@ struct Course {
         bendy = false; // over 1.2 m sideways in 2 m of fall line: beyond what the other mountains ever do
         for (size_t i = 320; i + 4 < xc.size() && (float)i * .5f - 160 < finish; i += 4)
             bendy |= std::fabs(xc[i + 4] - xc[i]) > 1.2f;
+        if (open) {
+            zigzag = bendy = false;
+            side = mx(120.f, mn(side, -nx0 - 40));
+        }
         steepen();
         return true;
     }
@@ -504,6 +657,9 @@ static std::string dropName(int i) {
     return s;
 }
 static const float GATE_HALF = 3.6f;
+// Where one stage of a long descent hands over to the next: metres before the foot of the one and past the head of the other. A ride
+// begun at the head of a lower stage starts from its camp, clear of the cloud.
+static const float JOIN_FOOT = 110, JOIN_HEAD = 90, CAMP_Z = 265;
 
 struct Gate {
     float x, y, z;
@@ -596,6 +752,7 @@ static void planLift(World&);
 static void planLife(World&);
 static void clearLift(const World&, std::vector<Tree>&);
 #include "Rough.h"
+#include "Open.h"
 struct World {
     struct Net { // safety netting along the outside of a bend: its posts, and which side of the line (+1: +x)
         std::vector<V3> p;
@@ -610,10 +767,17 @@ struct World {
     std::shared_ptr<Life> life; // everything else that moves (Life.h)
     std::vector<V3> crowdAt; // a few centres of the crowd, for the noise it makes
     int crowdN = 0;
-    std::vector<F4> men; // snowmen to find: where, and which way each looks
+    std::vector<F4> men; // snowmen to smash: where, and which way each looks
+    // What a run takes away or throws about (Goals.h): their vertices as built and as they should look now, one list of part
+    // boundaries for each thing, where they start in the fixed props, and a number that changes whenever `things` does
+    mutable std::vector<MV> thingsBuilt, things;
+    mutable std::vector<std::vector<uint32_t>> thingParts;
+    mutable uint32_t thingsAt = 0, thingsSerial = 0;
+    mutable uint32_t thingsFrom = ~0u, thingsTo = 0; // the stretch of `things` rewritten and not yet sent to the card
     Geo G;
     std::vector<float> T, MAP, C, AO, DYE;
     Rough rough; // worn line, ruts and bumps, already in C
+    Open open; // the runs and the lines of an open mountain
     std::vector<float> LEE; // 1 where one of those hides the snow from the sun
     std::vector<Tree> nearT, farT, rocks;
     std::vector<Obst> obst;
@@ -648,9 +812,9 @@ struct World {
             }
         };
         for (int g = 0; g < NGATE; g++)
-            pair(gates[g].x, gates[g].z, GATE_HALF, 1.f, 0);
+            pair(gates[g].x, gates[g].z, gateHalf(), 1.f, 0);
         if (FORK_GATE >= 0)
-            pair(alternate.x, alternate.z, GATE_HALF, 1.f, 0);
+            pair(alternate.x, alternate.z, gateHalf(), 1.f, 0);
         for (auto& q : poles)
             pair(q.x, q.z, POLE_HALF, .72f, 1);
         for (auto& k : KICKS)
@@ -690,9 +854,175 @@ struct World {
         float top(float s) const { return lrp(a.y, b.y, sat(s / L)); }
     };
     std::vector<Rail> rails;
+    // ---- tunnels
+    struct Cave {
+        float z0, z1, half, h;
+        std::vector<float> x, floor, left, right; // every metre from z0: its middle, its floor, and the ground at either rim
+        std::vector<float> holes;                 // z of each gap in the roof
+        static constexpr float RIM = 4;           // how far past its walls the roof rests on the ground
+        float at(const std::vector<float>& v, float z) const {
+            const float u = mx(0.f, mn(z - z0, (float)v.size() - 1.001f));
+            return lrp(v[(size_t)u], v[(size_t)u + 1], u - std::floor(u));
+        }
+        float yaw(float z) const { return std::atan2(at(x, z + 3) - at(x, z - 3), 6.f); }
+        bool hole(float z, float d) const {
+            for (float q : holes)
+                if (const float a = (z - q) / 3.f, b = d / (half * .5f); a * a + b * b < 1)
+                    return true;
+            return false;
+        }
+        float ceiling(float z, float d) const {
+            const float u = mn(1.15f, std::fabs(d) / half);
+            return at(floor, z) + h * (1 - .42f * u * u);
+        }
+        float top(float z, float d) const { // of the roof, as it is ridden over
+            const float u = mx(-1.f, mn(1.f, d / (half + RIM))), g = lrp(at(left, z), at(right, z), .5f + .5f * u);
+            return mx(g + .7f * (1 - u * u), lrp(at(floor, z) + h + 1, g, u * u * u * u));
+        }
+    };
+    std::vector<Cave> caves;
+    int caveAt(float x, float z, float& d) const { // the one whose roof is over or under this spot; d: right of its middle
+        for (size_t i = 0; i < caves.size(); i++) {
+            const Cave& c = caves[i];
+            if (z <= c.z0 || z >= c.z1)
+                continue;
+            d = (x - c.at(c.x, z)) * std::cos(c.yaw(z));
+            if (std::fabs(d) < c.half + Cave::RIM)
+                return (int)i;
+        }
+        return -1;
+    }
+    bool nearCave(float x, float z, float pad) const {
+        for (auto& c : caves)
+            if (z > c.z0 - 12 && z < c.z1 + 12 && std::fabs(x - c.at(c.x, z)) * std::cos(c.yaw(z)) < c.half + Cave::RIM + pad)
+                return true;
+        return false;
+    }
+    float inCave(V3 p) const { // 0 out in the open .. 1 well inside
+        float d;
+        const int i = caves.empty() ? -1 : caveAt(p.x, p.z, d);
+        if (i < 0 || p.y > caves[(size_t)i].top(p.z, d) - .3f)
+            return 0;
+        const Cave& c = caves[(size_t)i];
+        return ss(0, 9, p.z - c.z0) * ss(0, 9, c.z1 - p.z);
+    }
+    void layCaves() { // once the ground is down
+        caves.clear();
+        for (auto& q : CO.caves) {
+            Cave c;
+            c.z0 = q.p.front().x, c.z1 = q.p.back().x;
+            c.half = q.w * .5f, c.h = q.h;
+            const int n = (int)(c.z1 - c.z0) + 2;
+            std::vector<float> mid((size_t)n);
+            size_t k = 0;
+            for (int i = 0; i < n; i++) {
+                const float z = c.z0 + (float)i;
+                while (k + 2 < q.p.size() && q.p[k + 1].x < z)
+                    k++;
+                mid[(size_t)i] = lrp(q.p[k].y, q.p[k + 1].y, sat((z - q.p[k].x) / (q.p[k + 1].x - q.p[k].x)));
+            }
+            auto smooth = [&](std::vector<float>& v, int by) {
+                std::vector<float> o(v.size());
+                for (int i = 0; i < n; i++) {
+                    const int m = std::min({by, i, n - 1 - i}); // the ends stay where they are
+                    float t = 0;
+                    for (int j = i - m; j <= i + m; j++)
+                        t += v[(size_t)j];
+                    o[(size_t)i] = t / (float)(2 * m + 1);
+                }
+                v.swap(o);
+            };
+            smooth(mid, 6);
+            c.x = mid;
+            for (auto* v : {&c.floor, &c.left, &c.right})
+                v->resize((size_t)n);
+            for (int i = 0; i < n; i++) {
+                const float z = c.z0 + (float)i, a = c.yaw(z), cs = std::cos(a), sn = std::sin(a);
+                auto g = [&](float d) { return H(c.x[(size_t)i] + d * cs, z - d * sn); };
+                c.floor[(size_t)i] = (g(0) + g(-c.half * .35f) + g(c.half * .35f)) / 3;
+                c.left[(size_t)i] = g(-c.half - Cave::RIM), c.right[(size_t)i] = g(c.half + Cave::RIM);
+            }
+            smooth(c.floor, 5);
+            if (c.z1 - c.z0 > 90)
+                for (float z = c.z0 + 38; z < c.z1 - 25; z += 45)
+                    c.holes.push_back(z);
+            caves.push_back(c);
+        }
+        for (auto& c : caves) { // ice underfoot and up the walls, and hardly any of the sky
+            const int j0 = std::max(0, (int)(c.z0 - G.cz0)), j1 = std::min(G.cnz - 1, (int)(c.z1 - G.cz0) + 1);
+            for (int j = j0; j <= j1; j++)
+                for (int i = 0; i < G.cnx; i++) {
+                    const float x = G.cx0 + (float)i * G.ccell, z = G.cz0 + (float)j * G.ccell;
+                    if (z <= c.z0 || z >= c.z1 || std::fabs(x - c.at(c.x, z)) > c.half * 2 + 8)
+                        continue;
+                    const float d = (x - c.at(c.x, z)) * std::cos(c.yaw(z)), in = ss(0, 10, z - c.z0) * ss(0, 10, c.z1 - z);
+                    if (std::fabs(d) > c.half + 2)
+                        continue;
+                    float day = 0;
+                    for (float q : c.holes)
+                        day = mx(day, 1 - ss(2, 13, std::fabs(z - q)));
+                    const size_t k = (size_t)j * (size_t)G.cnx + (size_t)i;
+                    AO[k] = -lrp(.9f, .30f + .32f * day, in); // under nought: as it stands, however dark (Renderer::upload)
+                    DYE[k] = lrp(.25f, .44f, ss(.6f, 1.f, std::fabs(d) / c.half)) + .05f * gn(x * .13f, z * .13f, 71u);
+                }
+        }
+    }
+    // ---- gorges, and the bridges over them
+    struct Deck {
+        float z0, z1, x, half, y0, y1;
+        float at(float z) const { return lrp(y0, y1, sat((z - z0) / (z1 - z0))); }
+    };
+    std::vector<Deck> decks;       // one to a gorge
+    std::vector<float> leapSpeed;  // how fast the edge must be left to land beyond it, m/s
+    int deckAt(float x, float z, float pad = 0) const {
+        for (size_t i = 0; i < decks.size(); i++)
+            if (z > decks[i].z0 && z < decks[i].z1 && std::fabs(x - decks[i].x) < decks[i].half + pad)
+                return (int)i;
+        return -1;
+    }
+    int gorgeAt(float x, float z, float pad = 0) const { // over one, or in it
+        for (size_t i = 0; i < CO.gorges.size(); i++)
+            if (const auto& g = CO.gorges[i]; z > g.z - pad && z < g.z + g.gap + pad && x > g.x0 - pad && x < g.x1 + pad)
+                return (int)i;
+        return -1;
+    }
+    float rim(int i) const { return mn(decks[(size_t)i].y0, decks[(size_t)i].y1); }
+    void layDecks() {
+        decks.clear();
+        leapSpeed.clear();
+        for (auto& g : CO.gorges) {
+            // from sound ground to sound ground: the edges are rounded, and the far one may stand higher
+            auto sound = [&](float z, float to) { return std::fabs(H(g.bx, z + to * 1.5f) - H(g.bx, z)) < 1.2f && std::fabs(H(g.bx, z + to * 3) - H(g.bx, z)) < 2.2f; };
+            float z0 = g.z - 2, z1 = g.z + g.gap + 2;
+            for (int k = 0; k < 20 && !sound(z0, -1); k++)
+                z0 -= .5f;
+            for (int k = 0; k < 20 && !sound(z1, 1); k++)
+                z1 += .5f;
+            decks.push_back({z0, z1, g.bx, g.bw * .5f, H(g.bx, z0) + .06f, H(g.bx, z1) + .06f});
+            // off the end of whatever stands at the edge, on to the far side: how far down that is, and which way he is thrown
+            float need = 99, x = .5f * (g.x0 + g.x1);
+            for (auto& k : KICKS)
+                if (std::fabs(k.z - g.z) < 12 && xc(k.z) + k.dx > g.x0 && xc(k.z) + k.dx < g.x1)
+                    x = xc(k.z) + k.dx;
+            // The lip has been rounded off a little by the grid, and he leaves it where it serves him: the least speed from any point of it
+            for (float at_ = g.z - 7; at_ <= g.z; at_ += .25f) {
+                const float up = (H(x, at_) - H(x, at_ - 1.5f)) / 1.5f, D = g.z + g.gap + 4 - at_, down = H(x, at_) - H(x, g.z + g.gap + 4) + D * up;
+                if (down > .5f)
+                    need = mn(need, D * std::sqrt(GRAV / (2 * down)) * std::sqrt(1 + up * up));
+            }
+            need *= 1.06f;
+            leapSpeed.push_back(need);
+        }
+    }
+    // the middle of a pipe or a canyon, and which way it runs
+    float pipeX(const PipeK* q, float z) const { return q->way < 0 ? xc(z) : open.x(q->way, z); }
+    float pipeYaw(const PipeK* q, float z) const { return q->way < 0 ? spineYaw(z) : open.yaw(q->way, z); }
     const PipeK* pipeAt(float x, float z, float pad = 0) const { // the superpipe round this point
         for (auto& p : PIPES)
             if (z > p.z0 + 8 && z < p.z1 - 6 && std::fabs(x - xc(z)) < p.lip() + 1.5f + pad)
+                return &p;
+        for (auto& q : CO.canyons)
+            if (const PipeK& p = q.pipe; p.way >= 0 && z > p.z0 + 8 && z < p.z1 - 6 && std::fabs(x - open.x(p.way, z)) * std::cos(open.yaw(p.way, z)) < p.lip() + 1.5f + pad)
                 return &p;
         return nullptr;
     }
@@ -713,6 +1043,12 @@ struct World {
     // ------------------------------------------------ course and surface
     float xc(float z) const { return tabv(T.data(), G, z, 1); }
     F4 snowAt(float x, float z) const {
+        if (CO.open) {
+            float in;
+            if (const int c = caves.empty() ? -1 : caveAt(x, z, in); c >= 0 && std::fabs(in) < caves[(size_t)c].half)
+                return snowToday({.14f, .46f, 0, .045f});
+            return snowToday(open.snow(x, z));
+        }
         const float d = x - xc(z);
         F4 s = snowToday(haldenSnow(x, z, d));
         rough.wear(s, x, z, d);
@@ -720,6 +1056,54 @@ struct World {
     }
     float zRun() const { return CO.longRun() ? Z_FINISH + 150 : 1575.f; } // ground looked after for the rider
     float hw(float z) const { return tabv(T.data(), G, z, 2); }
+    // half the opening of a gate: on an open mountain they are wide marks where runs meet
+    static float gateHalf() { return CO.open ? 9.f : GATE_HALF; }
+    // How far right of the middle of the piste, and half its width: of the main line, or on an open mountain of the nearest run
+    float across(float x, float z, float& half) const {
+        if (CO.open) {
+            float d;
+            open.run(x, z, d, half);
+            return d;
+        }
+        half = hw(z);
+        return x - xc(z);
+    }
+    // which way the hill draws a rider: along the piste, or down the slope where there is none
+    float drawTo(float x, float z) const {
+        if (!CO.open)
+            return spineYaw(z);
+        float d, half;
+        if (const int r = open.run(x, z, d, half); r >= 0 && std::fabs(d) < half + 3)
+            return open.yaw(r, z);
+        float gx, gz;
+        grad(x, z, 7, gx, gz);
+        return mx(-1.f, mn(1.f, std::atan2(-gx, mx(.05f, -gz))));
+    }
+    // clear and even enough to be put down on, near a spot
+    V3 safeSpot(float x, float z) const {
+        x = mx(-CO.side + 45, mn(CO.side - 45, x));
+        z = mx(3.f, mn(z, Z_FINISH - 20));
+        V3 best = v3(x, 0, z);
+        float least = 1e9f;
+        for (int k = 0; k < 60; k++) { // round and outwards
+            const float r = 1.9f * std::sqrt((float)k), a = (float)k * 2.39996f, px = x + r * std::cos(a), pz = mx(2.f, z + r * std::sin(a));
+            float gx, gz, bad = r * .12f;
+            grad(px, pz, 1.5f, gx, gz);
+            bad += 6 * mx(0.f, std::sqrt(gx * gx + gz * gz) - .95f) + (gz > -.02f ? 3.f : 0.f);
+            const int b = (int)((pz + 60) / 8);
+            for (int q = std::max(0, b - 1); q <= std::min((int)bins.size() - 1, b + 1); q++)
+                for (int i : bins[(size_t)q]) {
+                    const Obst& o = obst[(size_t)i];
+                    const float dz = o.z - pz, dx = std::fabs(o.x - px); // some way on as well as here
+                    if (dz > -1.2f - o.r && dz < 9 && dx < o.r + 1.3f)
+                        bad += dz < 2 ? 40 : 6;
+                }
+            if (bad < least)
+                least = bad, best = v3(px, 0, pz);
+        }
+        best.y = H(best.x, best.z);
+        return best;
+    }
     float spineYaw(float z) const { return std::atan2(xc(z + 4) - xc(z - 4), 8.f); }
     // a metre along x is this much square to a switchback's line; 1 on every other mountain
     float square(float z) const { return CO.zigzag ? std::cos(spineYaw(z)) : 1.f; }
@@ -771,6 +1155,8 @@ struct World {
     }
     // the line that threads every gate, used to keep timber off it and to steer the test rider
     float lineX(float z) const {
+        if (CO.open)
+            return open.ways.empty() ? xc(z) : open.x(0, z);
         if (z <= gates[0].z)
             return lrp(xc(z), gates[0].x, ss(gates[0].z - 45, gates[0].z, z));
         for (int i = 0; i + 1 < NGATE; i++)
@@ -815,7 +1201,7 @@ struct World {
     }
     void varyWidth() {
         was.clear();
-        if (CO.zigzag || (CO.mode != MODE_RACE && CO.mode != MODE_PARK) || (!CO.real() && !CO.haldenLong()))
+        if (CO.zigzag || CO.open || (CO.mode != MODE_RACE && CO.mode != MODE_PARK) || (!CO.real() && !CO.haldenLong()))
             return;
         uint seed = 5381;
         for (char c : CO.id)
@@ -901,6 +1287,15 @@ struct World {
             }
         }
         varyWidth();
+        open.clear();
+        if (CO.open)
+            open.lay(*this);
+        for (auto& q : CO.canyons) {
+            q.pipe.way = -1;
+            for (int k = 0; k < open.runs; k++)
+                if (open.ways[(size_t)k].name == q.run)
+                    q.pipe.way = k;
+        }
         ridden.clear();
         if (CO.zigzag) {
             ridden.resize((size_t)G.nz);
@@ -940,6 +1335,12 @@ struct World {
         G.ccell = .5f;
         G.cnx = CO.zigzag ? 1320 : CO.real() ? 960 : 640;
         G.cnz = CO.longRun() ? (int)(Z_FINISH + 396) * 2 : 3640;
+        if (CO.open) { // from edge to edge, at a coarser grain: the survey is 2 m, and it costs no more than the others then
+            G.ccell = 1;
+            G.cx0 = -std::ceil(CO.side + 48);
+            G.cnx = (int)(-2 * G.cx0) + 1;
+            G.cnz = (int)(Z_FINISH + 396);
+        }
         // the wide grid is 4 km square; a run past 3 km takes it at half the grain so that both ends stay on it
         const bool vast = Z_FINISH > 3000;
         G.wcell = vast ? 4.f : 2.f;
@@ -962,8 +1363,19 @@ struct World {
         LEE.assign(n, 0.f);
         par(G.cnz, [&, this](int j) {
             float z = G.cz0 + j * G.ccell;
+            bool built = !CO.open; // a wide mountain is mostly rows with nothing made on them
+            for (auto& k : KICKS)
+                built |= std::fabs(z - k.z) < k.L + 6;
             for (int i = 0; i < G.cnx; i++) {
                 float x = G.cx0 + i * G.ccell, dye = 0;
+                if (CO.open) { // smooth on the runs, wind-worked everywhere else
+                    float half;
+                    const float d = std::fabs(across(x, z, half));
+                    c[(size_t)j * G.cnx + i] = bsp(T.data() + G.rofs, G.rnx, G.rnz, (x - G.rx0) / G.rcell, (z - G.rz0) / G.rcell) +
+                                               snowRelief(x, z, 1.f, ss(half * .8f, half + 13, d)) + (built ? kickH(x, z) : 0.f) + lipH(x, z) + pipeH(x, z);
+                    if (!built && DROPS.empty())
+                        continue;
+                } else
                 c[(size_t)j * G.cnx + i] = nearH(x, z, .5f, T.data(), G) + kickH(x, z) + lipH(x, z) + pipeH(x, z) + rough.lie(x - xc(z), z) + rough.height(x, z, x - xc(z));
                 for (
                     auto& k :
@@ -989,6 +1401,8 @@ struct World {
             }
         });
         C.swap(c);
+        if (CO.open)
+            open.weather(), layCaves(), layDecks();
         shadeRough();
         rails.clear();
         for (auto& k : CO.rails) {
@@ -1046,7 +1460,7 @@ struct World {
     // Pairs of poles, a turn to each side, down the last half kilometre and into the finish. Kickers, rails and drops are left room.
     void layPoles() {
         poles.clear();
-        if (CO.mode != MODE_RACE || CO.zigzag) // no slalom across the hill
+        if (CO.mode != MODE_RACE || CO.zigzag || CO.open) // no slalom across the hill
             return;
         poleZ = mx(20.f, Z_FINISH - 560);
         int sd = 1;
@@ -1098,6 +1512,16 @@ struct World {
         std::vector<V3> placed;
         if (CO.real()) // where the survey found them, as tall as it found them
             for (auto& t : CO.trees) {
+                if (CO.open) {
+                    float half;
+                    const float d = std::fabs(across(t.x, t.z, half));
+                    if (std::fabs(t.x) > CO.side + 40 || t.z < -60 || t.z > zRun() || d < half + 1 || nearCave(t.x, t.z, 3))
+                        continue;
+                    int var;
+                    const float s = fitTree(t, var);
+                    addTree(placed, R, t.x, t.z, var, s);
+                    continue;
+                }
                 const float off = std::fabs(t.x - xc(t.z));
                 if (off > 97 || t.z < -60 || t.z > zRun())
                     continue;
@@ -1185,11 +1609,17 @@ struct World {
                 x = l + (d < 0 ? -4.0f : 4.0f);
             rock(x, q[0], q[2], (int)q[0] % 3, .35f);
         }
-        if (CO.real())
+        if (CO.open)
+            for (auto& t : CO.stones) {
+                float half;
+                if (std::fabs(t.x) < CO.side + 40 && t.z > 10 && t.z < zRun() - 15 && std::fabs(across(t.x, t.z, half)) > half + 1 && !nearCave(t.x, t.z, t.h + 1))
+                    rock(t.x, t.z, t.h, (int)(R() * 2.99f), R.r(.25f, .5f));
+            }
+        else if (CO.real())
             for (auto& t : CO.stones)
                 if (std::fabs(t.x - xc(t.z)) < 97 && std::fabs(t.x - xc(t.z)) > hw(t.z) + 1 && t.z > 10 && t.z < zRun() - 15)
                     rock(t.x, t.z, t.h, (int)(R() * 2.99f), R.r(.25f, .5f));
-        for (int i = 0; i < (CO.real() ? (int)(Z_END / 38) : (int)(170 * mx(1.f, Z_FINISH / 1424))); i++) {
+        for (int i = 0; i < (CO.open ? 0 : CO.real() ? (int)(Z_END / 38) : (int)(170 * mx(1.f, Z_FINISH / 1424))); i++) {
             float z = R.r(20, CO.longRun() ? Z_END : 1500), dx = (hw(z) + R.r(2.5f, 45)) * (R() < .5f ? -1 : 1), s = R.r(.5f, 2.1f);
             rock(xc(z) + dx, z, s, i % 3, R.r(.25f, .55f));
             for (int k = 0; k < 2; k++)
@@ -1259,6 +1689,8 @@ struct World {
             stamp(t.x, t.z, TREE_R[t.var] * t.s * .95f, .34f * t.s, t.var == 5 ? .15f : .46f);
         for (auto& t : rocks)
             stamp(t.x, t.z, t.s * 1.25f, .14f * t.s, .34f);
+        if (CO.open)
+            open.survey(*this);
         planScenery(*this);
         if (hideThings)
             hideThings(*this);
@@ -1303,7 +1735,7 @@ struct World {
         if (CO.real()) {
             for (auto& t : CO.trees) {
                 if (std::fabs(t.x) > 1150 || t.z > G.zFar || farMix(t.x, t.z, G) >= .5f ||
-                    (std::fabs(t.x - xc(t.z)) <= 97 && t.z >= -60 && t.z <= zRun()))
+                    (CO.open && std::fabs(t.x) <= CO.side + 40 && t.z >= -60 && t.z <= zRun()) || (!CO.open && std::fabs(t.x - xc(t.z)) <= 97 && t.z >= -60 && t.z <= zRun()))
                     continue;
                 int var;
                 float s = fitTree(t, var), y = H(t.x, t.z);
@@ -1870,7 +2302,7 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
     };
     auto gateFlags = [&](const Gate& gate, int g) {
         for (int sd = -1; sd <= 1; sd += 2) {
-            const float yw = W.gateYaw(gate.z), c = std::cos(yw), s = std::sin(yw), r0 = sd * GATE_HALF, r1 = r0 + sd * 1.0f;
+            const float yw = W.gateYaw(gate.z), c = std::cos(yw), s = std::sin(yw), r0 = sd * W.gateHalf(), r1 = r0 + sd * 1.0f;
             const float x0 = gate.x + r0 * c, x1 = gate.x + r1 * c, z0 = gate.z - r0 * s, z1 = gate.z - r1 * s;
             V3 a = v3(x0, W.H(x0, z0), z0), b = v3(x1, W.H(x1, z1), z1);
             a.y = b.y = mx(a.y, b.y);
@@ -1999,9 +2431,10 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
                 lo = mn(lo, g);
                 hi = mx(hi, g);
             }
-        const float mid = W.H(cx, h.z), top = mid + h.h;
+        // on a slope it is dug in at the back, not stood on a block at the front
+        const float mid = CO.open ? lrp(lo, hi, .3f) : W.H(cx, h.z), top = mid + h.h;
         const V3 c = v3(cx, 0, h.z);
-        const float stone = mn(top - .5f, hi + .5f);
+        const float stone = CO.open ? mn(top - .5f, lo + .8f) : mn(top - .5f, hi + .5f);
         crate(c + UP * ((lo - .6f + stone) * .5f), r * (h.w * .5f), UP * ((stone - lo + .6f) * .5f), f * (h.d * .5f), M_POLE, .84f);
         crate(c + UP * ((stone + top) * .5f), r * (h.w * .5f + .12f), UP * ((top - stone) * .5f), f * (h.d * .5f + .12f), M_POLE, .74f);
         // gable roof, ridge along the depth, with a metre of snow on it
@@ -2059,12 +2492,14 @@ static Mesh makeProps(const World& W, PropPart part = PROP_ALL) {
         }
     {
         float z = Z_FINISH, c = W.xc(z), hw = 9.5f;
+        if (!CO.goesOn()) {
         V3 a = v3(c - hw, W.H(c - hw, z), z), b = v3(c + hw, W.H(c + hw, z), z);
         float y = mx(a.y, b.y);
         pole(a, y - a.y + 6.4f, .11f, .0f);
         pole(b, y - b.y + 6.4f, .11f, .0f);
         a.y = b.y = y;
         cloth(a, b, 4.5f, 6.2f, 30, 4, M_BANNER, 0, .4f);
+        }
     }
     buildScenery(m, W);
     if (buildThings)

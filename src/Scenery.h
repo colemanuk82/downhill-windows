@@ -6,6 +6,16 @@
 // ---------------------------------------------------------------- planning (no graphics)
 // is this patch of snow free of timber, rock, walls, rails and pipes?
 static bool sceneryClear(const World& W, float x, float z, float pad) {
+    if (CO.open) { // not in the way on another run, and there may be tens of thousands of trees: only the ones in the rows round here
+        const int b = (int)((z + 60) / 8), n = 1 + (int)((pad + 3) / 8);
+        for (int k = std::max(0, b - n); k <= std::min((int)W.bins.size() - 1, b + n); k++)
+            for (int i : W.bins[(size_t)k])
+                if (const Obst& o = W.obst[(size_t)i]; std::hypot(o.x - x, o.z - z) < o.r + pad)
+                    return false;
+        float d, half;
+        if (W.open.run(x, z, d, half) >= 0 && std::fabs(d) < half + .4f)
+            return false;
+    } else
     for (auto& o : W.obst)
         if (std::fabs(o.z - z) < o.r + pad && std::hypot(o.x - x, o.z - z) < o.r + pad)
             return false;
@@ -37,7 +47,7 @@ static bool netAllowed(const World& W, float x, float z) {
 }
 static void planNets(World& W) {
     W.nets.clear();
-    if (CO.mode == MODE_PIPE)
+    if (CO.mode == MODE_PIPE || CO.open) // an open mountain has no outside to be kept from
         return;
     const int z0 = 50, z1 = (int)Z_FINISH - 60; // the finish has its own barriers
     if (z1 - z0 < 40)
@@ -120,7 +130,7 @@ static void planCrowd(World& W) {
             count = 210;
     }
     count = std::max(0, std::min(220, count));
-    if (!count)
+    if (!count || CO.goesOn())
         return;
     Rng R{h};
     struct Slot {
@@ -250,18 +260,18 @@ static void buildScenery(Mesh& m, const World& W) {
     Rng F{(uint)CO.id.size() * 77u + 3u};
     int deck = (int)(F() * 12);
     const int perSide = 6 + (int)(F() * 2.99f);
-    for (int i = 0; i < perSide; i++)
+    for (int i = 0; i < (CO.goesOn() ? 0 : perSide); i++)
         for (int s = -1; s <= 1; s += 2) {
             const float z = Z_FINISH - 27 + i * 8.4f + (s > 0 ? 1.2f : 0);
             const float x = flagSpot(W.xc(z) + s * (penOff(W, z) + 4.4f), z, (float)s);
             flag(x, z, deck++ % 12, F.r(6.2f, 7.0f), 1.15f);
         }
-    for (int i = 0; i < 3; i++) // the start
+    for (int i = 0; i < (CO.wild() ? 0 : 3); i++) // the start
         for (int s = -1; s <= 1; s += 2) {
             const float z = 12 + i * 9.f, x = flagSpot(W.xc(z) + s * (W.hw(z) + 2.0f), z, (float)s);
             flag(x, z, i == 0 ? host : deck++ % 12, 6.0f, .95f);
         }
-    for (int i = 0; i < (Z_FINISH > 700 ? 2 : 1); i++) { // the host's colours at a view or two
+    for (int i = 0; i < (CO.wild() ? 0 : Z_FINISH > 700 ? 2 : 1); i++) { // the host's colours at a view or two
         float z = Z_FINISH * (i ? .68f : .34f);
         const float side = i ? 1.f : -1.f;
         for (int k = 0; k < 14; k++, z += 6) {
@@ -274,8 +284,8 @@ static void buildScenery(Mesh& m, const World& W) {
     }
 
     // ---- piste markers: a pole and disc in the run's colour, orange-topped on the right as in the Alps
-    const bool expert = CO.level == "Expert";
-    const int tone = CO.level == "Easy" ? PT_BLUE : CO.level == "Medium" ? PT_RED : PT_BLACK;
+    bool expert = CO.level == "Expert";
+    int tone = CO.level == "Easy" ? PT_BLUE : CO.level == "Medium" ? PT_RED : PT_BLACK;
     auto disc = [&](V3 c, float r, int col) {
         const int n = 12;
         const uint32_t mid = vtx(m, c, v3(0, 0, -1), M_PAINT, paint(col), 1);
@@ -286,25 +296,38 @@ static void buildScenery(Mesh& m, const World& W) {
         for (int i = 0; i < n; i++)
             tri3(m, mid, mid + 1 + i, mid + 2 + i);
     };
-    for (float z = 24; z < Z_FINISH - PEN_BEFORE - 4; z += 45)
+    auto marker = [&](float x, float z, int s) {
+        const V3 b = snowAt(x, z);
+        rod(b - UP * .3f, b + UP * 1.18f, .024f, .024f, 6, M_PAINT, paint(PT_SLATE));
+        rod(b + UP * 1.18f, b + UP * 1.48f, .030f, .030f, 6, M_PAINT, paint(tone));
+        rod(b + UP * 1.48f, b + UP * 1.70f, .026f, .022f, 6, M_PAINT, paint(s > 0 ? PT_ORANGE : PT_SLATE));
+        const V3 c = b + v3(0, 1.33f, -.04f);
+        disc(c, .14f, tone);
+        if (expert) {
+            const V3 f = c + v3(0, 0, -.015f);
+            quad(f + v3(0, .10f, 0), f + v3(.07f, 0, 0), f + v3(-.07f, 0, 0), f + v3(0, -.10f, 0), v3(0, 0, -1), M_PAINT, paint(PT_YELLOW));
+        }
+    };
+    for (float z = 24; z < Z_FINISH - PEN_BEFORE - 4 && !CO.open; z += 45)
         for (int s = -1; s <= 1; s += 2) {
             const float x = W.xc(z) + s * (W.hw(z) + .8f);
             bool board = false;
             for (auto& net : W.nets)
                 board = board || (net.side == s && z > net.p[0].z - 19 && z < net.p[0].z - 3);
-            if (board || !sceneryClear(W, x, z, .15f))
-                continue;
-            const V3 b = snowAt(x, z);
-            rod(b - UP * .3f, b + UP * 1.18f, .024f, .024f, 6, M_PAINT, paint(PT_SLATE));
-            rod(b + UP * 1.18f, b + UP * 1.48f, .030f, .030f, 6, M_PAINT, paint(tone));
-            rod(b + UP * 1.48f, b + UP * 1.70f, .026f, .022f, 6, M_PAINT, paint(s > 0 ? PT_ORANGE : PT_SLATE));
-            const V3 c = b + v3(0, 1.33f, -.04f);
-            disc(c, .14f, tone);
-            if (expert) {
-                const V3 f = c + v3(0, 0, -.015f);
-                quad(f + v3(0, .10f, 0), f + v3(.07f, 0, 0), f + v3(-.07f, 0, 0), f + v3(0, -.10f, 0), v3(0, 0, -1), M_PAINT, paint(PT_YELLOW));
-            }
+            if (!board && sceneryClear(W, x, z, .15f))
+                marker(x, z, s);
         }
+    for (int q = 0; q < W.open.runs; q++) { // each run of an open mountain in its own colour
+        const Open::Way& v = W.open.ways[(size_t)q];
+        tone = v.grade == 0 ? PT_BLUE : v.grade == 1 ? PT_RED : PT_BLACK;
+        expert = v.grade == 3;
+        for (float z = mx(24.f, v.z0); z < mn(v.z1, Z_FINISH - PEN_BEFORE - 4); z += 45)
+            for (int s = -1; s <= 1; s += 2) {
+                const float yw = W.open.yaw(q, z), x = W.open.x(q, z) + s * (W.open.half(q, z) + .8f) / std::cos(yw);
+                if (sceneryClear(W, x, z, .15f))
+                    marker(x, z, s);
+            }
+    }
     // ---- chevrons before each netted bend, pointing the way it goes
     for (auto& net : W.nets) {
         const float dir = -net.side; // +1: the piste swings to +x

@@ -1,6 +1,9 @@
 // DOWNHILL for Windows - gamepads. Xbox and compatible pads through XInput; DualShock 4 and DualSense read directly from their HID reports.
 #pragma once
 #include "Compat.h"
+#include <atomic>
+#include <memory>
+#include <thread>
 #include <xinput.h>
 #include "../src/Controller.h"
 
@@ -57,6 +60,13 @@ struct Pads {
     HANDLE sony = nullptr;
     bool sonySense = false;
     PadReport last;
+    // Asking after a pad that is not there takes up to 13 ms, so a thread of its own does the asking, one at a time. What it shares
+    // with us outlives us both
+    struct Search {
+        std::atomic<int> found{-1};
+        std::atomic<bool> busy{false};
+    };
+    std::shared_ptr<Search> search = std::make_shared<Search>();
     double look = 0, still = 0;
     float strength = 1; // vibration, 0 to 1
     void open(HWND w) {
@@ -98,15 +108,23 @@ struct Pads {
             last = {};
             return LOST;
         }
-        if (t < look) // asking after a pad that is not there is slow
+        if (const int f = search->found.exchange(-1); f >= 0 && get((DWORD)f, &s) == ERROR_SUCCESS) { // one that is there answers at once
+            slot = f;
+            last = from(s.Gamepad);
+            return FOUND;
+        }
+        if (t < look || search->busy.exchange(true))
             return SAME;
         look = t + 2;
-        for (DWORD i = 0; i < 4; i++)
-            if (get(i, &s) == ERROR_SUCCESS) {
-                slot = (int)i;
-                last = from(s.Gamepad);
-                return FOUND;
-            }
+        std::thread([ask = get, q = search] {
+            XINPUT_STATE s{};
+            for (DWORD i = 0; i < 4; i++)
+                if (ask(i, &s) == ERROR_SUCCESS) {
+                    q->found = (int)i;
+                    break;
+                }
+            q->busy = false;
+        }).detach();
         return SAME;
     }
     void rumble(float low, float high, double until) {

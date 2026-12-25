@@ -1,32 +1,23 @@
 # Roadmap: from a downhill run to a full snowboarding game
 
-What is in already: seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, weather, records, boost, switch riding, an announcer, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
+What is in already: two open mountains with a choice of drop, a career with riders, boards and stats, lessons, goals kept across runs, special tricks, seven surveyed mountains and six parks, rails with balance, a superpipe, race, time trial, slalom, score run, practice, freeride, an eight-event tour against five named rivals, weather, records, boost, switch riding, an announcer, named grabs, presses, linked tricks, goals, snowmen, photo mode, music, a chairlift, a groomer and wildlife, four kinds of snow, tracks and craters in it, nets, flags, crowds, replays.
 
 What is still missing next to the games people remember, in the order it pays off. Sizes: S a contained change, M a new system or screen, L several systems or a lot of content.
 
-## 1. Deeper tricks
+## 1. A reason to come back
 
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
-| Handplants | A hand on the lip of the pipe, held for points | SSX 3 | M | pipe lip, balance |
-
-## 2. A reason to come back
-
-| Feature | What the player gets | Looks to | Size | Needs |
-|---|---|---|---|---|
-| Riders and boards | Pick a rider and one of six boards: speed, edge, float, pop | Cool Boarders, 1080 | M | sim factors, the suit colours that are there |
-| Lessons | Ten short ones, from first carve to a held grind, on Halden | Shredders (wished for more) | S | practice mode |
 | Photographer | A cameraman stands by a jump and calls for a trick | Amped 2, Stoked | M | trick names, a crowd figure |
 
-## 3. A living mountain
+## 2. A living mountain
 
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
 | Models and textures loader | Real props in place of generated ones: see below | | M | glTF reader, texture compression, levels of detail |
 | A radio host | Someone who calls the event over the music | SSX 3 | M | recorded lines |
-| Choose your drop | A map of the mountain; pick where the helicopter leaves you | Steep, Stoked | M | freeride |
 
-## 4. Big pieces
+## 3. Big pieces
 
 | Feature | What the player gets | Looks to | Size | Needs |
 |---|---|---|---|---|
@@ -55,9 +46,7 @@ First step of the loader: snow_02, two rocks, a stump, a log and a crate, to see
 
 ## Suggested order
 
-1. Lessons, and handplants in the pipe.
-2. The model loader with the first six Poly Haven assets.
-3. Riders and boards.
-4. Photographer.
-5. Choose your drop, a radio host.
-6. Split screen, then avalanche.
+1. The model loader with the first six Poly Haven assets.
+2. Photographer and a radio host.
+3. Split screen, then avalanche.
+4. One connected resort: The Long Fall already joins three stages without a menu between them.

@@ -168,6 +168,18 @@ Bends: with a swing of `dx` over `dz`, the steepest heading is atan(1.57 dx / dz
 
 The bake checks its own rules for these maps (25 m tightest radius, not 70 m). The game notices a winding line by itself (`Course::bendy`): the autopilot and the worn line follow the course between gates, and `--test` measures cross slope square to the line.
 
+## Open mountains
+
+`windows/tools/make_open.py` bakes a wide mountain that is ridden anywhere: Larkspur Face (`larkface`, many runs that split and join) and The Long Fall (`longfall`, `longfall2`, `longfall3`, one descent in three stages). The broad shape is compressed Copernicus GLO-30 relief over a designed long profile; every run, cliff, cave and tree is invented. Each mountain is a Python file in `windows/courses/src/open_ID.py`, with its shapes in `shape()` and the rest in `MAP`.
+
+```sh
+python3 windows/tools/make_open.py windows/courses/src/open_ID.py --terrain DIR --out windows/courses --review DIR
+```
+
+The bake prints a pass or fail list (no closed hollows, nothing over 95 % or stepped more than 1 m except named cliffs, runs level across and always falling, kicker landings steep enough, a gorge clearable) and draws a plan, a view from the air and views from the rider's eye into the review folder. Set `OPEN_DEBUG=FILE.npz` to have the failing places listed. A bake takes a few minutes and several GB of memory, so run one at a time.
+
+Change the ground of a stage and check that the joins still match, then measure the medals of the whole descent again: `Downhill.exe --test --course longfall` prints a `whole` line, which goes in `MAP["whole"]` of stage 1. The lines the game reads are listed in [FORMAT.md](windows/courses/FORMAT.md).
+
 ## 7. Credit it
 
 Put the attribution the data's licence asks for in `credits.lines` (the game shows the first line on its title screen) and all of it in [CREDITS.md](CREDITS.md).

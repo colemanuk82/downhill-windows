@@ -57,6 +57,7 @@ struct Soundscape {
             audio.grab();
         wasGrab = grab > (wasGrab ? .15f : .35f);
         trees(audio, W, rider, right, speed);
+        audio.cavern(W.inCave(eye));
 
         float near_ = 0, pan = 0, dist = 1e9f;
         for (auto& c : W.crowdAt) {

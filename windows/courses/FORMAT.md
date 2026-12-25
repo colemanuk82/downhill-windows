@@ -49,3 +49,24 @@ Also written: windows/courses/NAME.json with theta, E0, N0, start height, z of f
 * drops: 3 of {z, h, L}: places where the real profile rolls over from flatter to steeper; the game builds a wind lip of height h (1.2 to 2.6) over
   approach length L (about 20) there. Steepest long landing for the last one.
 * Remove trees nearer than 4.5 m to the gate line, and all trees inside |x-xc| < hw + 1.5 except about 15 to 20 "islands" well clear of the line.
+
+# Open mountains: the .course lines
+
+Everything here is read only with `open 1`. z and x are metres in the course's own frame; x is absolute except where it says dx, which is from the line's centre `xc`.
+
+| line | what it is |
+|---|---|
+| `open 1` | ridden anywhere, no corridor |
+| `side 850` | how far either side of x = 0 |
+| `route Larch Road\|easy` then `rp Z X HW` | a named, groomed run (easy, medium, hard, expert) and its points, z rising |
+| `drop_at NAME\|Z\|X\|YAWDEG` | a place the helicopter leaves you; the first is the default |
+| `feature NAME\|Z\|X\|R` | a named place, found by coming within R |
+| `secret Z X` | a hidden cairn |
+| `stage 1 of 3\|NAME`, `next ID`, `hidden 1` | one long descent over several courses, joined in cloud: the last 110 m of one and the first 90 m of the next are the same shoulder, centred on x = 0 |
+| `whole R P S N` | first stage only: the whole descent's best time, best time without tricks, best score and best score without flips, each as a multiple of the first stage's own. `--test` on that stage measures them and prints the line; medals are made from it |
+| `cave Z0 X0 Z1 X1 WIDTH HEIGHT NAME` then `cp Z X` | a tunnel: the survey holds the trench, the game lays the roof |
+| `canyon Z0 Z1 FLAT R H ROUTE NAME` | halfpipe riding along a shaped gully; spaces in ROUTE are written `_` |
+| `gorge Z GAP X0 X1 BRIDGE_X BRIDGE_W NAME` | a cut across the way, with a bridge laid over it |
+| `speedtrap Z X`, `crowd_at Z X N` | a measured point, and people standing about |
+
+`kick`, `rail` and `house` stay as on the other mountains, with dx from the centre line, which may be hundreds of metres. No steepening, width changes, ruts or bumps are added to an open mountain.

@@ -29,7 +29,7 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 
 | Action | Key |
 | --- | --- |
-| Change mode, on the title screen | Up and down arrows |
+| Change mode, on the Ride page | Up and down arrows |
 | Change mountain | Left and right arrows |
 | Change the snow | C, or Y / Triangle |
 | Change how strong the rivals are | V, or X / Square |
@@ -39,7 +39,11 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Skip a song | N |
 | Change the weather | G, or RT / R2 |
 | Records | Tab, or RB / R1 |
-| Change jacket | J, or B / Circle |
+| Change jacket | The third row of Rider and board |
+| Rider and board | R, or LT / L2 |
+| Stats, on the rider and board screen | S, or Y / Triangle |
+| Hand all stat points back, on the stats page | Delete, or X / Square |
+| Career | K, or right stick pressed in |
 | Boost | Shift, or B / Circle |
 | Swap stance | C, or X / Square |
 | Shove left, shove right (on the snow) | Z, X, or LB, RB / L1, R1 |
@@ -92,7 +96,10 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | `--test-modes` | The same for races, slalom, practice, checkpoint, knockout and the four kinds of snow, on the course given. |
 | `--mode NAME`, `--snow N` | `score`, `race`, `trial`, `slalom`, `practice`, `freeride`, `checkpoint`, `knockout` or, for `--ride-bench`, `tour`; and 0 natural, 1 powder, 2 icy, 3 slush. |
 | `--proof-modes DIR` | Pictures of every mode and its screens. |
+| `--test-lessons` | A scripted rider passes every lesson, doing nothing passes none, and progress is kept. |
 | `--test-options` | Checks the settings, their saved form and the key bindings. |
+| `--test-kit` | Riders, boards, stats and the career: that the plain kit rides as before, that each board and stat does what it says, that no board wins everywhere, that points are paid once and saves come back. |
+| `--proof-kit DIR` | Pictures of the title, the rider and board chooser, the stats, the career and a career result. |
 | `--proof-options DIR`, `--proof-tricks DIR`, `--proof-life DIR` | Pictures of the options, the grabs and presses, and the life on the mountain. |
 | `--proof-voice FILE.wav` | Plays every line of the announcer over the game's sound, in silence, with lengths and levels. |
 | `--test-bots` | Rides each course with bots that try to cheat, and with careful and careless ones. Fails if an exploit pays. |
@@ -130,7 +137,7 @@ python3 windows/tools/shaders.py --slangc path/to/slangc
 | `Bots.h` | Riders for the tests | New |
 | `../src/Dressing.h` | Signs, banners, fences and everything else beside the run | new |
 | `../src/Soundscape.h` | What the mountain sounds like from where you are | new |
-| `../src/Goals.h` | The goals and snowmen of each mountain | new |
+| `../src/Goals.h` | The goals of each mountain, and the snowmen, letters and markers for them | new |
 | `../src/Life.h` | Chairlift, animals, birds, people and machines | new |
 | `Pads.h` | Xbox pads through XInput, and DualShock 4 and DualSense through raw HID | `src/Controller.h` and `src/ControllerHaptics.h` |
 | `Compat.h` | Win32 headers, in an order that keeps the short names in `Shared.metal` clear of the system's | None |

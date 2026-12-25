@@ -7,7 +7,7 @@
 <p align="center">
   <strong>Backcountry snowboarding, now on Windows, with DLSS, Frame Generation and mountains built from real terrain scans.</strong><br>
   <strong>Vibecoded by Claude.</strong><br>
-  Twenty-one runs in seven countries, up to fifteen rivals, an arcade announcer and a punk rock soundtrack.
+  Twenty-one runs in seven countries, two open mountains, a career, up to fifteen rivals, an arcade announcer and a punk rock soundtrack.
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 **Downhill was made by [ethanplusai](https://github.com/ethanplusai). The original game is [ethanplusai/downhill](https://github.com/ethanplusai/downhill), and this is an unofficial fork of it.** The rider, the physics, the snow, the sound, the replays, the look and Halden East Face are all from the original, and so are the Mac instructions further down this page. If you like the game, star the original.
 
-What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk82](https://github.com/colemanuk82): the Windows version, twelve more maps, the racing and the modes, and everything listed under [Features](#features).
+What this fork adds was **vibecoded by Claude** (Anthropic's AI) for [colemanuk82](https://github.com/colemanuk82): the Windows version, twenty runs and two open mountains, the racing, the career and the modes, and everything listed under [Features](#features).
 
 Both the original and the additions are under the [MIT license](LICENSE), copyright ethanplusai and Downhill contributors. Terrain data and third-party parts have [their own terms](CREDITS.md).
 
@@ -54,6 +54,7 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 - Shift your weight over the nose or the tail, press and butter, and swap feet to ride switch for higher scores
 - A camera that draws back as you speed up, with scenery that streaks past while the rider stays sharp
 - Seven named grabs, flips, spins, rails with balance and a superpipe
+- Fourteen special tricks: fill the glow meter, light the Aurora and let go of the board
 - A combo meter that shows how long you have to link the next trick
 - Boost earned by landing tricks, and spent on a button
 - Worn racing lines, ruts and mogul fields to read and avoid
@@ -65,6 +66,7 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 - Shove whoever is alongside: once for off balance, twice for down
 - Gate flags, slalom poles and jump markers that go flat when anyone rides over them
 - Race, slalom, time trial with a ghost, score run, practice, freeride and an eight-event World Tour
+- A career of three seasons on all twenty-one mountains, eight riders, eight boards and eight stats to build up (Windows)
 - Close racing: a tow behind other riders, and gaps that never get hopeless
 - Checkpoint: beat a countdown that every gate tops up
 - Knockout: sixteen start, and the last through each knockout gate is out
@@ -72,11 +74,13 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 **Mountains**
 
-- Twenty-one maps, most of them 2.6 to 5.6 km long: six real Swiss mountains from laser scans, six winding runs and two hairpin runs on real ground from Japan to New Zealand, six designed parks, and the original Halden East Face
+- Two open mountains: one with eleven runs that split and join, and one of about twenty minutes where you find your own way down
+- A halfpipe canyon, ice caves, a village street and gorges to jump
+- Twenty-one more maps, most of them 2.6 to 5.6 km long: six real Swiss mountains from laser scans, six winding runs and two hairpin runs on real ground from Japan to New Zealand, six designed parks, and the original Halden East Face
 - Steep, tilted, rolling runs that open into bowls and close into chutes
 - Clear skies, cloud, snowfall and storms, in daylight, golden hour, dusk or moonlight
 - A chairlift with riders, hares, foxes, chamois and ibex, birds, skiers, spectators, groomers, snow guns, paragliders, a balloon and a helicopter
-- Five goals to a mountain, with hidden snowmen
+- Ten goals to a mountain, kept from run to run: snowmen to smash, rails, kickers, race places and a hidden thing
 - A [method for building your own](TRACKS.md) from public scans
 
 **Sound**
@@ -89,7 +93,7 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 - NVIDIA DLSS and Frame Generation
 - Xbox and PlayStation controllers, with their own button prompts, and a right stick that looks around
-- Records for every mountain, lifetime totals and twelve jackets, half of them earned
+- Records for every mountain, lifetime totals and eighteen jackets, twelve of them earned
 - Replays saved as video, and a photo mode
 - Options for display, sound, riding help, controls and accessibility. Every key can be changed
 
@@ -139,15 +143,71 @@ Every mountain and mode is open from the start.
 
 **The snow** can be natural, fresh powder, icy hardpack or spring slush. Each rides, looks and marks differently. Turns cut a furrow, braking ploughs one, and a landing leaves a crater.
 
-**The weather** can be clear, high cloud, snowfall or a storm, or change on the way down: clearing, or closing in. Press **G** on the title screen, or **RT**.
+**The weather** can be clear, high cloud, snowfall or a storm, or change on the way down: clearing, or closing in. Press **G** on the Ride page, or **RT**.
 
-**The light** can be the mountain's own, daylight, golden hour, dusk or moonlight. Press **B** on the title screen.
+**The light** can be the mountain's own, daylight, golden hour, dusk or moonlight. Press **B** on the Ride page, or **LB**.
 
-**Goals.** Every mountain has five things to do on a score run, in practice or freeride: a speed, a jump, a trick, a long grind, a run without a fall. The pause screen lists them. On most, one of the five is to find five snowmen hidden beside the run. The numbers are measured for each mountain, like the medals.
+**Goals.** Every mountain has ten, and what you have done stays done, saved the moment it happens, even if you quit half way down. The Ride page, the drop in and the pause screen list them with how far each has got.
 
-**Records** are kept for every mountain: medals in each mode, goals, snowmen, and totals for everything you have ridden. Press **Tab** on the title screen, or **RB**. Golds and snowmen earn jackets. Mountains are never locked.
+- Collected over as many runs as you like: smash the five snowmen (ride into one and it bursts, leaving its base behind), grind every rail that can be got on to (a small marker hangs over those still to do, unless tips are off), jump and land every named drop, land a trick off every kicker, flatten flags, put rivals down.
+- Score marks to reach in a score run, and on mountains with races a top three and a win against Quick rivals or better.
+- The odd ones: spell FROST in one run from letters floating along awkward lines, find the hidden thing, and one more such as a named trick off a named place, a chain of tricks, a long grind, a speed or a clean run.
+
+![A snowman bursting as the rider hits it.](docs/smash.jpg)
+
+A pipe has seven and a big air hill eight. Flags, rivals, speed and race places count in races too; the rest count in a score run, practice and freeride. The numbers are measured for each mountain, like the medals. All of them on a mountain puts a gold star by its name.
+
+An open mountain asks different things: the five snowmen, FROST in one run, every named place and hidden cairn, a ride down every named run, the gorge jumped, a speed through the speed trap, and a top three and a win where there are races. The Long Fall keeps one list for all three stages, with the snowmen and letters shared out down it.
+
+**Records** are kept for every mountain: medals in each mode, goals, snowmen, and totals for everything you have ridden. Choose **Records** on the main menu. Golds, snowmen, goals and stars earn jackets, boards and riders. Mountains and modes are never locked.
+
+### Career, riders and boards (Windows)
+
+| ![The career screen, with the season and its events.](docs/career.jpg) | ![A board turning on show, with its stats.](docs/boards.jpg) |
+| --- | --- |
+
+**The career** is three seasons: Home Hills (six events), the Border Cup (seven) and the World Circuit (eight), covering all twenty-one mountains and every mode with a result. Each season has a rival who has something to say before and after. Points are scored as on the tour; finish third or better to open the next season. Open it from the main menu. The World Tour is still there beside it.
+
+**Riders.** Your own rider, the five rivals, Tama and Noor. Each is a little better at some things and a little worse at others, and each adds up the same. Ride as a rival and Tama takes their place in the field.
+
+**Boards.** Daybreak is the plain one. Razorline carves, Softserve is for the park, Porpoise floats in powder, Longshot is for speed, Ridgeback is steady, Grasshopper jumps and Hornet is fast and unforgiving. Choose under **Rider and board** on the main menu, with your jacket.
+
+**Stat points** go on speed, turning, pop, spin, flips, balance, landing and toughness, ten steps each. A point is paid the first time you do something: finish a career event in the top three, win it, meet one of its own goals, win a medal on a mountain or tick off a mountain goal. Points belong to the rider who earned them, every rider starts with three, and you can hand them all back and place them again at any time (**S**, or **Y / Triangle**, on the chooser). What an older save already holds is paid out on first launch. Stats can apply everywhere or only in the career.
+
+With nothing bought, your own rider on the Daybreak rides exactly as before, and medal marks are measured that way. A personal best notes the board, rider and stats it was set with. Rivals outside the career are unchanged; in the career they come on a little each season.
 
 **Medals** are measured, not typed in: the game rides each run itself, in the snow you picked, and sets gold, silver and bronze from that. So a track you add gets fair ones too.
+
+## Lessons
+
+Thirteen short lessons, under **Lessons** on the main menu, each on a stretch of an existing mountain and each about one thing: carving and gates, tuck and brake, jump timing, grabs, spinning and landing straight, flips, linking with a press, special tricks, boost, rails and balance, weight in deep snow, riding switch, and shoving a rival. Left and right choose the lesson.
+
+Each shows its aim, how far you have got and, along the bottom, the buttons it needs in your own bindings. A fall does not end it; the time or the stretch running out does, with a word on what went wrong. **Restart** (or **View** on a controller) puts you straight back at the top. One to three stars mark how cleanly you did it, and passing all thirteen opens the Instructor jacket. With keys, which have no way to shift your weight, the deep-snow lesson asks you to hold your speed in a tuck instead.
+
+The first time you play, the main menu starts on Lessons.
+
+## The open mountains
+
+Two mountains with no single way down. Pick **Open mountains** on the main menu, then choose on the map where the helicopter leaves you.
+
+| | Length | What it is |
+| --- | --- | --- |
+| **Larkspur Face** | About 6.3 km | Vanoise, France. Eleven named runs, easy to expert, that split, cross and join |
+| **The Long Fall** | About 20 minutes, top to bottom | Chugach, Alaska. A wild mountain in three stages, from the summit to a frozen sea. No runs, no gates: find your own way |
+
+**Larkspur Face** gives every run something of its own. Otter Gully is a canyon shaped like a giant halfpipe. Another line goes behind a frozen waterfall and through an ice cave. Larch Road and Chapel Lane run down a village street. Crow Ridge is a knife edge. Long Mile has a speed trap, and then **Magpie Leap**: a 36 m gorge that wants about 83 km/h. Take the bridge if you are slower, or drop in and ride out along the stream. Races let you and the rivals choose any way down.
+
+| ![Clearing Magpie Leap, with the stream far below.](docs/gorge.jpg) | ![Riding through a blue ice cave.](docs/ice-cave.jpg) |
+| --- | --- |
+| ![Inside a canyon shaped like a halfpipe.](docs/canyon.jpg) | ![Between the houses of a snowed-in village.](docs/village.jpg) |
+
+**The Long Fall** passes from stage to stage through cloud, with your speed, clock and score carried on. You can start again from any camp you have reached. On the way are a crystal chute, a snow arch, a long blue ice cave in a crevasse, and the **Giant's Stride**, a gorge 52 m wide and 46 m deep.
+
+| ![Dropping into a long chute at sunset.](docs/crystal-chute.jpg) | ![The mouth of a long blue ice cave, seen from above.](docs/crevasse.jpg) |
+| --- | --- |
+| ![The Giant's Stride gorge from the air.](docs/giants-stride.jpg) | ![Forest above a frozen sea at dusk.](docs/glades.jpg) |
+
+Named places and hidden cairns are marked on your map as you find them. Both mountains take their broad shape from satellite height data; every run, cliff, cave and tree is invented.
 
 ## The mountains
 
@@ -252,6 +312,25 @@ On the snow, hold **tuck and brake together** to press on the tail, and steer to
 
 A grab held into the ground is a stumble, or a fall. Let go in time.
 
+### The Aurora and the special tricks
+
+Beside the combo sit five pips, the **glow** meter. Landed tricks and combos fill it, different tricks far faster than the same one again, and so do close calls and shoves. It runs slowly back when you ride plain and drops on a fall. Full, the **Aurora** comes up for 20 seconds: more pop, a boost bar that lasts twice as long and creeps back, faster spins, and a glow about the rider.
+
+While it is up, **hold the grab in the air and tap a flip button**. Which button, and which way you are pointing, picks the trick:
+
+| Pointing | Back flip button (LB, L1, Z) | Front flip button (RB, R1, X) |
+|---|---|---|
+| Nowhere | Weathervane | Long reach |
+| Left | Rafter | Maypole |
+| Right | Drawbridge | Kite string |
+| Forward | Sea dive | Bowsprit |
+| Back | Deckchair | Cartwheel |
+
+Each takes about a second, and holding the grab holds the pose for more. Land in the middle of one and you fall. They pay several times what a grab does and fill the boost bar. On a rail, tap a flip button for **Tightrope** or **Lamplighter**; in a press, tap one for **Whirlpool**. In a pipe, tap the stance button as you leave the lip for a **Lip stand**, which needs no meter. The pause screen lists them all, and the records screen counts those you have landed.
+
+| ![Riders lit green and violet by the Aurora.](docs/aurora.jpg) | ![Standing on one hand on a rail.](docs/rail-special.jpg) |
+| --- | --- |
+
 ### Boost
 
 Land a trick and it pushes you on at once, and fills the boost bar. **Hold B**, or Shift, to spend the bar. Bigger tricks are worth more, a sketchy landing nothing, and a fall empties it. There is no need to hold the crouch: it only loads the next jump, and is full in a third of a second.
@@ -270,11 +349,13 @@ Steer up a wall and the lip throws you up and back on to the same wall. Spin, fl
 
 ## Play on Windows
 
-You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. On the title screen, **up and down** change the mode and **left and right** the mountain. **C** changes the snow, **G** the weather, **B** the light and **V** the rivals.
+You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. See [windows/README.md](windows/README.md) for building, controls, settings and the NVIDIA files that switch on DLSS. ![The main menu.](docs/menu.jpg)
+
+The main menu leads to everything. On the **Ride** page, **up and down** change the mode and **left and right** the mountain. **C** changes the snow, **G** the weather, **B** the light and **V** the rivals.
 
 ## Options
 
-Press **O** on the title or pause screen, or **View** on a controller. Five pages: display, sound, ride, controls and accessibility. Every key can be changed. There are separate volumes for effects, crowd, music and the announcer, help with steering, landings and rails for anyone who wants it, camera distance and shake, HUD size, high-contrast gates and fewer flashes.
+Press **O** in the menus or on the pause screen, or **View** on a controller. Five pages: display, sound, ride, controls and accessibility. Every key can be changed. There are separate volumes for effects, crowd, music and the announcer, help with steering, landings and rails for anyone who wants it, camera distance and shake, HUD size, high-contrast gates and fewer flashes.
 
 | ![The sound page of the options.](docs/options.jpg) | ![The pause screen, with controller buttons and goals.](docs/pause.jpg) |
 | --- | --- |
@@ -285,7 +366,7 @@ An arcade cabinet of the late 1990s has got into the mountain. He names the mode
 
 ## Music
 
-Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Files in `music\menu` play on the title screen. **N** skips a song. The music thins out in big air and comes back as you land. Saved replays have no music in them.
+Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Files in `music\menu` play in the menus. **N** skips a song. The music thins out in big air and comes back as you land. Saved replays have no music in them.
 
 **The soundtrack** is 35 songs from [Pixabay](https://pixabay.com/music/), mostly punk rock. Thank you to everyone who made them:
 

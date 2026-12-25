@@ -929,7 +929,7 @@ struct Space {
     std::array<float, 32768> left{}, right{};
     unsigned pos = 0;
     One bankL, bankR, treeL, treeR, farL, farR;
-    Glide close;
+    Glide close, cave; // cave: in a tunnel of ice, where everything comes back
     const double gBank = pole(1570.), gTree = pole(2600.), gFar = pole(950.);
     static double tap(const std::array<float, 32768>& d, unsigned p, double secs) {
         return double(d[(p - unsigned(secs * kRate)) & mask]);
@@ -938,7 +938,7 @@ struct Space {
         left[pos & mask] = float(x.l);
         right[pos & mask] = float(x.r);
         const unsigned p = pos++;
-        const double near = close.tick();
+        const double near = close.tick(), in = cave.tick();
         Stereo y;
         y.l = bankL.low(tap(right, p, .00671) + .51 * tap(left, p, .01114), gBank) * .17 * near;
         y.r = bankR.low(tap(left, p, .00591) + .47 * tap(right, p, .01271), gBank) * .17 * near;
@@ -946,6 +946,10 @@ struct Space {
         y.r += treeR.low(tap(right, p, .037) + .72 * tap(left, p, .0563) + .51 * tap(right, p, .1361), gTree) * .075;
         y.l += farL.low(tap(left, p, .221) + .8 * tap(right, p, .437), gFar) * .06;
         y.r += farR.low(tap(right, p, .247) + .8 * tap(left, p, .561), gFar) * .06;
+        if (in > .001) {
+            y.l += (tap(right, p, .0213) + .8 * tap(left, p, .0437) + .62 * tap(right, p, .0791) + .45 * tap(left, p, .1307) + .3 * tap(right, p, .1933)) * .20 * in;
+            y.r += (tap(left, p, .0241) + .8 * tap(right, p, .0479) + .62 * tap(left, p, .0853) + .45 * tap(right, p, .1409) + .3 * tap(left, p, .2087)) * .20 * in;
+        }
         return y;
     }
 };
@@ -1515,6 +1519,7 @@ struct Message {
 
 struct Controls {
     std::atomic<float> loose{0.f}, ice{0.f}, speed{0.f}, turn{0.f}, brake{0.f}, height{0.f};
+    std::atomic<float> cavern{0.f}; // in a tunnel
     std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
     std::atomic<float> wet{0.f}, spin{0.f}, gust{0.f}, hush{0.f}, groomer{0.f}, groomerPan{0.f};
     std::atomic<int> knock{1}; // timber, for a caller that never says
@@ -1733,6 +1738,12 @@ class Engine {
             kit.tone(0., 1915., .1, .15, side);
             kit.tone(0., 3070., .06, .09, side);
             kit.add(false, 0., 140., 90., .003, .07, .3, 0.);
+            break;
+        case 7: // a snowman: a soft heavy thump, and the lot coming apart
+            kit.add(false, 0., 120., 48., .003, .16, .7, 0.);
+            kit.add(true, 0., 1500., 240., .006, .26, .5, side, 1.0);
+            kit.hiss(.04, 900., .12, .3, -side);
+            kit.hiss(.12, 1700., .09, .16, side);
             break;
         case 5: // washed out: the edge lets go and the rider sits down
             kit.add(true, 0., 2600., 320., .03, .17, .42, side, 1.1);
@@ -2016,6 +2027,7 @@ class Engine {
         cloth.velocity = v;
         cloth.amount.target = .02 * std::min(1.6, v * v) * (.55 + .75 * aloft);
         space.close.target = 1. - .85 * open;
+        space.cave.target = controls.cavern.load(relaxed);
 
         gust += (double(controls.gust.load(relaxed)) - gust) * lag(.35);
         hush += (double(controls.hush.load(relaxed)) - hush) * lag(.5);
@@ -2279,6 +2291,7 @@ class SnowAudio {
     }
     void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
     // Finish-line crowd: nearness 0..1 and side -1..1.
+    void cavern(float k) { engine_->controls.cavern.store(clean(k, 0.f, 1.f), std::memory_order_relaxed); }
     void crowd(float level, float pan) {
         engine_->controls.crowd.store(clean(level, 0.f, 1.f), std::memory_order_relaxed);
         engine_->controls.crowdPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);

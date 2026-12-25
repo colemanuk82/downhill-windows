@@ -926,6 +926,8 @@ struct Renderer {
             [cb commit];
             [cbs addObject:cb];
         }
+        for (int k = 0; k < n; k++) // from here on a tile says which layer it is in
+            base.tile[k].w = (float)k;
         for (id<MTLCommandBuffer> cb in cbs) {
             [cb waitUntilCompleted];
             if (cb.status == MTLCommandBufferStatusError) {

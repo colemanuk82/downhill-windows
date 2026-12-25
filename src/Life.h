@@ -101,12 +101,16 @@ struct Life {
     // ---- per frame
     std::vector<LInst> draw[LM_N];
     std::vector<uint32_t> visible; // chunks of the static mesh
+    bool bare = false;             // the start left off, for the rider and board screen
+    size_t gateChunk = ~(size_t)0; // its posts and hut
     std::vector<LifePuff> puffs;
     F4 lamp = {0, 0, 0, 0}; // the groomer's headlights on the snow: where, and which way; no length, no light
     LifeSounds sounds;
     double last = -1;
     float lastZ = -1e9f, heliT = 1e9f;
     double heliAt = -1;
+    V3 setDown{};             // on a wild mountain: where the helicopter has just left the rider, and when, or -1; -2 now
+    double setDownAt = -1;
     float heliZ = 0;
     Fall falls[5];
     double nextFall = 0;
@@ -155,7 +159,7 @@ static void clearLift(const World& W, std::vector<Tree>& trees) {
 static void planLift(World& W) {
     W.life = std::make_shared<Life>();
     Life& L = *W.life;
-    if (CO.mode == MODE_PIPE)
+    if (CO.mode == MODE_PIPE || CO.wild())
         return;
     const float za = 34, zb = Z_FINISH - 62;
     if (zb - za < 120)
@@ -798,7 +802,7 @@ static void planLife(World& W) {
         return std::fabs(x - W.xc(z)) > W.hw(z) + 1.0f && std::fabs(x - liftX(L, z)) > 4 && sceneryClear(W, x, z, pad);
     };
     auto person = [&](float x, float z, float yaw, int m) {
-        if (free(x, z, 1.1f))
+        if (!CO.wild() && free(x, z, 1.1f))
             L.people.push_back({ground(x, z) - UP * .05f, yaw, R(), m});
     };
     // ---- watchers behind the nets, and someone from the patrol
@@ -837,8 +841,21 @@ static void planLife(World& W) {
             }
         }
     }
+    for (auto& g : CO.groups) { // people of a village, or round a trap: standing where there is room, turned to the run
+        int left = std::min(g.n, 90);
+        for (int t = 0; t < g.n * 14 && left > 0; t++) {
+            const float a = R() * 6.283f, q = 3 + 26 * std::sqrt(R()), x = g.x + q * std::cos(a), z = g.z + q * std::sin(a);
+            float d, half;
+            const int run = W.open.run(x, z, d, half);
+            if (run >= 0 && std::fabs(d) > half + 9)
+                continue;
+            const size_t had = L.people.size();
+            person(x, z, run < 0 ? R.r(0, 6.283f) : std::atan2(d > 0 ? -1.f : 1.f, R.r(-.8f, .3f)), fanPick(R()));
+            left -= L.people.size() > had;
+        }
+    }
     // ---- leisurely skiers well outside the run, wherever there is a clear strip
-    if (!pipe)
+    if (!pipe && !CO.wild())
         for (float z = 70; z < zf - 90 && L.skiers.size() < 6; z += R.r(45, 90)) {
             if (!L.skiers.empty() && z < L.skiers.back().z1 + 40)
                 continue;
@@ -888,7 +905,7 @@ static void planLife(World& W) {
         L.flocks.push_back({v3(x, W.H(W.xc(z), z) + R.r(17, 34), z), R.r(14, 30), R.r(.24f, .42f) * (R() < .5f ? -1 : 1), R(), 5 + (int)(R() * 4.9f)});
     }
     // ---- a groomer: working, or parked with its beacon turning
-    for (int g = 0; g < (zf > 1600 ? 2 : 1); g++) {
+    for (int g = 0; g < (CO.wild() ? 0 : zf > 1600 ? 2 : 1); g++) {
         const float want = pipe ? zf * .3f : zf * (g ? .66f : .2f);
         for (int t = 0; t < 70; t++) {
             const float side = (t & 1 ? -1.f : 1.f), z = want + (t / 2) * 9.f;
@@ -917,7 +934,7 @@ static void planLife(World& W) {
         }
     }
     // ---- snow guns on the gentle and the park courses
-    if (CO.level == "Easy" || CO.mode == MODE_PARK)
+    if ((CO.level == "Easy" && !CO.open) || CO.mode == MODE_PARK)
         for (float z = 110; z < zf - 120 && L.guns.size() < 8; z += R.r(70, 130)) {
             const float side = L.liftSide > 0 ? -1.f : 1.f, x = W.xc(z) + side * (W.hw(z) + 3.6f);
             if (free(x, z, 1.0f))
@@ -953,6 +970,7 @@ static void planLife(World& W) {
         L.people.push_back(p);
     }
     staticMesh(L);
+    roofCaves(W, L);
     stageBuild(W, L);
     dressCourse(W, L);
     stageMeshes(L);
@@ -1026,14 +1044,14 @@ template <class Put> void Life::stage(const World& W, V3 player, float speed, do
     wandOpen = waiting ? 0 : mn(1.f, wandOpen + dt * 7);
     const bool green = !waiting && now - goAt < 6;
     const int reds = !waiting ? 0 : countdown < 0 ? 3 : std::max(0, std::min(3, 4 - (int)std::ceil(countdown)));
-    for (V3 post : lampAt)
+    for (V3 post : bare ? std::vector<V3>() : lampAt)
         for (int i = 0; i < 3; i++) {
             const LifePose c{post + v3(0, -.26f * i, -.12f), 0, 0, 0, 0, 0, 0};
             put(green ? (int)LM_LAMPGREEN : i < reds ? (int)LM_LAMPRED : (int)LM_LAMPOFF, c, c, 0, 1, .3f, 200);
         }
     const bool six = countdown >= 0;
     const float gap = mn(1.9f, (2 * W.hw(1.5f) - 1.4f) / 5);
-    for (int i = six ? 0 : 3; i < (six ? 6 : 4); i++) { // lanes as Field lays them out
+    for (int i = six ? 0 : 3; !bare && i < (six ? 6 : 4); i++) { // lanes as Field lays them out
         const float x = (six ? W.xc(1.5f) + (i - 2.5f) * gap : W.xc(1.5f)) - .55f, z = 2.35f;
         const LifePose c{v3(x, W.H(x + .55f, z) + .42f, z), -1.45f * wandOpen, 0, 0, 0, 0, 0};
         put(LM_WAND, c, c, 0, 1, 1.2f, 90);
@@ -1112,7 +1130,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
     };
     auto h01 = [](uint a) { return u01(hashu(a)); };
     for (size_t i = 0; i < chunks.size(); i++)
-        if (away(chunks[i].c) < 1100 + chunks[i].r && seen(chunks[i].c, chunks[i].r))
+        if (!(bare && i == gateChunk) && away(chunks[i].c) < 1100 + chunks[i].r && seen(chunks[i].c, chunks[i].r))
             visible.push_back((uint32_t)i);
 
     // ---- chairs
@@ -1362,6 +1380,28 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
         put(LM_BALLOON, c, pose(tw), .77f, 1.3f, 16, 1400);
         seenAt.balloon = c.p;
     }
+    if (setDownAt != -1) { // it lifts off him and swings away down the valley
+        if (setDownAt == -2)
+            setDownAt = now;
+        const float u = (float)(now - setDownAt);
+        if (u >= 0 && u < 11) {
+            auto pose = [&](float q, float time) {
+                const float k = mx(0, q - 1.1f), go = k * k;
+                const V3 p = setDown + v3(3.5f + 1.5f * go, 6.5f + 1.2f * q + .55f * go, 4 + 2.6f * go);
+                return LifePose{p, .5f - .25f * sat(k / 3), -.16f * sat(k / 1.5f), -.10f * sat(k / 2), std::fmod(time * 31, 2 * PI), 0, 0};
+            };
+            const LifePose c = pose(u, t);
+            put(LM_HELI, c, pose(mx(0, u - (float)(now - was)), tw), .4f, 1, 9, 900);
+            seenAt.heli = c.p;
+            hear(sounds.heli, c.p);
+            if (u < 4) // the snow its rotor throws about
+                for (int k = 0; k < 14; k++) {
+                    const float age = std::fmod(t * 1.3f + k / 14.f, 1.f), a = k * 2.4f;
+                    const V3 q = setDown + v3(3 + std::cos(a) * (2 + 7 * age), 0, 3 + std::sin(a) * (2 + 7 * age));
+                    puff(v3(q.x, W.H(q.x, q.z) + .3f + .8f * age, q.z), .5f + 1.4f * age, .45f * (1 - age) * (1 - u / 4), k * 1.3f, 60);
+                }
+        }
+    }
     { // the rescue helicopter: across the valley every minute and a half or so
         const double period = 95, k = std::floor((now + 70) / period);
         if (k != heliAt)
@@ -1405,7 +1445,7 @@ template <class Seen> void Life::update(const World& W, V3 eye, V3 right, V3 pla
                  .30f * gust * (1 - age) * ss(0, .15f, age), k + i * .7f, 150);
         }
     }
-    if (windy > 0) // snow snaking along the ground
+    if (windy > 0 && W.inCave(eye) < .3f) // snow snaking along the ground
         for (int k = 0; k < 44; k++) {
             const float cell = 46, s = h01(k * 29u + 11u), q = h01(k * 53u + 7u), v = 4 + 4 * s;
             float x = s * cell + t * v, z = q * cell + t * v * .3f;

@@ -104,10 +104,13 @@ struct Governor {
     }
 };
 
+static int sunTiles = 0, sunRushed = 0; // of an open mountain's sun map: how many were drawn, and how many all in one frame
 struct Renderer {
     MTLCommandQueue queue;
     std::string err;
     static const int UIMAX = 4096;
+    float shut = 0; // 0..1: in a tunnel, where no snow falls and the eye opens to the dark
+    float bank = 0; // 0..1: how deep in a bank of cloud he is
     float gain = 1, vignette = 1, shutter = 1; // the player's brightness, corners and motion blur, as designed at 1
     bool contrast = false, calm = false;       // yellow and black gates; no gate flash
     World* W = nullptr;
@@ -149,7 +152,7 @@ struct Renderer {
     }; // the last bucket holds portraits, which have no mesh
     static const int COLS = 2048, ROWS = 720, SECT = 32, RINGN = 3, MAXSPLAT = 170000, MAXGRAIN = 28000, FLAKES = 1500;
     struct Slot {
-        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff, life;
+        MTLBuffer patch, inst, prim, was, em, cum, ui, tiles, puff, life, cast;
     } slot[RINGN];
     // Life.h keeps its meshes and instances apart from the timber's: one buffer of each, and a range per shape
     static const int MAXLIFE = 1024;
@@ -250,6 +253,179 @@ struct Renderer {
     static TInst tInst(const Tree& t, float fade) {
         uint h = hashu((uint)(int)(t.x * 131) ^ hashu((uint)(int)(t.z * 57)));
         return {{t.x, t.y, t.z, t.s}, tInstRot(t), {u01(h), fade, t.H, (float)t.var}};
+    }
+
+    // ------------------------------------------------ the sun map of an open mountain
+    // Everywhere else the whole run is baked once. Here the run is as wide as it is long, so a few tiles take turns: those the
+    // rider is on and coming to are kept, each centred on where he is likely to cross it, and the next is drawn into a spare
+    // layer a few hundred trees at a time, then put into use all at once.
+    static const int LAYERS = 5, CASTS = 6000, CAST_STEP = 220, STRIPS = 10;
+    static constexpr float SUN_STRIDE = 230, SUN_EXT = 300;
+    struct { // what the last frame cost the processor, ms, and what it did to the sun map: for --hidden
+        float sun = 0, cull = 0, all = 0;
+        int strips = 0, casts = 0;
+    } cost;
+    struct SunLayer {
+        int tile = 1 << 30; // which stretch along the sun map's first axis; this one is none
+        F4 at{};
+        bool ready = false;
+    } layer[LAYERS];
+    struct {
+        int layer = -1;
+        size_t done = 0; // of the casters
+        int ground = 0; // strips of it down so far, then whatever was built on it
+        std::vector<std::pair<int, TInst>> casts; // mesh, and where
+    } sunJob;
+    float sunA = 0, sunB = 0, sunDrift = 0; // where he was a little while ago, and how he is moving across for each metre along
+    F4 sunTile(float a, float b, V3 near) const { // the point of the mountain that the middle of a tile falls on
+        const V3 A = {base.shA.x, base.shA.y, base.shA.z}, B = {base.shB.x, base.shB.y, base.shB.z};
+        const V3 q = near + A * (a - dot(near, A)) + B * (b - dot(near, B));
+        float best = 0, least = 1e9f;
+        for (float t = -500; t <= 500; t += 8) {
+            const V3 p = q + sun * t;
+            const float e = std::fabs(p.y - W->H(p.x, p.z) - 5) + .02f * std::fabs(t);
+            if (e < least)
+                least = e, best = t;
+        }
+        return {a, b, dot(q + sun * best, sun), -9999};
+    }
+    void sunFollow(MTLCommandBuffer& cb, Slot& S, FrameU& F, V3 rider, bool cut) {
+        const V3 A = {base.shA.x, base.shA.y, base.shA.z}, B = {base.shB.x, base.shB.y, base.shB.z};
+        const float a = dot(rider, A), b = dot(rider, B);
+        const int mine = (int)std::floor((a - base.shA.w) / SUN_STRIDE);
+        const float into = (a - base.shA.w) / SUN_STRIDE - (float)mine;
+        // his way across the hill over the last few seconds, not over the last turn: or every carve would move the tiles ahead
+        if (cut || std::fabs(b - sunB) > 60 || a < sunA - 5)
+            sunA = a, sunB = b, sunDrift = 0;
+        else if (a > sunA + 45) {
+            sunDrift = lrp(sunDrift, mx(-.6f, mn(.6f, (b - sunB) / (a - sunA))), .5f);
+            sunA = a, sunB = b;
+        }
+        static const int WANT[4] = {0, 1, 2, -1};
+        auto across = [&](int k) { return b + (k > 0 ? mx(-90.f, mn(90.f, .7f * sunDrift * SUN_STRIDE * ((float)k + .5f - into))) : 0.f); };
+        auto held = [&](int tile) {
+            for (int i = 0; i < LAYERS; i++)
+                if (layer[i].ready && layer[i].tile == tile)
+                    return i;
+            return -1;
+        };
+        size_t room = CASTS, at = 0;
+        for (int turn = 0; turn < 3; turn++) {
+            if (sunJob.layer < 0) { // what is missing, or has been left to one side, soonest needed first
+                int k = 0;
+                for (; k < 4; k++) {
+                    const int i = held(mine + WANT[k]);
+                    if (i < 0 || std::fabs(layer[i].at.y - across(WANT[k])) > (WANT[k] == 0 ? 75.f : WANT[k] < 0 ? 1e9f : 85.f + 25 * (float)WANT[k]))
+                        break;
+                }
+                if (k == 4)
+                    break;
+                int spare = -1, worst = -1;
+                for (int i = 0; i < LAYERS; i++) {
+                    const int d = layer[i].tile - mine, need = !layer[i].ready ? 100 : d < -1 || d > 2 ? 50 : held(layer[i].tile) != i ? 40 : 0;
+                    if (need > worst)
+                        worst = need, spare = i;
+                }
+                if (worst <= 0)
+                    break;
+                sunJob.layer = spare;
+                sunJob.done = 0;
+                sunJob.ground = 0;
+                sunJob.casts.clear();
+                SunLayer& L = layer[spare];
+                L.ready = false;
+                L.tile = mine + WANT[k];
+                L.at = sunTile(base.shA.w + ((float)L.tile + .5f) * SUN_STRIDE, across(WANT[k]), rider);
+                const float half = SUN_EXT * .5f + 16;
+                auto add = [&](const Tree& t, int m) {
+                    const V3 p = {t.x, t.y, t.z};
+                    if (std::fabs(dot(p, A) - L.at.x) < half && std::fabs(dot(p, B) - L.at.y) < half)
+                        sunJob.casts.push_back({m, tInst(t, 1)});
+                };
+                for (auto& t : W->nearT)
+                    add(t, L1 + t.var);
+                for (auto& t : W->rocks)
+                    add(t, R1 + t.var);
+                std::stable_sort(sunJob.casts.begin(), sunJob.casts.end(), [](const auto& p, const auto& q) { return p.first < q.first; });
+            }
+            SunLayer& L = layer[sunJob.layer];
+            const bool now = held(mine) < 0; // nothing to stand on: all of it, this once
+            // a little each frame: a strip of the ground, or what was built, or some of the trees
+            const size_t n = !now && sunJob.ground <= STRIPS ? 0 : std::min({sunJob.casts.size() - sunJob.done, now ? room : (size_t)CAST_STEP, room});
+            MTLRenderPassDescriptor rp;
+            rp.depth.texture = tSM;
+            rp.depth.slice = sunJob.layer;
+            rp.depth.loadAction = sunJob.ground ? MTLLoadActionLoad : MTLLoadActionClear;
+            rp.depth.clear[0] = 1;
+            MTLRenderCommandEncoder e = cb.renderCommandEncoder(rp);
+            e.setDepthStencilState(dShadow);
+            e.setDepthBias(3, 1.5f, .01f);
+            e.setVertexBytes(&base, sizeof base, 0);
+            e.setVertexBytes(&W->G, sizeof W->G, 1);
+            e.setVertexBytes(&L.at, sizeof L.at, 3);
+            e.setVertexTexture(tC, 0);
+            e.setVertexTexture(tW, 1);
+            e.setFragmentTexture(tBG, 0);
+            const int until = now ? STRIPS + 1 : std::min(STRIPS + 1, sunJob.ground + 1);
+            if (sunJob.ground < STRIPS && until > sunJob.ground) {
+                const int r0 = 340 * sunJob.ground / STRIPS, r1 = 340 * std::min(until, STRIPS) / STRIPS;
+                e.setRenderPipelineState(pTerSh);
+                e.drawPrimitives(MTLPrimitiveTypeTriangle, (size_t)r0 * 510 * 6, (size_t)(r1 - r0) * 510 * 6);
+                cost.strips += until - sunJob.ground;
+            }
+            if (until == STRIPS + 1 && sunJob.ground <= STRIPS) { // tunnels, bridges, signs: those that stand on this tile
+                const TInst whole = {{0, 0, 0, 1}, {1, 0, 0, 0}, {0, 1, 0, -1}};
+                const MR& q = lifeMr[LM_STATIC];
+                e.setRenderPipelineState(pTreeSh);
+                e.setVertexBuffer(bLV, 0, 1);
+                e.setVertexBytes(&whole, sizeof whole, 2);
+                for (const LifeChunk& k : W->life->chunks)
+                    if (std::fabs(dot(k.c, A) - L.at.x) < SUN_EXT * .5f + k.r && std::fabs(dot(k.c, B) - L.at.y) < SUN_EXT * .5f + k.r)
+                        e.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, k.count, MTLIndexTypeUInt32, bLI, (q.i + k.first) * 4, 1, (int)q.v, 0);
+            }
+            const bool begun = sunJob.ground <= STRIPS;
+            sunJob.ground = std::max(sunJob.ground, until);
+            if (n) {
+                e.setRenderPipelineState(pTreeSh);
+                e.setVertexBuffer(bMV, 0, 1);
+                e.setVertexBuffer(S.cast, 0, 2);
+                TInst* to = (TInst*)S.cast.contents + at;
+                for (size_t i = 0; i < n; i++)
+                    to[i] = sunJob.casts[sunJob.done + i].second;
+                for (size_t i = 0; i < n;) {
+                    size_t j = i;
+                    const int m = sunJob.casts[sunJob.done + i].first;
+                    while (j < n && sunJob.casts[sunJob.done + j].first == m)
+                        j++;
+                    e.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, mr[(size_t)m].n, MTLIndexTypeUInt32, bMI, mr[(size_t)m].i * 4, j - i, (int)mr[(size_t)m].v, at + i);
+                    i = j;
+                }
+            }
+            e.endEncoding();
+            at += n;
+            room -= n;
+            sunJob.done += n;
+            cost.casts += (int)n;
+            if (sunJob.ground > STRIPS && (!begun || now) && sunJob.done >= sunJob.casts.size()) {
+                for (int i = 0; i < LAYERS; i++) // the one it replaces
+                    if (i != sunJob.layer && layer[i].tile == L.tile)
+                        layer[i].ready = false, layer[i].tile = 1 << 30;
+                L.ready = true;
+                sunJob.layer = -1;
+                sunTiles++;
+                sunRushed += now;
+            }
+            if (!now)
+                break;
+        }
+        F.shA.w = base.shA.w + (float)(mine - 1) * SUN_STRIDE;
+        F.shB.w = 4;
+        for (int k = 0; k < 4; k++) {
+            const int i = held(mine - 1 + k);
+            F.tile[k] = i < 0 ? F4{-1e6f, 0, 0, 0} : layer[i].at;
+            if (i >= 0)
+                F.tile[k].w = (float)i;
+        }
     }
 
     // ------------------------------------------------ launch
@@ -397,7 +573,8 @@ struct Renderer {
         std::vector<__fp16> pack((size_t)g.cnx * g.cnz * 4);
         par(g.cnz, [&, this](int j) {
             for (int i = 0; i < g.cnx; i++) {
-                const float x = g.cx0 + i * g.ccell, z = g.cz0 + j * g.ccell, dx = x - W->xc(z);
+                float half;
+                const float x = g.cx0 + i * g.ccell, z = g.cz0 + j * g.ccell, dx = W->across(x, z, half);
                 const F4 snow = W->snowAt(x, z);
                 __fp16* o = &pack[((size_t)j * g.cnx + i) * 4];
                 o[0] = snow.x;
@@ -423,20 +600,31 @@ struct Renderer {
                 float x = g.cx0 + i * g.ccell, z = g.cz0 + j * g.ccell, gx, gz;
                 W->grad(x, z, .25f, gx, gz);
                 size_t k = (size_t)j * g.cnx + i;
-                float dx = x - W->xc(z);
-                float rock = ss(1.0f, 1.5f, std::sqrt(gx * gx + gz * gz)) * ss(2, 8, std::fabs(dx) - W->hw(z));
+                float half;
+                const float dx = W->across(x, z, half);
+                float rock = ss(1.0f, 1.5f, std::sqrt(gx * gx + gz * gz)) * ss(2, 8, std::fabs(dx) - half);
                 cn[k * 4] = gx;
                 cn[k * 4 + 1] = gz;
-                cn[k * 4 + 2] = mx(.35f, W->AO[k]);
+                cn[k * 4 + 2] = W->AO[k] < 0 ? -W->AO[k] : mx(.35f, W->AO[k]); // under nought: inside a tunnel
+                if (!CO.gorges.empty() && W->gorgeAt(x, z, 4) >= 0) // its walls are rock, run or no run
+                    rock = ss(.95f, 1.35f, std::sqrt(gx * gx + gz * gz));
+                if (W->AO[k] < 0) // ice, not rock
+                    rock = 0;
                 // below a fifth of dye, and no rock: the lee of a bump
                 cn[k * 4 + 3] = W->DYE[k] > 0 || rock > 0 ? W->DYE[k] - rock : .2f * W->LEE[k];
             }
         });
         tCN = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
         put(tCN, cn.data(), (size_t)G.cnx * 8);
+        if (CO.open) // a wide mountain's sheets are big, and these have done their work
+            for (auto* v : {&W->AO, &W->DYE, &W->LEE})
+                std::vector<float>().swap(*v);
         tPack = tex2(MTLPixelFormatRGBA16Float, G.cnx, G.cnz, true, R);
-        tWear = tex2(MTLPixelFormatRGBA8Unorm, G.cnx, G.cnz, true, R);
-        {
+        tWear = CO.open ? tex2(MTLPixelFormatRGBA8Unorm, 4, 4, true, R) : tex2(MTLPixelFormatRGBA8Unorm, G.cnx, G.cnz, true, R);
+        if (CO.open) { // nobody has worn a line here
+            const std::vector<uint8_t> none(4 * 4 * 4, 0);
+            put(tWear, none.data(), 16);
+        } else {
             std::vector<uint8_t> wear((size_t)G.cnx * G.cnz * 4);
             par(G.cnz, [&, this](int j) {
                 for (int i = 0; i < W->G.cnx; i++) {
@@ -505,6 +693,7 @@ struct Renderer {
             memcpy(&ai[mr[k].i], M[k].i.data(), M[k].i.size() * 4);
         }
         bMV = buf(av.data(), nv * sizeof(MV));
+        thingsSeen = 0;
         bMI = buf(ai.data(), ni * 4);
         {
             std::vector<MV> lv;
@@ -568,6 +757,7 @@ struct Renderer {
             s.was = buf(nullptr, (1 + MAXGUEST) * 128 * sizeof(Prim));
             s.puff = buf(nullptr, MAXPUFF * sizeof(PuffI));
             s.life = buf(nullptr, MAXLIFE * sizeof(LInst));
+            s.cast = CO.open ? buf(nullptr, CASTS * sizeof(TInst)) : MTLBuffer();
             s.em = buf(nullptr, 400 * sizeof(EmState));
             s.cum = buf(nullptr, 400 * 4);
             s.ui = buf(nullptr, UIMAX * sizeof(UIQ));
@@ -618,6 +808,17 @@ struct Renderer {
                 lo = mn(lo, a);
                 hi = mx(hi, a);
             }
+        if (CO.open) {
+            base.sun = f4(sun, 0);
+            base.sunF = f4(sunF, 0);
+            base.shA = f4(A, 0); // the tiles are counted from the start, either way
+            base.shB = f4(B, (float)LAYERS);
+            base.shP = {SUN_STRIDE, SUN_EXT, 700, SUN_EXT / 4096};
+            for (auto& q : layer)
+                q = SunLayer();
+            sunJob.layer = -1;
+            return;
+        }
         const float ext = 160;
         // each tile is another 4096 depth map, so a long run takes them wider rather than more of them
         int n = std::min(CO.longRun() ? 16 : MAXTILE, (int)std::ceil((hi - lo) / 152));
@@ -681,7 +882,12 @@ struct Renderer {
                 r.endEncoding();
             }
         const World* w = W;
-        const std::vector<Tree>& ft = w->farT;
+        std::vector<Tree> all; // on an open mountain, of every tree: the sun map only reaches so far
+        if (CO.open) {
+            all = w->nearT;
+            all.insert(all.end(), w->farT.begin(), w->farT.end());
+        }
+        const std::vector<Tree>& ft = CO.open ? all : w->farT;
         std::vector<F4> sh(ft.size() + 1, F4{-9999, -9999, 1, 1});
         F4* sp = sh.data();
         const float hh = std::hypot(sun.x, sun.z), hx = -sun.x / hh, hz = -sun.z / hh, te = sun.y / hh;
@@ -788,7 +994,7 @@ struct Renderer {
         }
         V3 A = {base.shA.x, base.shA.y, base.shA.z}, B = {base.shB.x, base.shB.y, base.shB.z};
         float half = base.shP.y * .5f + 16;
-        for (int k = 0; k < n; k++) {
+        for (int k = 0; k < (CO.open ? 0 : n); k++) {
             std::vector<TInst> in[NMESH];
             F4 tl = base.tile[k];
             auto add = [&](const Tree& t, int m) {
@@ -847,6 +1053,21 @@ struct Renderer {
             cb.commit();
             cbs.push_back(cb);
         }
+        if (CO.open) { // all lit, until the rider is known
+            for (int k = 0; k < n; k++) {
+                MTLRenderPassDescriptor rp;
+                rp.depth.texture = tSM;
+                rp.depth.slice = k;
+                rp.depth.loadAction = MTLLoadActionClear;
+                rp.depth.clear[0] = 1;
+                MTLCommandBuffer cb = queue.commandBuffer();
+                cb.renderCommandEncoder(rp).endEncoding();
+                cb.commit();
+                cbs.push_back(cb);
+            }
+        } else
+            for (int k = 0; k < n; k++) // from here on a tile says which layer it is in
+                base.tile[k].w = (float)k;
         for (auto& cb : cbs) {
             cb.waitUntilCompleted();
             if (cb.failed()) {
@@ -1034,6 +1255,8 @@ struct Renderer {
         Suit suit;
         bool ghost = false;
         int who = 0; // the same rider from frame to frame
+        int board = 0;  // their board's graphic (Kit.h), 0 the plain one
+        float size = 1; // and how tall they are drawn
     };
     struct PuffI {
         float x, y, z, r, a, spin, x0, x1;
@@ -1042,13 +1265,20 @@ struct Renderer {
     static const int MAXPUFF = 760; // the rivals' snow first, then whatever Life.h is stirring
     std::vector<Guest> guests;
     Suit suit{}; // the player's jacket, set by the game and kept; all zero is the orange it was made in
+    bool deck = false; // show the board by itself, large
+    int board = 0; // the player's board graphic and height, likewise
+    float size = 1;
     std::vector<Puff> puffs;
+    uint32_t thingsSeen = 0, thingsNext = 0; // World::thingsSerial as last written to the card
+    MTLBuffer thingsStage[4];                // more than can be in flight, so none is written while it is read
     std::vector<Prim> guestPrims[MAXGUEST];
     struct Drawn { // a guest on his way to the screen
         F4 q, bb0, bb1, own;
         Suit suit;
+        int board;
         int nPrim;
         size_t prim, tiles;
+        float glow;
     };
     static bool rect(V3 lo, V3 hi, const Cam& cam, float asp, F4& q) { // the part of the screen a box covers, in clip units
         q = {1, 1, -1, -1};
@@ -1083,6 +1313,7 @@ struct Renderer {
         const Geo G = W->G;
         FrameU F = base;
         F.suit[0] = suit.jacket, F.suit[1] = suit.pants, F.suit[2] = suit.helmet;
+        F.suit[1].w = (float)board; // which graphic is on the deck and the base
         float asp = (float)T.H / T.W;
         V3 cp = cam.p;
         float dtc = (float)mx(1e-3f, (float)(wall - lastT));
@@ -1123,6 +1354,11 @@ struct Renderer {
             F.jit = {2 * jx / T.W, -2 * jy / T.H, 5.588238f * (frameNo & 63), CO.fog};
         }
         sunlit(b.p, s.trailReset);
+        const double c0_ = nowS();
+        cost = {};
+        if (CO.open)
+            sunFollow(cb, S, F, b.p, cut || s.trailReset);
+        cost.sun = (float)((nowS() - c0_) * 1000);
         const SkyNow sk = skyAt(b.p.z);
         F.rider = f4(b.p, lrp(lit, .6f, .8f * sk.cloud));
         {
@@ -1132,8 +1368,12 @@ struct Renderer {
             carry(drifted.x, gale.x, 4032);
             carry(drifted.y, gale.y, 96);
             carry(drifted.z, gale.z, 192);
-            const float haze = sk.fall / (lrp(200.f, 115.f, sk.storm) * (1 + .12f * sk.storm * (1 - gust)));
-            F.wx = {sk.cloud, sk.fall, sk.storm, haze};
+            float haze = sk.fall / (lrp(200.f, 115.f, sk.storm) * (1 + .12f * sk.storm * (1 - gust)));
+            haze += bank * bank * bank * .5f; // in the cloud between two stages of a long descent: at 1 there is nothing to be seen
+            const float in = W->caves.empty() ? 0.f : W->inCave(cp);
+            shut = cut ? in : shut + (in - shut) * (1 - std::exp(-3 * step));
+            haze *= 1 - in;
+            F.wx = {mx(sk.cloud, sat(2.5f * bank)), mx(sk.fall * (1 - in), sat(1.6f * bank - .4f)), sk.storm * (1 - in), haze};
             F.wind = f4(drifted, gust);
             F.gale = f4(gale, step);
             float landing = 0; // how much of the last half second's spray is from a landing or a fall
@@ -1146,8 +1386,14 @@ struct Renderer {
             W->grad(b.p.x, b.p.z, 2.5f, gx, gz);
             F.slope = {gx, gz, 0, 0};
         }
+        F.slope.z = b.glow; // the Aurora about him
         Rig rig;
-        buildRider(b, (float)std::fmod(wall, 4096), rig);
+        if (deck)
+            buildDeck(b, rig);
+        else {
+            buildRider(b, (float)std::fmod(wall, 4096), rig);
+            sizeRig(rig, b, size);
+        }
         F.nPrim = (int)std::min<size_t>(rig.P.size(), 32 * RIDER_WORDS);
         memcpy(S.prim.contents, rig.P.data(), (size_t)F.nPrim * sizeof(Prim));
         if (temporal) {
@@ -1200,6 +1446,7 @@ struct Renderer {
                 }
                 Rig h;
                 buildRider(g.body, (float)std::fmod(wall, 4096) + 7.3f * g.who, h);
+                sizeRig(h, g.body, g.size);
                 const size_t n = std::min<size_t>(h.P.size(), 32 * RIDER_WORDS);
                 Drawn d;
                 d.prim = (size_t)(1 + g.who) * 128;
@@ -1227,6 +1474,8 @@ struct Renderer {
                 d.bb0 = f4(a, 0);
                 d.bb1 = f4(z, 0);
                 d.suit = g.suit;
+                d.glow = g.ghost ? 0.f : g.body.glow;
+                d.board = g.board;
                 d.own = {(float)(x0 * RIDER_TILE), (float)(y0 * RIDER_TILE), (float)((x1 - x0 + 1) * RIDER_TILE), veil ? 2.f : 1.f};
                 drawn.push_back(d);
             }
@@ -1311,6 +1560,16 @@ struct Renderer {
         pg.grid = F.grid;
         F.mood = {HOURS[CO.light].window, (float)SNOWDAY, (float)cast, contrast ? 1.f : 0.f};
         F.lamp = life.lamp;
+        if (W->thingsSerial != thingsSeen) { // snowmen, letters and the rest (Goals.h)
+            uint32_t from = W->thingsFrom, to = std::min<uint32_t>(W->thingsTo, (uint32_t)W->things.size());
+            if (!thingsSeen) // new buffers: all of it
+                from = 0, to = (uint32_t)W->things.size();
+            if (from < to)
+                patchStatic(bMV, (mr[PROPS].v + W->thingsAt + from) * sizeof(MV), &W->things[from], (to - from) * sizeof(MV),
+                            thingsStage[thingsNext++ % 4]);
+            W->thingsFrom = ~0u, W->thingsTo = 0;
+            thingsSeen = W->thingsSerial;
+        }
         { // the flags on the ground nearest the lens
             const auto& down = W->down;
             std::vector<std::pair<float, int>> near;
@@ -1385,6 +1644,7 @@ struct Renderer {
         }
 
         // timber: distance picks the model, a dithered band hides the change
+        const double c1_ = nowS();
         for (auto& v : bucket)
             v.clear();
         const float D[2] = {17 * ql.lod, 42 * ql.lod}, tH = cam.tanH, tV = cam.tanH * asp, kH = std::sqrt(1 + tH * tH),
@@ -1445,6 +1705,7 @@ struct Renderer {
             lastTris += (int)(m == IMP ? k * 2 : k * mr[m].n / 3);
         }
 
+        cost.cull = (float)((nowS() - c1_) * 1000);
         size_t lifeOff[LM_N] = {}, lifeN = 0;
         for (int m = 0; m < LM_N; m++) {
             const size_t k = std::min(life.draw[m].size(), (size_t)MAXLIFE - lifeN);
@@ -1637,8 +1898,10 @@ struct Renderer {
             Q.bb0 = d.bb0;
             Q.bb1 = d.bb1;
             Q.own = d.own;
+            Q.slope.z = d.glow;
             Q.suit[0] = d.suit.jacket;
             Q.suit[1] = d.suit.pants;
+            Q.suit[1].w = (float)d.board;
             Q.suit[2] = d.suit.helmet;
             r.setFragmentBytes(&Q, sizeof Q, 0);
             r.setVertexBytes(&d.q, sizeof d.q, 1);
@@ -1732,7 +1995,8 @@ struct Renderer {
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, nPuff);
         }
         r.setRenderPipelineState(PL.flake);
-        r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, 2 * (SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES));
+        if (shut < .5f)
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, 2 * (SNOWDAY == SNOW_POWDER ? 4 * FLAKES : SNOWDAY == SNOW_SLUSH ? 0 : FLAKES));
         if (F.wx.y > 0) {
             r.setRenderPipelineState(PL.fall);
             r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4, (int)(lrp(7000.f, 12000.f, F.wx.z) * (ql.lite ? .6f : 1.f)));
@@ -1794,7 +2058,7 @@ struct Renderer {
             sy = dot(sun, cam.u) / sz / (cam.tanH * asp);
             sv = 1 - ss(1.0f, 1.7f, mx(std::fabs(sx), std::fabs(sy)));
         }
-        U.a = {.41f * gain * (1 + .05f * F.wx.x), (float)(frameNo & 1023), .14f * vignette, 1.13f};
+        U.a = {.41f * gain * (1 + 1.1f * shut) * (1 + .05f * F.wx.x), (float)(frameNo & 1023), .14f * vignette, 1.13f};
         U.b = {sx, sy, sv * (1 - F.wx.x), fade};
         Hour hr = HOURS[CO.light];
         { // under cloud the low sun has less of its colour to give

@@ -1,0 +1,59 @@
+# The Long Fall: written by make_open.py, do not edit by hand
+id longfall
+name The Long Fall
+place Chugach, Alaska
+level Expert
+mode race
+open 1
+side 900
+finish 6600
+edition 0
+sun 14 -35.0
+sunfar 17 -30.0
+light golden
+river -1709
+treeline -2354
+fog -709
+stage 1 of 3|The Crown
+next longfall2
+whole 3.279 3.296 1.672 1.621
+gate 40.0 -5.23
+gate 6586.0 0.00
+kick 620.0 -94.74 1.9 13 3.4
+kick 1180.0 -29.72 1.9 13 3.4
+kick 1520.0 -115.65 1.9 13 3.4
+kick 2120.0 12.58 1.9 13 3.4
+kick 1500.0 600.42 1.9 13 3.4
+kick 1350.0 -694.65 1.9 13 3.4
+kick 3020.0 28.26 1.9 13 3.4
+kick 3700.0 -51.87 1.9 13 3.4
+kick 3350.0 667.94 1.9 13 3.4
+kick 3300.0 -750.00 1.9 13 3.4
+kick 4180.0 -19.58 1.9 13 3.4
+kick 4920.0 11.89 1.9 13 3.4
+kick 5500.0 -98.51 1.9 13 3.4
+kick 4650.0 580.00 1.9 13 3.4
+drop_at Crown Point|26|0|0
+drop_at Eagle Step|34|-690|8
+drop_at The Pulpit|30|-410|4
+drop_at Cold Saddle|32|250|-3
+drop_at The Horn|30|480|-5
+drop_at Raven Gate|36|710|-8
+feature The Organ Pipes|520|-190|110
+feature Widow's Slot|420|-40|60
+feature The Cauldron|750|130|120
+feature The Crystal Chute|2000|-630|90
+feature The Hanging Bowl|1800|690|150
+feature Gutter Snake|2300|100|80
+feature The Long Wall|3450|0|110
+feature The Spine Field|900|450|130
+secret 520 -820
+secret 1150 820
+secret 3520 -560
+secret 4700 -690
+secret 2420 600
+cave 4500 70.0 4545 70.0 14 9 The Snow Arch
+cp 4520 70.0
+credit Mountain shape: Copernicus GLO-30. Every run, cliff and tree is invented.
+credit produced using Copernicus WorldDEM-30 (c) DLR e.V. 2010-2014 and (c) Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved
+credit The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30

@@ -75,6 +75,9 @@ LINES = {
     "mountain_cedarladder": ["Cedar Ladder!"],
     "mountain_chamoisstair": [("Chamois Stair!", "Shamwah Stair!")],
     "mountain_skyhook": [("Skyhook!", "Sky hook!")],
+    # ---- the special meter full, and a special landed
+    "aurora": ["Aurora!", "Light it up!"],
+    "special": ["Signature move!", "Outrageous!"],
     # ---- the start
     "three": ["Three!"],
     "two": ["Two!"],
@@ -140,6 +143,16 @@ LINES = {
     "unlucky": ["Better luck next time!", "Have another go!", "So close, maybe!"],
     "goal": ["Goal!", "Job done!"],
     "snowman": [("Snowman!", "Snow man!")],
+    # ---- the career: the rival's name as the screen opens, and what a season brings
+    "career": ["Career!"],
+    "rival_2": [("Bastien!", "Bass-tee-en!")],
+    "rival_1": [("Yuna!", "Yoo-nah!")],
+    "rival_3": ["Dax!"],
+    "rival_6": [("Tama!", "Tah-mah!")],
+    "promoted": ["Season passed!"],
+    "champion": ["Champion!"],
+    "unlocked": ["Something new!"],
+    "points": ["Stat points!"],
 }
 
 

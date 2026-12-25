@@ -184,6 +184,17 @@ static int test(World& W) {
     }
     auto medal = [&](int k) { return clock[k].s.phase == DONE ? par.medal(PLAY_TRIAL, clock[k].time(), 0) : 0; };
     auto points = [&](int k) { return par.medal(PLAY_SCORE, 0, score[k].s.score); };
+    { // the special meter is a thing to be built up to: nothing held down or mashed gets there
+        std::string lit;
+        for (int k : {(int)NOTHING, (int)TUCK, (int)SPAM_ONLY, (int)CARELESS})
+            if (score[k].s.auroras || score[k].s.specialsLanded)
+                lit += std::string(NAMES[k]) + " ";
+        std::string all;
+        for (int k = 0; k < NBOT; k++)
+            all += std::to_string(score[k].s.auroras) + "/" + std::to_string(score[k].s.specialsLanded) + " ";
+        printf("      Auroras/specials by bot: %s\n", all.c_str());
+        check(lit.empty(), "no special for the lazy or greedy", say("%s", lit.empty() ? "none" : lit.c_str()));
+    }
     check(points(NOTHING) == 0 && (!trial || medal(NOTHING) == 0), "doing nothing wins nothing", say("score medal %d, trial medal %d", points(NOTHING), trial ? medal(NOTHING) : 0));
     if (!pipe) { // the stance button: a real choice, and nothing for fiddling with it
         const Sim &n = score[TIDY].s, &w = score[SWITCH].s, &f = score[SWAPS].s;
