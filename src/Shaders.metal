@@ -229,11 +229,12 @@ static float3 air(float3 c, float3 o, float3 d, float t, constant FrameU& F, tex
         return weatherFog(c, t, d, F);
     float3 L = F.sun.xyz;
     c = aerial(c, t, d, L);
-    if (t > 260.0f && d.y < 0.08f) { // cold air pooled on the valley floor, in closed form
+    if (t > 260.0f && d.y < 0.60f) { // cold air pooled on the valley floor, in closed form. It thins out by itself on the way up: cut
+                                     // off at an angle, it ended in a level line like the top of water when seen from inside
         const float Hs = 190.0f;
         float k = clamp(d.y * t / Hs, -14.0f, 14.0f), f = fabs(k) < 1e-3f ? 1.0f : (1.0f - exp(-k)) / k;
         float2 pe = o.xz + d.xz * min(t, 30000.0f);
-        float pt = 1.5e-4f * exp(-(o.y + 950.0f - F.jit.w) / Hs) * t * f *
+        float pt = 1.5e-4f * exp(min(-(o.y + 950.0f - F.jit.w) / Hs, 0.0f)) * t * f * // never thicker than at its own level, however deep the valley
                    max(0.25f,
                        0.95f + 0.85f * Fb.sample(sRepL, pe * float2(1.0f / 6000.0f, 1.0f / 8400.0f), level(2.0f)).z),
               mu = max(dot(d, L), 0.0f);
