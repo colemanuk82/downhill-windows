@@ -1,6 +1,6 @@
 # Contributing to Downhill
 
-Start with [Build and play](README.md#build-and-play). The build uses Apple’s SDKs and generates the icon locally. You can change the game without installing a game engine or downloading an asset pack.
+Start with [Build and play](README.md#play). The build uses Apple’s SDKs and generates the icon locally. You can change the game without installing a game engine or downloading an asset pack.
 
 ## Pick a change
 
@@ -26,7 +26,7 @@ Each command builds in a temporary folder. To test a specific bundle, set `DOWNH
 
 ## Export a test ride
 
-Run [the build script](README.md#build-and-play) first. These commands send the same automated descent through the in-game director in both orientations. Choose unused filenames.
+Run [the build script](README.md#play) first. These commands send the same automated descent through the in-game director in both orientations. Choose unused filenames.
 
 ```sh
 game=build/Downhill.app/Contents/MacOS/Downhill

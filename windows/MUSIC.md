@@ -29,10 +29,7 @@ Make a folder called `music` beside `Downhill.exe`, with a folder called `menu` 
 | [Skankin' All Night](https://pixabay.com/music/ska-skankinx27-all-night-241337/) | erika14666 | 241337 | music |
 | [Inutiles](https://pixabay.com/music/punk-02-inutiles-211160/) | 20AEB | 211160 | music |
 | [La Vida Sigue Igual](https://pixabay.com/music/punk-04-la-vida-sigue-igual-211163/) | 20AEB | 211163 | music |
-| [Gravity Clash](https://pixabay.com/music/rock-gravity-clash-the-extreme-sport-rock-470596/) | AlexGrohl | 470596 | music |
-| [Supa Sonic](https://pixabay.com/music/electro-supa-sonic-638546/) | AlisiaBeats | 638546 | music |
 | [Extreme Sport Rock](https://pixabay.com/music/hard-rock-extreme-sport-rock-603564/) | BearStockMusic | 603564 | music |
-| [Winner Takes It All](https://pixabay.com/music/hard-rock-winner-takes-it-all-224834/) | MuzaProduction | 224834 | music |
 | [Indie Punk Instrumental](https://pixabay.com/music/build-up-scenes-indie-punk-instrumental-188523/) | Bertsz | 188523 | music/menu |
 | [Post Punk](https://pixabay.com/music/punk-post-punk-592892/) | BearStockMusic | 592892 | music/menu |
 | [Never Far From You](https://pixabay.com/music/ska-never-far-from-you-ska-brotheration-reggae-instrumental-135981/) | Brotheration Records | 135981 | music/menu |
@@ -42,4 +39,4 @@ Make a folder called `music` beside `Downhill.exe`, with a folder called `menu` 
 
 Names shown in the game come from the file's tags or its name. To set them yourself, add `tracks.txt` to the folder, one line for each song: `file.mp3 | Title | Artist`.
 
-**If you stream or upload:** Pixabay marks Gravity Clash, Supa Sonic and Winner Takes It All as registered with YouTube Content ID, so a video with them in may get a claim. Pixabay gives a license certificate with each download that answers it, or take those three out.
+**If you stream or upload:** songs that Pixabay marked as registered with YouTube Content ID when the list was made have been left out. That can change, and Pixabay gives a license certificate with each download that answers a claim.

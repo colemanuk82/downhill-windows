@@ -29,7 +29,7 @@ Each course's drop names are invented, loosely after local places.
 
 ## Music
 
-All 35 songs come from [Pixabay](https://pixabay.com/service/license-summary/), under its content license. The files are not in this repository.
+All 32 songs come from [Pixabay](https://pixabay.com/service/license-summary/), under its content license. The files are not in this repository.
 
 | Song | Artist |
 | --- | --- |
@@ -58,10 +58,7 @@ All 35 songs come from [Pixabay](https://pixabay.com/service/license-summary/), 
 | [Skankin' All Night](https://pixabay.com/music/ska-skankinx27-all-night-241337/) | erika14666 |
 | [Inutiles](https://pixabay.com/music/punk-02-inutiles-211160/) | 20AEB |
 | [La Vida Sigue Igual](https://pixabay.com/music/punk-04-la-vida-sigue-igual-211163/) | 20AEB |
-| [Gravity Clash](https://pixabay.com/music/rock-gravity-clash-the-extreme-sport-rock-470596/) | AlexGrohl |
-| [Supa Sonic](https://pixabay.com/music/electro-supa-sonic-638546/) | AlisiaBeats |
 | [Extreme Sport Rock](https://pixabay.com/music/hard-rock-extreme-sport-rock-603564/) | BearStockMusic |
-| [Winner Takes It All](https://pixabay.com/music/hard-rock-winner-takes-it-all-224834/) | MuzaProduction |
 | [Indie Punk Instrumental](https://pixabay.com/music/build-up-scenes-indie-punk-instrumental-188523/) | Bertsz |
 | [Post Punk](https://pixabay.com/music/punk-post-punk-592892/) | BearStockMusic |
 | [Never Far From You](https://pixabay.com/music/ska-never-far-from-you-ska-brotheration-reggae-instrumental-135981/) | Brotheration Records |
