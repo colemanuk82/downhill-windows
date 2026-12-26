@@ -8242,6 +8242,12 @@ struct App {
         to("career event: riding", key(VK_RETURN), [this] { return ready && g.mode == M_RIDE && g.careerRun; }, 120);
         to("career event: pause", key(VK_ESCAPE), mode(M_PAUSE), 30);
         to("career event: back to front", key(VK_HOME), front, 120);
+        // and one on another mountain by the pad's own button, which is read in the middle of a frame
+        to("Career by the pad", button(PadReport::Jump), [this] { return g.showCareer; });
+        to("career event by the pad: riding", [this] { g.career.at = findCourse(g.career.now().stops[1].course) == course ? 0 : 1, tapPad(PadReport::Jump); },
+           [this] { return ready && g.mode == M_RIDE && g.careerRun; }, 120);
+        to("career event by the pad: pause", key(VK_ESCAPE), mode(M_PAUSE), 30);
+        to("career event by the pad: back to front", key(VK_HOME), front, 120);
         // rider and board
         row("front page: Rider and board row", FR_KIT, key(VK_DOWN));
         to("Rider and board", key(VK_RETURN), [this] { return g.choosing; });
@@ -9371,6 +9377,8 @@ struct App {
                 return;
             ui.focus = Pad::rows[pad.row];
         }
+        if (!ready) // whatever was pressed is raising another mountain, and there is nothing to draw until it stands
+            return;
         if (gRideSeconds || (gWalk && g.mode == M_RIDE))
             in = autopilot(g.sim, true, g.field.pack() ? .5f : 0);
         else {
