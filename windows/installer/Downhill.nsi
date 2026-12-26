@@ -87,6 +87,20 @@ FunctionEnd
 !insertmacro WaitForGame ""
 !insertmacro WaitForGame "un."
 
+; a shortcut to this copy, written down as ours. Somebody else's of the same name (another copy, made by hand) is left as it is,
+; and ours goes beside it under a second name
+!macro Link FOLDER VALUE
+  ReadRegStr $R8 HKCU "${REGKEY}" "${VALUE}"
+  ${If} $R8 == ""
+    StrCpy $R8 "${FOLDER}\Downhill.lnk"
+    ${If} ${FileExists} "$R8"
+      StrCpy $R8 "${FOLDER}\Downhill (installed).lnk"
+    ${EndIf}
+  ${EndIf}
+  CreateShortcut "$R8" "$INSTDIR\Downhill.exe"
+  WriteRegStr HKCU "${REGKEY}" "${VALUE}" "$R8"
+!macroend
+
 Section "Downhill" SecGame
   SectionIn RO
   Call WaitForGame
@@ -153,8 +167,7 @@ Section "Downhill" SecGame
     WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
     ${If} $Shortcuts == 1
       SetOutPath "$INSTDIR"
-      CreateShortcut "$SMPROGRAMS\Downhill.lnk" "$INSTDIR\Downhill.exe"
-      WriteRegDWORD HKCU "${REGKEY}" "StartShortcut" 1
+      !insertmacro Link "$SMPROGRAMS" "StartLink"
     ${EndIf}
   ${EndIf}
 SectionEnd
@@ -163,8 +176,7 @@ Section "Desktop shortcut" SecDesktop
   ${If} $Register == 1
   ${AndIf} $Shortcuts == 1
     SetOutPath "$INSTDIR"
-    CreateShortcut "$DESKTOP\Downhill.lnk" "$INSTDIR\Downhill.exe"
-    WriteRegDWORD HKCU "${REGKEY}" "DesktopShortcut" 1
+    !insertmacro Link "$DESKTOP" "DesktopLink"
   ${EndIf}
 SectionEnd
 
@@ -251,13 +263,13 @@ Section "un.Downhill" UnGame
   RMDir "$LOCALAPPDATA\Downhill"
   ${If} $R9 == $INSTDIR ; not another copy's shortcuts and entry
     ; a shortcut this setup did not make stays, whatever its name
-    ReadRegDWORD $R8 HKCU "${REGKEY}" "StartShortcut"
-    ${If} $R8 == 1
-      Delete "$SMPROGRAMS\Downhill.lnk"
+    ReadRegStr $R8 HKCU "${REGKEY}" "StartLink"
+    ${If} $R8 != ""
+      Delete "$R8"
     ${EndIf}
-    ReadRegDWORD $R8 HKCU "${REGKEY}" "DesktopShortcut"
-    ${If} $R8 == 1
-      Delete "$DESKTOP\Downhill.lnk"
+    ReadRegStr $R8 HKCU "${REGKEY}" "DesktopLink"
+    ${If} $R8 != ""
+      Delete "$R8"
     ${EndIf}
     DeleteRegKey HKCU "${REGKEY}"
     DeleteRegKey HKCU "Software\Downhill"
