@@ -46,7 +46,7 @@ struct SonyPad {
         out.keys = HAT[std::min<int>(press[0] & 15, 8)] | (press[0] & 0x10 ? K::Watch : 0u) | (press[0] & 0x20 ? K::Jump : 0u) |
                    (press[0] & 0x40 ? K::Back : 0u) | (press[0] & 0x80 ? K::Save : 0u) | (press[1] & 0x01 ? K::Backflip : 0u) |
                    (press[1] & 0x02 ? K::Frontflip : 0u) | (press[1] & 0x20 ? K::Menu : 0u) | (press[1] & 0x10 ? K::View : 0u) |
-                   (press[1] & 0x80 ? K::Stick : 0u);
+                   (press[1] & 0x80 ? K::Stick : 0u) | (press[1] & 0x40 ? K::LStick : 0u);
         return true;
     }
 };
@@ -89,7 +89,8 @@ struct Pads {
                 on(XINPUT_GAMEPAD_X, K::Watch) | on(XINPUT_GAMEPAD_Y, K::Save) | on(XINPUT_GAMEPAD_A, K::Jump) | on(XINPUT_GAMEPAD_B, K::Back) |
                     on(XINPUT_GAMEPAD_START, K::Menu) | on(XINPUT_GAMEPAD_LEFT_SHOULDER, K::Backflip) | on(XINPUT_GAMEPAD_RIGHT_SHOULDER, K::Frontflip) |
                     on(XINPUT_GAMEPAD_DPAD_LEFT, K::Left) | on(XINPUT_GAMEPAD_DPAD_RIGHT, K::Right) | on(XINPUT_GAMEPAD_DPAD_UP, K::Up) |
-                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down) | on(XINPUT_GAMEPAD_BACK, K::View) | on(XINPUT_GAMEPAD_RIGHT_THUMB, K::Stick),
+                    on(XINPUT_GAMEPAD_DPAD_DOWN, K::Down) | on(XINPUT_GAMEPAD_BACK, K::View) | on(XINPUT_GAMEPAD_RIGHT_THUMB, K::Stick) |
+                    on(XINPUT_GAMEPAD_LEFT_THUMB, K::LStick),
                 std::max(-1.f, p.sThumbRX / 32767.f), std::max(-1.f, p.sThumbRY / 32767.f)};
     }
     enum Change { SAME, LOST, FOUND };

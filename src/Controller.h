@@ -16,7 +16,9 @@ enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE
            A_STATS, A_RESPEC, A_STAT_WHEN, A_STAT_MORE, A_STAT_LESS = A_STAT_MORE + 8, // the stats page: a step on or off the nth
            A_PIECES = A_STAT_LESS + 8, A_PIECE_RESET, A_PIECE_MORE, A_PIECE_LESS = A_PIECE_MORE + 16, // the wardrobe page, and one along or back on its nth row
            A_OFFER_YES = A_PIECE_LESS + 16, A_OFFER_NO, // the lessons, offered at the first launch
-           A_FRONT, A_ROW0, // back to the front page, and A_ROW0 + n its nth row (windows/Menu.h)
+           A_TRACK,                                      // the next song
+           A_COND_GO, A_COND_BACK, A_COND_SURPRISE, A_COND_LESS, A_COND_MORE = A_COND_LESS + 3, // the Conditions page: one back or on, on its nth row
+           A_FRONT = A_COND_MORE + 3, A_ROW0, // back to the front page, and A_ROW0 + n its nth row (windows/Menu.h)
            A_PLAY0 = A_ROW0 + 16, // A_PLAY0 + n picks the nth mode of the menu, the tour last
            A_SWATCH = A_PLAY0 + 16, // and A_SWATCH + n the nth jacket
            A_MAP = A_SWATCH + 64, A_SPOT0 }; // the map of an open mountain, and A_SPOT0 + n the nth place to start from
@@ -43,7 +45,8 @@ struct PadReport {
         Watch = 2048,
         Save = 4096,
         View = 8192,
-        Stick = 16384 // the right stick pressed in
+        Stick = 16384, // the right stick pressed in
+        LStick = 32768 // and the left one
     };
     float x = 0, y = 0, brake = 0, tuck = 0;
     unsigned keys = 0;
@@ -142,6 +145,10 @@ struct Pad {
         taps = 0;
         if (mode == M_REPLAY)
             return (pressed & (K::Menu | K::Back | K::Jump)) ? A_SKIP : A_NONE;
+#ifdef _WIN32
+        if ((mode == M_PAUSE || mode == M_RESULTS) && (pressed & K::Left)) // the D-pad's left is the next song, off the run
+            return A_TRACK;
+#endif
         if (mode == M_PAUSE) {
             if (pressed & (K::Back | K::Menu))
                 return A_RESUME;
@@ -174,6 +181,8 @@ struct Pad {
 #ifdef _WIN32
         if (pressed & K::Right)
             return A_TORCH;
+        if (pressed & K::Left)
+            return A_TRACK;
 #endif
         return A_NONE;
     }

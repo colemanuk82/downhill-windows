@@ -387,8 +387,8 @@ static bool airFree(const World& W, float x, float z, float gap, float slope, fl
         return false;
     if (W.inCave(v3(x, W.H(x, z), z)) > .05f || !sceneryClear(W, x, z, h) || !airClearOfRuns(W, x, z, gap))
         return false;
-    for (int i = 0; i < NGATE; i++)
-        if (std::fabs(z - W.gates[(size_t)i].z) < 9 && std::fabs(x - W.gates[(size_t)i].x) < 8 + h)
+    for (auto& g : W.turns)
+        if (std::fabs(z - g.z) < 9 && std::fabs(x - g.x) < 8 + h)
             return false;
     for (auto& k : KICKS)
         if (z > k.z - k.L - 6 && z < k.z + 42 && std::fabs(x - W.xc(k.z) - k.dx) < k.hw + 4 + h)

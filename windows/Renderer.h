@@ -10,6 +10,7 @@
 #include <future>
 #include "../src/Rider.h"
 #include "../src/Field.h"
+#include "../src/Nitro.h"
 
 static double nowS() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -114,6 +115,7 @@ struct Renderer {
     float bank = 0; // 0..1: how deep in a bank of cloud he is
     float gain = 1, vignette = 1, shutter = 1; // the player's brightness, corners and motion blur, as designed at 1
     bool contrast = false, calm = false;       // yellow and black gates; no gate flash
+    float turboBlur = 0;                       // the turbo burning, for a longer smear
     World* W = nullptr;
     FrameU base;
     V3 sun, sunF;
@@ -1433,8 +1435,8 @@ struct Renderer {
             for (size_t i = s.em.size() > 60 ? s.em.size() - 60 : 0; i < s.em.size(); i++)
                 landing = mx(landing, sat(s.em[i].v.w) * sat(s.em[i].p.w));
             // streaks follow the camera's own speed, so a still or paused view has none; less with calm, none with no motion blur
-            const float rush = .85f * ss(13.f, 30.f, len(cv)) + (s.boost > 0 && len(cv) > 8 ? .45f : 0.f);
-            F.fx = {landing, sat(rush) * sat(shutter) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), ss(9.f, 24.f, len(cv)) * (calm ? .3f : 1.f)};
+            const float rush = .85f * ss(13.f, 30.f, len(cv)) + (len(cv) > 8 ? .75f * b.nitro : 0.f);
+            F.fx = {landing, sat(rush) * sat(shutter * (1 + .5f * b.nitro)) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), ss(9.f, 24.f, len(cv)) * (calm ? .3f : 1.f)};
             float gx, gz;
             W->grad(b.p.x, b.p.z, 2.5f, gx, gz);
             F.slope = {gx, gz, 0, 0};
@@ -1560,6 +1562,11 @@ struct Renderer {
                 const float f = dot(q, cam.f), g = mx(f, 0);
                 return f > -rad && std::fabs(dot(q, cam.r)) < g * tH + rad * kH && std::fabs(dot(q, cam.u)) < g * tV + rad * kV;
             });
+            nitroJet(life, b, wall, calm);
+            turboBlur = b.nitro;
+            for (const Guest& g : guests)
+                if (!g.ghost && len(g.body.p - cp) < 90)
+                    nitroJet(life, g.body, wall + .37 * g.who, calm);
             for (const LifePuff& p : life.puffs) // age zero of a life of one: drawn as given
                 if (puffs.size() < MAXPUFF)
                     puffs.push_back({p.p, {0, 0, 0}, p.r, p.a, p.spin, 0, -1.f, p.dye, p.hot});
@@ -2151,7 +2158,7 @@ struct Renderer {
         U.a = {.41f * gain * (1 + 1.1f * shut) * (1 + .05f * F.wx.x), (float)(frameNo & 1023), .14f * vignette, 1.13f};
         U.b = {sx, sy, sv * (1 - F.wx.x), fade};
         { // about a sixtieth of a second of smear, whatever the frame rate; none on a cut or a standing picture
-            const float dt = mx(1 / 240.f, dtc), k = len(cv) > .5f && dtc > 0 ? mn(4.f, shutter / 60 / dt) * (calm ? .35f : 1.f) : 0;
+            const float dt = mx(1 / 240.f, dtc), k = len(cv) > .5f && dtc > 0 ? mn(4.f, shutter / 60 / dt) * (calm ? .35f : 1 + .9f * turboBlur) : 0;
             U.s = {k / F.W, k / F.Hh, .045f, temporal && k > 0 ? 1.f : 0.f};
         }
         U.m = F.gradeHi;

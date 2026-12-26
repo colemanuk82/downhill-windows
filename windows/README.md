@@ -58,11 +58,14 @@ These keys are specific to Windows. The rest of the controls are in the [main RE
 | Adaptive detail, without DLSS | Ctrl+1 |
 | Maximum detail, without DLSS | Ctrl+2 |
 | Head torch on or off, while riding | L, or D-pad right |
+| Next song | N, or D-pad left while riding, paused or on the results. In menus, press the left stick in |
 | Show frame rate | Ctrl+I |
 | Hide the riding HUD | Ctrl+J |
 | Quit | Alt+F4 |
 
-On a controller, D-pad right is the head torch while you ride, so the D-pad no longer steers: use the left stick. D-pad up still tucks and down brakes. A torch turned on or off this way stays so until you go back to the menu or change the option.
+On a controller, D-pad right is the head torch while you ride and left is the next song, so the D-pad no longer steers: use the left stick. D-pad up still tucks and down brakes. A torch turned on or off this way stays so until you go back to the menu or change the option.
+
+Mountains are prizes: five are open at the start and the rest are won, or all opened from Options (`src/Unlock.h`). Before a ride from the Ride page or an open mountain, a Conditions page asks for time, weather and snow. Songs play in one running order that carries on between launches, from `music.dat` beside the game and then the `music` folder ([MUSIC.md](MUSIC.md)).
 
 Everything else is in the options.
 

@@ -1,6 +1,6 @@
 # Music
 
-Make a folder called `music` beside `Downhill.exe`, with a folder called `menu` inside it. Open each of these on Pixabay, press its download button, and put it where the table says. Any other songs you have work too: MP3, OGG, WAV or FLAC.
+Make a folder called `music` beside `Downhill.exe`, with a folder called `menu` inside it. The songs in both are one list, played in file name order in menus and rides alike, and the next launch goes on with the next song. A release may carry them packed in `music.dat` beside the game; songs in the folder play after the packed ones, and a file name is played once. Open each of these on Pixabay, press its download button, and put it where the table says. Any other songs you have work too: MP3, OGG, WAV or FLAC.
 
 | Title | Artist | Pixabay number | Folder |
 | --- | --- | --- | --- |

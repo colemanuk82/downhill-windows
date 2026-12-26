@@ -10,6 +10,7 @@ struct FrontView {
     int row = FR_RIDE;
     std::string open;       // the open mountain the row is on; empty while there is none, and the row is not shown
     bool openMore = false;  // and whether there are others to turn to
+    bool openLocked = false; // it is not won yet
     std::string line[NFRONT]; // shown under the row that is picked
     std::string points;       // stat points waiting, beside Rider and board
 };
@@ -43,6 +44,11 @@ static void drawFront(UI& ui, const FrontView& v, float a, float t) {
         if (sel) {
             ui.quad(x - 26, y + 14, 5, 72, ICE, in, 0, 2.5f);
             end = x + ui.text(UI::BIG, x, y + 52, NAME[i], WHITE, in);
+            if (i == FR_OPEN && v.openLocked) { // a padlock by it
+                ui.quad(end + 20, y + 20, 16, 20, ICE, in, 5, 8, 3);
+                ui.quad(end + 16, y + 32, 24, 18, ICE, in, 0, 3);
+                end += 34;
+            }
             if (i == FR_OPEN && v.openMore) { // before the row, so that the arrows win the click
                 const float q = ui.capButton(end + 20, y + 44, "←", A_PREV, in);
                 end = ui.capButton(q, y + 44, "→", A_NEXT, in);

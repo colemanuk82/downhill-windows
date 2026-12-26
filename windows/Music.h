@@ -5,7 +5,9 @@
 // ring and atomics: it never locks, allocates or touches the disk.
 //
 // Give it to the engine with SnowAudio::soundtrack(&music). It must outlive the audio device, so declare it before the
-// SnowAudio that plays it, or stop() that first. A folder called "menu" inside the music folder holds title music.
+// SnowAudio that plays it, or stop() that first. All the songs, with those in a folder called "menu" inside, are one list, played in
+// one running order through menus and rides alike. The songs the game ships with come first, out of music.dat beside the
+// folder.
 // Names come from tags or the file name; an optional tracks.txt ("file.mp3 | Title | Artist") overrides them.
 #pragma once
 
@@ -83,9 +85,47 @@ inline std::string extension(const fs::path& p) {
     return e;
 }
 
+// ------------------------------------------------------------------ where a song lies
+
+// A loose file, or a stretch of the pack the game ships with (music.dat). `path` names it either way: for a packed one it
+// is the pack's path with the song's file name after it
+struct Where {
+    fs::path path, pack; // pack: empty for a loose file
+    uint64_t offset = 0, size = 0;
+};
+using Bytes = std::shared_ptr<const std::vector<unsigned char>>;
+inline uint64_t fileSize(FILE* f) {
+#ifdef _WIN32
+    _fseeki64(f, 0, SEEK_END);
+    const long long n = _ftelli64(f);
+#else
+    fseeko(f, 0, SEEK_END);
+    const long long n = ftello(f);
+#endif
+    return n < 0 ? 0 : uint64_t(n);
+}
+inline bool seekTo(FILE* f, uint64_t at) {
+#ifdef _WIN32
+    return !_fseeki64(f, (long long)at, SEEK_SET);
+#else
+    return !fseeko(f, (off_t)at, SEEK_SET);
+#endif
+}
+// one packed song, read whole: a few megabytes, on the music's own thread. Null when it cannot be
+inline Bytes packed(const Where& w) {
+    FILE* f = openFile(w.pack);
+    if (!f)
+        return nullptr;
+    auto b = std::make_shared<std::vector<unsigned char>>(size_t(w.size));
+    const bool ok = seekTo(f, w.offset) && std::fread(b->data(), 1, b->size(), f) == b->size();
+    std::fclose(f);
+    return ok ? b : nullptr;
+}
+
 // ------------------------------------------------------------------ decoding
 
 struct Source {
+    Bytes held; // a packed song's bytes, while it is being decoded from them
     unsigned rate = 0, channels = 0;
     virtual ~Source() = default;
     virtual size_t raw(float* out, size_t frames) = 0; // interleaved, in the file's channel count
@@ -106,11 +146,14 @@ struct Source {
 struct Mp3 : Source {
     drmp3 d{};
     bool ok = false;
-    explicit Mp3(const fs::path& p) {
+    explicit Mp3(const fs::path& p, const Bytes& mem) {
+        if (mem)
+            ok = drmp3_init_memory(&d, mem->data(), mem->size(), nullptr);
+        else
 #ifdef _WIN32
-        ok = drmp3_init_file_w(&d, p.c_str(), nullptr);
+            ok = drmp3_init_file_w(&d, p.c_str(), nullptr);
 #else
-        ok = drmp3_init_file(&d, p.c_str(), nullptr);
+            ok = drmp3_init_file(&d, p.c_str(), nullptr);
 #endif
         if (ok)
             rate = d.sampleRate, channels = d.channels;
@@ -124,11 +167,14 @@ struct Mp3 : Source {
 struct Wav : Source {
     drwav d{};
     bool ok = false;
-    explicit Wav(const fs::path& p) {
+    explicit Wav(const fs::path& p, const Bytes& mem) {
+        if (mem)
+            ok = drwav_init_memory(&d, mem->data(), mem->size(), nullptr);
+        else
 #ifdef _WIN32
-        ok = drwav_init_file_w(&d, p.c_str(), nullptr);
+            ok = drwav_init_file_w(&d, p.c_str(), nullptr);
 #else
-        ok = drwav_init_file(&d, p.c_str(), nullptr);
+            ok = drwav_init_file(&d, p.c_str(), nullptr);
 #endif
         if (ok)
             rate = d.sampleRate, channels = d.channels;
@@ -141,11 +187,14 @@ struct Wav : Source {
 };
 struct Flac : Source {
     drflac* d = nullptr;
-    explicit Flac(const fs::path& p) {
+    explicit Flac(const fs::path& p, const Bytes& mem) {
+        if (mem)
+            d = drflac_open_memory(mem->data(), mem->size(), nullptr);
+        else
 #ifdef _WIN32
-        d = drflac_open_file_w(p.c_str(), nullptr);
+            d = drflac_open_file_w(p.c_str(), nullptr);
 #else
-        d = drflac_open_file(p.c_str(), nullptr);
+            d = drflac_open_file(p.c_str(), nullptr);
 #endif
         if (d)
             rate = d->sampleRate, channels = d->channels;
@@ -158,8 +207,11 @@ struct Flac : Source {
 };
 struct Ogg : Source {
     stbv::stb_vorbis* d = nullptr;
-    explicit Ogg(const fs::path& p) {
-        if (FILE* f = openFile(p)) {
+    explicit Ogg(const fs::path& p, const Bytes& mem) {
+        if (mem) {
+            int error = 0;
+            d = stbv::stb_vorbis_open_memory(mem->data(), int(mem->size()), &error, nullptr);
+        } else if (FILE* f = openFile(p)) {
             int error = 0;
             d = stbv::stb_vorbis_open_file(f, 1, &error, nullptr); // closes f itself if it fails
         }
@@ -189,21 +241,29 @@ inline bool playable(const fs::path& p) {
     const std::string e = extension(p);
     return e == ".mp3" || e == ".ogg" || e == ".wav" || e == ".flac";
 }
-inline std::unique_ptr<Source> open(const fs::path& p) {
-    const std::string e = extension(p);
+inline std::unique_ptr<Source> open(const Where& w) {
+    const std::string e = extension(w.path);
+    Bytes mem;
+    if (!w.pack.empty() && !(mem = packed(w)))
+        return nullptr;
     std::unique_ptr<Source> s;
     if (e == ".mp3")
-        s = std::make_unique<Mp3>(p);
+        s = std::make_unique<Mp3>(w.path, mem);
     else if (e == ".wav")
-        s = std::make_unique<Wav>(p);
+        s = std::make_unique<Wav>(w.path, mem);
     else if (e == ".flac")
-        s = std::make_unique<Flac>(p);
+        s = std::make_unique<Flac>(w.path, mem);
     else if (e == ".ogg")
-        s = std::make_unique<Ogg>(p);
-    if (!s || s->rate < 4000 || s->rate > 384000 || s->channels < 1 || s->channels > 8)
+        s = std::make_unique<Ogg>(w.path, mem);
+    if (!s)
+        return nullptr;
+    s->held = mem;
+    if (s->rate < 4000 || s->rate > 384000 || s->channels < 1 || s->channels > 8)
         return nullptr;
     return s;
 }
+
+inline std::unique_ptr<Source> open(const fs::path& p) { return open(Where{p, {}, 0, 0}); } // a file of its own
 
 // ---------------------------------------------------------------- resampling
 
@@ -323,10 +383,10 @@ struct Scan {
     size_t in = 0, total = 0, block = 0;
     float peak = 0.f;
 
-    bool start(const fs::path& p) {
+    bool start(const Where& w) {
         *this = Scan{};
-        path = p;
-        src = open(p);
+        path = w.path;
+        src = open(w);
         if (!src)
             return false;
         const double fsr = src->rate;
@@ -620,9 +680,103 @@ inline std::map<std::string, Label> labels(const fs::path& file) {
 
 struct Track {
     fs::path path;
-    bool menu = false;
     Label label;
+    std::string name; // the file's own, bare, UTF-8: what the settings keep
+    fs::path pack;    // as in Where
+    uint64_t offset = 0, size = 0;
+    Where where() const { return {path, pack, offset, size}; }
 };
+
+// The running order is by file name, whatever the capitals. It is the same every time the game is opened, so it can go on
+// after the last song heard, even if that file has gone since
+inline bool before(const std::string& a, const std::string& b) {
+    const std::string x = lower(a), y = lower(b);
+    return x != y ? x < y : a < b;
+}
+// The place just before the one to play first. `t` is the pack's songs and then the folder's, each in name order, `packs`
+// of the first. After the song called `last`; if that has gone, after the last name not past it, among the pack's when
+// there is a pack. -1: from the top
+inline int resumeAt(const std::vector<Track>& t, int packs, const std::string& last) {
+    if (last.empty())
+        return -1;
+    for (size_t i = 0; i < t.size(); ++i)
+        if (lower(t[i].name) == lower(last))
+            return int(i);
+    const int n = packs ? packs : int(t.size());
+    int at = -1;
+    while (at + 1 < n && before(t[size_t(at + 1)].name, last))
+        ++at;
+    return at;
+}
+
+// music.dat: "DHM1", u32 count; for each song u16 length + file name, u16 length + title, u16 length + artist (all UTF-8),
+// u64 offset from the start of the file, u64 size; then the songs' bytes. Little endian (windows/tools/musicpack.py).
+// Anything wrong with it and there is no pack: empty
+inline std::vector<Track> readPack(const fs::path& file) {
+    std::vector<Track> out;
+    FILE* f = openFile(file);
+    if (!f)
+        return out;
+    const uint64_t length = fileSize(f);
+    bool ok = seekTo(f, 0);
+    auto number = [&](int bytes) {
+        unsigned char b[8] = {};
+        ok = ok && std::fread(b, 1, size_t(bytes), f) == size_t(bytes);
+        uint64_t v = 0;
+        for (int i = bytes - 1; i >= 0; --i)
+            v = v << 8 | b[i];
+        return v;
+    };
+    auto word = [&] {
+        std::string s(size_t(number(2)), '\0');
+        ok = ok && (s.empty() || std::fread(&s[0], 1, s.size(), f) == s.size()) && validUtf8(s);
+        return ok ? s : std::string();
+    };
+    const uint32_t magic = uint32_t(number(4)), count = uint32_t(number(4));
+    ok = ok && magic == 0x314d4844u && count <= 4096; // "DHM1"
+    for (uint32_t i = 0; ok && i < count; ++i) {
+        Track t;
+        t.name = word();
+        t.label.title = word();
+        t.label.artist = word();
+        t.offset = number(8);
+        t.size = number(8);
+        ok = ok && t.offset <= length && t.size <= length - t.offset && t.size > 0 && t.size < (1u << 28);
+        if (!ok)
+            break;
+        t.name = t.name.substr(t.name.find_last_of("/\\") + 1); // bare names only
+        t.label.hasTitle = !t.label.title.empty();
+        t.label.hasArtist = !t.label.artist.empty();
+        t.pack = file;
+        t.path = file / fs::u8path(t.name);
+        if (!t.name.empty() && t.name.find('\0') == std::string::npos && playable(t.path))
+            out.push_back(std::move(t));
+    }
+    std::fclose(f);
+    if (!ok)
+        out.clear();
+    return out;
+}
+// a file name as the settings file can hold it: plain letters, anything else written as %XX
+inline std::string packName(const std::string& s) {
+    static const char* const HEX = "0123456789ABCDEF";
+    std::string o;
+    for (unsigned char c : s)
+        if (c > 32 && c < 127 && c != '%' && c != '"' && c != '\'')
+            o += char(c);
+        else
+            o += '%', o += HEX[c >> 4], o += HEX[c & 15];
+    return o;
+}
+inline std::string unpackName(const std::string& s) {
+    std::string o;
+    for (size_t i = 0; i < s.size(); ++i)
+        if (s[i] == '%' && i + 2 < s.size())
+            o += char(std::strtol(s.substr(i + 1, 2).c_str(), nullptr, 16)), i += 2;
+        else
+            o += s[i];
+    return o;
+}
 
 struct Deck {
     Track track;
@@ -665,6 +819,11 @@ class Music : public SnowMusic {
     Music& operator=(const Music&) = delete;
 
     // ------------------------------------------------------------ main thread
+    // the song last heard when the game was closed: the first one played is the next after it. Before setFolder
+    void resumeAfter(std::string name) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        resume_ = std::move(name);
+    }
     void setFolder(std::wstring folder) {
         std::lock_guard<std::mutex> lock(mutex_);
         folder_ = std::move(folder);
@@ -675,8 +834,8 @@ class Music : public SnowMusic {
     void previous() { back_.fetch_add(1, std::memory_order_relaxed); }
     int count() const { return count_.load(std::memory_order_relaxed); }
 
-    // What is being heard now. False when there is nothing to name.
-    bool nowPlaying(std::string& title, std::string& artist, float& sinceStart) {
+    // What is being heard now. False when there is nothing to name. `file`: its file's name
+    bool nowPlaying(std::string& title, std::string& artist, float& sinceStart, std::string* file = nullptr) {
         std::lock_guard<std::mutex> lock(mutex_);
         const uint64_t played = tail_.load(std::memory_order_acquire);
         while (marks_.size() > 1 && marks_[1].start <= played)
@@ -685,6 +844,8 @@ class Music : public SnowMusic {
             return false;
         title = marks_[0].title;
         artist = marks_[0].artist;
+        if (file)
+            *file = marks_[0].file;
         sinceStart = float(double(played - marks_[0].start) / music_detail::kRate);
         return true;
     }
@@ -762,7 +923,7 @@ class Music : public SnowMusic {
   private:
     struct Mark {
         uint64_t start;
-        std::string title, artist;
+        std::string title, artist, file;
     };
 
     // shared
@@ -773,6 +934,7 @@ class Music : public SnowMusic {
     std::atomic<float> landed_{0.f}, speed_{0.f};
     std::mutex mutex_; // folder_ and marks_: main and decoder threads only
     std::wstring folder_;
+    std::string resume_;
     int generation_ = 0;
     std::deque<Mark> marks_;
 
@@ -785,16 +947,34 @@ class Music : public SnowMusic {
     // decoder thread
     std::thread worker_;
     std::vector<music_detail::Track> tracks_;
-    std::vector<size_t> bag_[2], history_; // bag_: 0 riding, 1 menu
-    size_t place_ = 0;                     // into history_
-    int last_[2] = {-1, -1};
+    int at_ = -1; // the song now on, in tracks_, which are in running order
     std::set<music_detail::fs::path> bad_;
     std::map<music_detail::fs::path, music_detail::Level> levels_;
     std::vector<std::unique_ptr<music_detail::Deck>> decks_;
-    std::mt19937 random_{std::random_device{}()};
     music_detail::Scan scan_;
-    bool scanning_ = false, menuWanted_ = true;
+    bool scanning_ = false;
 
+    // The pack beside the folder first (music.dat), then what is in the folder and in its folder `menu`: one list, played
+    // in menus and on the hill alike. A file name is taken once. Returns how many came from the pack
+    int gather(const music_detail::fs::path& folder) {
+        using namespace music_detail;
+        const auto byName = [](const Track& a, const Track& b) { return before(a.name, b.name); };
+        std::vector<Track> pack = readPack(folder.parent_path() / "music.dat");
+        std::sort(pack.begin(), pack.end(), byName);
+        list(folder, false);
+        std::sort(tracks_.begin(), tracks_.end(), byName);
+        std::set<std::string> taken;
+        std::vector<Track> all;
+        int packs = 0;
+        for (auto* from : {&pack, &tracks_})
+            for (Track& t : *from)
+                if (taken.insert(lower(t.name)).second) {
+                    packs += from == &pack;
+                    all.push_back(std::move(t));
+                }
+        tracks_ = std::move(all);
+        return packs;
+    }
     void list(const music_detail::fs::path& dir, bool menu) {
         namespace fs = music_detail::fs;
         std::error_code e;
@@ -812,42 +992,32 @@ class Music : public SnowMusic {
                     list(it->path(), true);
             }
         }
-        std::sort(found.begin(), found.end());
         auto names = music_detail::labels(dir / "tracks.txt");
-        if (menu) // the list beside the riding songs may name these too
+        if (menu) // the list beside the other songs may name these too
             names.merge(music_detail::labels(dir.parent_path() / "tracks.txt"));
         for (auto& p : found) {
             const auto u = p.filename().u8string();
-            const auto l = names.find(music_detail::lower(std::string(u.begin(), u.end())));
-            tracks_.push_back({p, menu, l == names.end() ? music_detail::Label{} : l->second});
+            const std::string file(u.begin(), u.end());
+            const auto l = names.find(music_detail::lower(file));
+            tracks_.push_back({p, l == names.end() ? music_detail::Label{} : l->second, file});
         }
     }
 
-    int usable(int pool) const {
+    int usable() const {
         int n = 0;
         for (const auto& t : tracks_)
-            n += int(t.menu) == pool && !bad_.count(t.path);
+            n += !bad_.count(t.path);
         return n;
     }
-    int pool() const {
-        const int want = menuWanted_ ? 1 : 0;
-        return usable(want) ? want : 1 - want;
-    }
-
-    // the index the pool will give next; shuffles a fresh round when it is empty
-    int peek(int p) {
-        auto& bag = bag_[p];
-        while (!bag.empty() && bad_.count(tracks_[bag.back()].path))
-            bag.pop_back();
-        if (bag.empty()) {
-            for (size_t i = 0; i < tracks_.size(); ++i)
-                if (int(tracks_[i].menu) == p && !bad_.count(tracks_[i].path))
-                    bag.push_back(i);
-            std::shuffle(bag.begin(), bag.end(), random_);
-            if (bag.size() > 1 && int(bag.back()) == last_[p])
-                std::swap(bag.front(), bag.back());
+    // `step` songs on from where we are, past those that will not play; -1 when none will
+    int along(int step) const {
+        const int n = int(tracks_.size());
+        for (int k = 0, i = at_; k < n; ++k) {
+            i = i < 0 ? (step < 0 ? n - 1 : 0) : (i + step + n) % n;
+            if (!bad_.count(tracks_[size_t(i)].path))
+                return i;
         }
-        return bag.empty() ? -1 : int(bag.back());
+        return -1;
     }
 
     std::unique_ptr<music_detail::Deck> load(size_t index) {
@@ -857,7 +1027,7 @@ class Music : public SnowMusic {
         // Nothing is playing, so there is time to measure first and open at the right level.
         if (decks_.empty() && !levels_.count(d->track.path)) {
             Scan first;
-            if (first.start(d->track.path)) {
+            if (first.start(d->track.where())) {
                 bool whole = false;
                 while (!quit_ && !(whole = first.step())) {
                 }
@@ -865,14 +1035,14 @@ class Music : public SnowMusic {
                     levels_[first.path] = {first.lufs(), first.peak};
             }
         }
-        d->src = music_detail::open(d->track.path);
+        d->src = music_detail::open(d->track.where());
         if (d->src) {
             d->rs.set(d->src->rate);
             d->top(kFade + kChunk);
         }
         if (!d->src || (d->done && d->queued() < size_t(kRate))) { // broken, empty or a blip
             bad_.insert(d->track.path);
-            count_ = usable(0) + usable(1);
+            count_ = usable();
             return nullptr;
         }
         if (d->done) // shorter than the crossfade itself
@@ -887,35 +1057,13 @@ class Music : public SnowMusic {
     bool change(int step, size_t fade) {
         using namespace music_detail;
         std::unique_ptr<Deck> d;
-        for (int tries = 0; tries < 8 && !d; ++tries) {
-            const int p = pool();
-            size_t index;
-            if (step < 0) {
-                size_t q = place_;
-                while (q > 0 && bad_.count(tracks_[history_[q - 1]].path))
-                    --q;
-                if (q > 0)
-                    place_ = q - 1;
-                if (place_ >= history_.size())
-                    return false;
-                index = history_[place_];
-            } else if (place_ + 1 < history_.size() && int(tracks_[history_[place_ + 1]].menu) == p) {
-                index = history_[++place_];
-            } else {
-                const int i = peek(p);
-                if (i < 0)
-                    return false;
-                bag_[p].pop_back();
-                last_[p] = i;
-                index = size_t(i);
-                if (!history_.empty())
-                    history_.resize(place_ + 1);
-                history_.push_back(index);
-                if (history_.size() > 64)
-                    history_.erase(history_.begin());
-                place_ = history_.size() - 1;
-            }
-            d = load(index);
+        for (int tries = 0; tries < 8 && !d; ++tries) { // one that will not open is marked bad, and passed over
+            const int i = along(step);
+            if (i < 0)
+                return false;
+            d = load(size_t(i));
+            if (d)
+                at_ = i;
         }
         if (!d)
             return false;
@@ -925,7 +1073,7 @@ class Music : public SnowMusic {
             old->rate = 1. / double(std::max<size_t>(fade, 480));
         }
         d->rate = 1. / double(std::max<size_t>(first ? kRate / 2 : fade, 480));
-        Mark mark{head_.load(std::memory_order_relaxed), {}, {}};
+        Mark mark{head_.load(std::memory_order_relaxed), {}, {}, d->track.name};
         const std::string e = extension(d->track.path);
         if (e == ".mp3")
             id3(d->track.path, mark.title, mark.artist);
@@ -995,7 +1143,7 @@ class Music : public SnowMusic {
             if (!decks_.empty() && !levels_.count(decks_.back()->track.path))
                 want = &decks_.back()->track;
             if (!want) {
-                const int i = tracks_.empty() ? -1 : peek(pool());
+                const int i = tracks_.empty() ? -1 : along(1);
                 if (i >= 0 && fresh(size_t(i)))
                     want = &tracks_[size_t(i)];
             }
@@ -1004,9 +1152,9 @@ class Music : public SnowMusic {
                     want = &tracks_[i];
             if (!want)
                 return false;
-            if (!scan_.start(want->path)) {
+            if (!scan_.start(want->where())) {
                 bad_.insert(want->path);
-                count_ = usable(0) + usable(1);
+                count_ = usable();
                 return true;
             }
             scanning_ = true;
@@ -1025,41 +1173,37 @@ class Music : public SnowMusic {
         int failed = 0; // passes without anything to play
         while (!quit_) {
             std::wstring folder;
+            std::string resume;
             int generation;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 generation = generation_;
                 if (generation != seen)
-                    folder = folder_;
+                    folder = folder_, resume = resume_;
             }
             bool fresh = false;
             try { // a folder of odd files must never take the game down
                 if (generation != seen) {
                     seen = generation;
                     tracks_.clear();
-                    history_.clear();
-                    bag_[0].clear();
-                    bag_[1].clear();
                     bad_.clear();
-                    place_ = 0;
-                    last_[0] = last_[1] = -1;
                     scanning_ = false;
                     scan_.src.reset();
                     for (auto& d : decks_) {
                         d->leaving = true;
                         d->rate = 1. / (.5 * kRate);
                     }
-                    if (!folder.empty())
-                        list(fs::path(folder), false);
+                    at_ = -1;
+                    if (!folder.empty()) {
+                        const int packs = gather(fs::path(folder));
+                        at_ = resumeAt(tracks_, packs, resume);
+                    }
                     count_ = int(tracks_.size());
                     failed = 0;
                     fresh = true;
                     std::lock_guard<std::mutex> lock(mutex_);
                     marks_.clear();
                 }
-                const int mode = mode_.load(std::memory_order_relaxed);
-                if (mode == 0 || mode == 1)
-                    menuWanted_ = mode == 0;
                 const int f = forward_.load(std::memory_order_relaxed), b = back_.load(std::memory_order_relaxed);
                 const Deck* current = decks_.empty() || decks_.back()->leaving ? nullptr : decks_.back().get();
                 if (!tracks_.empty() && failed < 3) {
@@ -1070,8 +1214,6 @@ class Music : public SnowMusic {
                         ok = change(-1, kRate);
                     else if (f != forward)
                         ok = change(1, kRate);
-                    else if (int(current->track.menu) != pool())
-                        ok = change(1, kFade);
                     else if (current->done && current->queued() <= current->overlap)
                         ok = change(1, current->queued());
                     failed = ok ? 0 : failed + 1;

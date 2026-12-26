@@ -557,6 +557,41 @@ struct Rail {
     }
 };
 
+// The turbo: a whoosh as it lights and a whine spooling up, a roar held while it burns, and the "pssh" of the valve after.
+struct Turbo {
+    Rng r{0x7a11b0c5u};
+    Band whoosh{900., 1.3}, roar{190., .9}, tear{2600., .7}, valve{4800., 1.1};
+    double level = 0., spool = 0., age = 10., off = 10., phase = 0., hit = 0., vent = 0.;
+    bool was = false;
+    void control(bool held) {
+        if (held && !was)
+            age = 0.;
+        if (!held && was && age > .25)
+            off = 0.;
+        was = held;
+        age += kStep;
+        off += kStep;
+        level += ((held ? 1. : 0.) - level) * lag(held ? .025 : .1);
+        spool += ((held ? 1. : 0.) - spool) * lag(held ? .5 : .16);
+        hit = age < 1.2 ? fade(age, 0., .015) * std::exp(-age / .2) : 0.;
+        vent = off < .8 ? fade(off, 0., .008) * std::exp(-off / .13) * (1. + .55 * std::sin(kTau * 23. * off)) : 0.;
+        whoosh.retune(420. + 3400. * std::min(1., age / .32), 1.3);
+        roar.retune(120. + 110. * spool, .9);
+        valve.retune(5600. - 3000. * std::min(1., off / .3), 1.1);
+    }
+    Stereo tick() {
+        if (level < 1e-4 && spool < 1e-3 && hit < 1e-4 && vent < 1e-4)
+            return {0., 0.};
+        const double x = r.noise(), z = r.noise();
+        phase += (380. + 1900. * spool) * kDt;
+        phase -= std::floor(phase);
+        const double whine = (std::sin(kTau * phase) + .4 * std::sin(2. * kTau * phase)) * .022 * spool * level;
+        const double deep_ = roar(x) * .17 * level + tear(z) * .050 * level;
+        const double y = whoosh(x) * .34 * hit + valve(z) * .17 * vent + deep_ + whine;
+        return {y * (1. + .1 * z * level * .3), y * (1. - .1 * z * level * .3)};
+    }
+};
+
 // Snow thrown off either side. It outlives edge contact by a moment.
 struct Spray {
     struct Fan {
@@ -1593,6 +1628,7 @@ struct Controls {
     std::atomic<float> cavern{0.f}; // in a tunnel
     std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
     std::atomic<float> wet{0.f}, spin{0.f}, gust{0.f}, hush{0.f}, groomer{0.f}, groomerPan{0.f};
+    std::atomic<float> turbo{0.f}; // alight or not
     std::atomic<int> knock{1}; // timber, for a caller that never says
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
@@ -1649,6 +1685,7 @@ class Engine {
     Board board;
     Spray spray;
     Rail rail;
+    Turbo turbo;
     double onRail = 0.;
     int railWas = 0;
     Cloth cloth;
@@ -2112,6 +2149,7 @@ class Engine {
         railWas = hard;
         spray.control(s, lip);
         cloth.velocity = v;
+        turbo.control(riding && controls.turbo.load(relaxed) > .5f);
         cloth.amount.target = .02 * std::min(1.6, v * v) * (.55 + .75 * aloft);
         space.close.target = 1. - .85 * open;
         space.cave.target = controls.cavern.load(relaxed);
@@ -2273,6 +2311,7 @@ class Engine {
         Stereo cued, menus;
         kit.tick(cued, menus);
         mixdown += cued * eg;
+        mixdown += turbo.tick() * eg;
         const double fx = volEffects.tick(), people = volCrowd.tick();
         mixdown = mixdown * fx;
         mixdown += crowd.tick() * (people * (1. - .44 * under_)) + rival.tick() * (fx * clear) + signals.tick() * (awake * fx) + menus * fx;
@@ -2387,6 +2426,7 @@ class SnowAudio {
         engine_->controls.groomerPan.store(clean(pan, -1.f, 1.f), std::memory_order_relaxed);
     }
     void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
+    void turbo(float on) { engine_->controls.turbo.store(on, std::memory_order_relaxed); }
     // Finish-line crowd: nearness 0..1 and side -1..1.
     void cavern(float k) { engine_->controls.cavern.store(clean(k, 0.f, 1.f), std::memory_order_relaxed); }
     void crowd(float level, float pan) {

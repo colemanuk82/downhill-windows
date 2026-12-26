@@ -3632,20 +3632,31 @@ struct UiO {
     float2 hs [[flat]];
     float4 c [[flat]];
     float4 k [[flat]];
+    float4 t [[flat]];
 };
 vertex UiO uiV(uint vid [[vertex_id]], uint iid [[instance_id]], const device UIQ* Q [[buffer(0)]],
                constant F4& S [[buffer(1)]]) {
     UIQ q = Q[iid];
     float2 u = float2(float(vid & 1u), float(vid >> 1));
     UiO o;
-    float2 p = q.r.xy + u * q.r.zw;
+    float2 l = (u - 0.5f) * q.r.zw, m = float2(l.x - q.t.y * l.y, l.y);
+    float cs = cos(q.t.x), sn = sin(q.t.x);
+    float2 p = q.r.xy + q.r.zw * 0.5f + float2(cs * m.x - sn * m.y, sn * m.x + cs * m.y);
     o.pos = float4(p.x / S.x * 2.0f - 1.0f, 1.0f - p.y / S.y * 2.0f, 0.0f, 1.0f);
     o.uv = mix(q.uv.xy, q.uv.zw, u);
     o.hs = q.r.zw * 0.5f;
-    o.p = (u - 0.5f) * q.r.zw;
+    o.p = l;
     o.c = q.c;
     o.k = q.k;
+    o.t = q.t;
     return o;
+}
+static float uiNoise(float2 p) { // soft lumps, 0..1
+    float2 i = floor(p), f = p - i;
+    f = f * f * (3.0f - 2.0f * f);
+    float a = fract(sin(dot(i, float2(12.9898f, 78.233f))) * 43758.5453f), b = fract(sin(dot(i + float2(1, 0), float2(12.9898f, 78.233f))) * 43758.5453f);
+    float c = fract(sin(dot(i + float2(0, 1), float2(12.9898f, 78.233f))) * 43758.5453f), d = fract(sin(dot(i + float2(1, 1), float2(12.9898f, 78.233f))) * 43758.5453f);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 fragment float4 uiF(UiO in [[stage_in]], texture2d<float> A [[texture(0)]], texture2d<float> AD [[texture(1)]]) {
     float a = in.c.w;
@@ -3655,6 +3666,64 @@ fragment float4 uiF(UiO in [[stage_in]], texture2d<float> A [[texture(0)]], text
         float4 b = adBox(int(in.k.y + 0.5f)), t = AD.sample(sLin, b.xy + b.zw * clamp(in.uv, 0.004f, 0.996f), level(max(log2(b.z * 4096.0f / max(in.hs.x * 2.0f, 1.0f)), 0.0f)));
         a *= t.w;
         return float4(t.xyz * in.c.xyz * a, a);
+    }
+    if (ty == 7) { // big lettering, from distances (Loud.h): k.y the picture's span from nought to one in pixels, k.z how far the edge is pushed out
+        float v = A.sample(sLin, in.uv).x, d = (0.5f - v) * in.k.y - in.k.z;
+        a *= sat(0.5f - d) * (u.y >= in.t.w ? 1.0f : 0.0f);
+        if (a <= 0.0f)
+            return float4(0.0f);
+        float3 col = in.c.xyz;
+        if (in.t.z > 0.0f) { // lighter at the head, deeper at the foot, and a rim of light under the top edges
+            col = mix(col, float3(1.0f), in.t.z * 0.55f * (1.0f - ss(0.22f, 0.54f, u.y)));
+            col *= 1.0f - in.t.z * 0.26f * ss(0.52f, 0.78f, u.y);
+            float above = (0.5f - A.sample(sLin, in.uv - float2(0.0f, in.k.w)).x) * in.k.y;
+            col = mix(col, float3(1.0f), in.t.z * sat(above + 0.5f) * sat(-d - in.k.y * 0.045f));
+        }
+        if (in.t.w > 0.0f && in.t.w < 1.0f) // the surface of what has filled it
+            col = mix(col, float3(1.0f), 0.8f * (1.0f - ss(0.0f, 0.045f, u.y - in.t.w)));
+        return float4(col * a, a);
+    }
+    if (ty == 8) { // a torn sticker: k.w how torn, k.z the halftone's pitch, t.z its strength, t.w the ink round it
+        float r = in.k.y;
+        float2 q = fabs(in.p) - in.hs + r;
+        float d = length(max(q, 0.0f)) + min(max(q.x, q.y), 0.0f) - r;
+        float along = fabs(in.p.x) / in.hs.x > fabs(in.p.y) / in.hs.y ? in.p.y * 1.7f + 31.0f : in.p.x;
+        float side = (in.p.x > 0.0f ? 1.0f : 0.0f) + (in.p.y > 0.0f ? 17.0f : 0.0f);
+        d += in.k.w * (uiNoise(float2(along / 38.0f, side)) * 0.8f + uiNoise(float2(along / 6.0f, side + 5.0f)) * 0.45f);
+        a *= sat(0.5f - d);
+        if (a <= 0.0f)
+            return float4(0.0f);
+        float3 col = in.c.xyz;
+        if (in.k.z > 0.0f) {
+            float2 g = float2(in.p.x + in.p.y, in.p.y - in.p.x) * 0.7071f / in.k.z;
+            float dot_ = length(g - floor(g) - 0.5f) * in.k.z, rad = in.k.z * 0.52f * ss(0.35f, 1.05f, u.x) * in.t.z;
+            col = mix(col, col * 0.62f, sat(rad - dot_ + 0.5f));
+        }
+        if (in.t.w > 0.0f)
+            col = mix(col, float3(0.04f, 0.03f, 0.08f), sat(d + in.t.w + 0.5f));
+        return float4(col * a, a);
+    }
+    if (ty == 9) { // a puff of spray paint, with its spatter
+        float2 q = in.p / in.hs;
+        float r = length(q), n = uiNoise(in.p / 7.0f + in.t.z * 13.0f), m = uiNoise(in.p / 34.0f + in.t.z * 7.0f);
+        float body = 1.0f - ss(0.42f, 0.92f, r + (m - 0.5f) * 0.55f), mist = 1.0f - ss(0.55f, 1.0f, r);
+        a *= sat(body * (0.82f + 0.3f * n) + mist * ss(0.66f, 0.80f, n));
+        return float4(in.c.xyz * a, a);
+    }
+    if (ty == 10) { // flames: t.z the time, t.w how long for its height
+        float x = u.x * in.t.w * 2.2f, up = 1.0f - u.y;
+        float n = uiNoise(float2(x + in.t.z * 3.0f, up * 2.0f - in.t.z * 7.0f)) * 0.65f + uiNoise(float2(x * 2.3f + 9.0f, up * 4.0f - in.t.z * 11.0f)) * 0.35f;
+        float heat = n * 1.5f - up + 0.02f - 0.6f * ss(0.8f, 1.0f, fabs(u.x - 0.5f) * 2.0f);
+        a *= ss(0.0f, 0.16f, heat);
+        float3 col = mix(float3(1.0f, 0.22f, 0.06f), float3(1.0f, 0.62f, 0.04f), ss(0.1f, 0.4f, heat));
+        col = mix(col, float3(1.0f, 0.96f, 0.6f), ss(0.45f, 0.85f, heat));
+        return float4(col * a, a);
+    }
+    if (ty == 11) { // a star burst: k.y its points
+        float r = length(in.p) / in.hs.x, turn = atan2(in.p.y, in.p.x) * in.k.y / 6.2831853f;
+        float tip = 0.56f + 0.44f * (1.0f - fabs(fract(turn) - 0.5f) * 2.0f);
+        a *= sat((tip - r) * in.hs.x + 0.5f);
+        return float4(in.c.xyz * a, a);
     }
     if (ty == 1)
         a *= A.sample(sLin, in.uv).x;

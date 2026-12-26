@@ -58,7 +58,11 @@ A pipe has seven and a big air hill eight. Flags, rivals, speed and race places 
 
 An open mountain asks different things: the five snowmen, FROST in one run, every named place and hidden cairn, a ride down every named run, the gorge jumped, a speed through the speed trap, and a top three and a win where there are races. The Long Fall keeps one list for all three stages, with the snowmen and letters shared out down it.
 
-**Records** are kept for every mountain: medals in each mode, goals, snowmen, and totals for everything you have ridden. Choose **Records** on the main menu. Golds, snowmen, goals and stars earn jackets, boards and riders. Mountains and modes are never locked.
+**Records** are kept for every mountain: medals in each mode, goals, snowmen, and totals for everything you have ridden. Choose **Records** on the main menu. Golds, snowmen, goals and stars earn jackets, boards and riders. Modes are never locked.
+
+**Mountains are prizes** (Windows). Five are open from the start: Halden, La Dôle, Scrapyard Park, Powder Birches and the open mountain Larkspur Face. The rest are won by medals, goals, lessons or career events, so riding only the career, or never riding it, opens everything. A locked mountain shows what wins it. Anything you have already ridden stays open, and **All mountains open** in Options opens the lot.
+
+**Conditions** (Windows). Before a ride from the Ride page or on an open mountain, pick the time of day, weather and snow, or take **Surprise me**. It remembers your choice, so pressing start twice rides. Career, tour and lessons set their own.
 
 ### Career, riders and boards (Windows)
 
@@ -292,7 +296,7 @@ An arcade cabinet of the late 1990s has got into the mountain. He names the mode
 
 ## Music
 
-Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Files in `music\menu` play in the menus. **N** skips a song. The music thins out in big air and comes back as you land. Saved replays have no music in them.
+Put MP3, OGG, WAV or FLAC files in a folder called `music` beside `Downhill.exe`. Those there and in `music\menu` are one list, played in file name order through menus and rides, and the next launch goes on with the next song. **N** or **D-pad left** skips (in menus, press the left stick in). The music thins out in big air and comes back as you land. Saved replays have no music in them.
 
 ## Photo mode
 
@@ -331,7 +335,7 @@ Every two consecutive gates add 0.5× to your multiplier, up to **5×**. It appl
 | Press on the snow | Tuck and brake | RT + LT, or left stick held back | R2 + L2, or left stick held back |
 | Photo mode | F | From the pause menu | From the pause menu |
 | Options, from title or pause | O | View | Share |
-| Skip a song | N | | |
+| Skip a song (Windows; in menus press the left stick in) | N | D-pad left | D-pad left |
 | Main menu, from pause or results | Home | B, from results | Circle, from results |
 
 Tap a flip button for one rotation. Hold it on a big drop to go around again. **R** restarts the run, **M** toggles sound and **Control + Command + F** toggles full screen.
@@ -341,7 +345,7 @@ Tap a flip button for one rotation. Hold it on a big drop to go around again. **
 
 Pair in **System Settings > Bluetooth** or connect by USB if your controller supports it. Downhill recognizes Xbox, DualShock 4, DualSense and other extended gamepads supported by macOS. Prompts follow the device you use. Disconnecting the active controller pauses the ride.
 
-The D-pad can steer, tuck or brake (on Windows it tucks and brakes only, and right is the head torch). In the pause menu, move up or down and press **A** or **Cross** to select an item. Press **B** or **Circle** to resume. Toggle landing and collision feedback under **Downhill > Controller Vibration**.
+The D-pad can steer, tuck or brake (on Windows it tucks and brakes only, right is the head torch and left skips the song). In the pause menu, move up or down and press **A** or **Cross** to select an item. Press **B** or **Circle** to resume. Toggle landing and collision feedback under **Downhill > Controller Vibration**.
 
 </details>
 

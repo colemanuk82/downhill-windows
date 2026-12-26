@@ -50,7 +50,7 @@ struct Options {
     // ---- sound, 0..100. sound mirrors the M key
     int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0, announcer = 2, announcerVol = 100;
     // ---- riding. rivals mirrors the title's V
-    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1, torch = 0;
+    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1, torch = 0, allOpen = 0;
     // ---- pad
     int deadZone = 15, stickSens = 100, vibration = 100, swapTriggers = 0;
     // ---- accessibility
@@ -198,6 +198,7 @@ inline const std::vector<OptItem>& optItems() {
         toggle(T_RIDE, "autoReplay", "Replay after the finish", &O::autoReplay, "Show the best trick of a score run");
         action(T_RIDE, K_ACTION, "replays", "Open saved replays", DO_REPLAYS, "Films saved from the results screen");
         toggle(T_RIDE, "tips", "Riding tips", &O::tips, "Short hints along the bottom of the screen");
+        toggle(T_RIDE, "allOpen", "All mountains open", &O::allOpen, "Ride anything now. Off: mountains are won by riding, as prizes");
         action(T_RIDE, K_ACTION, "tipsAgain", "Show tips again", DO_TIPS, "Each tip is shown once. This brings them all back");
         choice(T_RIDE, "camDistance", "Camera distance", &O::camDistance, DIST, 3, "How far behind the rider the camera follows");
         choice(T_RIDE, "camHeight", "Camera height", &O::camHeight, HIGH, 3, "How far above the rider the camera sits");

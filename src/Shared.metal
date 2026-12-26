@@ -155,7 +155,7 @@ struct PostU {
     F4 m, n; // the light of the hour: gain in the highlights, w how much colour is lost; gain in the shadows, w how much of all this
 }; // exposure, frame, vignette, desat; sun ndc xy, sun visible, fade
 struct UIQ {
-    F4 r, uv, c, k;
+    F4 r, uv, c, k, t; // t: turned (radians), leaning, and two numbers the kind reads
 };
 
 enum {

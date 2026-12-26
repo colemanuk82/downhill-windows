@@ -738,6 +738,7 @@ struct CamRig {
     float lookX = 0, lookY = 0, lookA = 0, lookB = 0; // the right stick, and how far the lens has gone round him for it
     float rush = 1; // how much of the sense of speed to give; less for a player who asked for calm
     float slowV = 0, surge = 0; // the lens is left behind when he pulls away, and he comes back to it when he brakes
+    float turbo = 0;            // and flung back while the turbo burns
     float tight = 1;            // drawn in, where timber or the ground comes between the lens and him: an open mountain only
     bool ready = false;
     Cam out{};
@@ -784,9 +785,10 @@ struct CamRig {
         toA(yaw, tube ? wrapA(vy - runs) * .34f + runs : vy * .92f + b.ant * .06f, tube ? 2.6f : 3.4f);
         const float fast = ss(9, 31, b.speed) * rush; // the faster, the wider and lower
         to(slowV, b.speed, 1.1f);
-        to(surge, mx(-.45f, mn(1.1f, (b.speed - slowV) * .16f)) * rush + (s.boost > 0 ? .35f * rush : 0.f), 3.5f);
+        to(surge, mx(-.45f, mn(1.1f, (b.speed - slowV) * .16f)) * rush, 3.5f);
+        to(turbo, s.burning ? rush : 0.f, s.burning ? 14.f : 2.4f); // the turbo: the lens snaps back and wide, and comes home gently
         const float away = ss(5, 29, b.speed); // in close when he is slow, and drawing back as the pace comes up
-        float dist = lrp(3.7f, 6.1f, away) + .35f * airS + .45f * flipA + surge;
+        float dist = lrp(3.7f, 6.1f, away) + .35f * airS + .45f * flipA + surge + .85f * turbo;
         if (s.phase == DONE)
             dist = lrp(dist, 4.6f, sat(s.doneT / 2));
         dist *= back;
@@ -886,18 +888,20 @@ struct CamRig {
         float ra = std::atan2(d.y, std::hypot(d.x, d.z)), aim = std::atan2(d.x, d.z);
         to(pitch, mx(CO.open ? -.46f - .34f * ss(.45f, 1.1f, -(gx * hd.x + gz * hd.z)) : -.46f, mn(.06f, ra + lrp(.145f, -.02f, airS))), 5.5f);
         to(roll, .48f * b.lean * (1 - b.brake) * sat(b.speed / 8), 5);
-        to(fov, .75f + .22f * fast + .05f * b.tuck * fast + (s.boost > 0 ? .13f * rush : 0.f) + .02f * airS, s.boost > 0 ? 4.5f : 2.5f);
+        to(fov, .75f + .22f * fast + .05f * b.tuck * fast + .02f * airS, 2.5f);
         if (s.pulse.landing > shake)
             shake = s.pulse.landing;
+        if (s.pulse.nitro)
+            shake = mx(shake, .45f * rush);
         if (s.pulse.hit)
             shake = 1;
         shake *= std::exp(-dt * 5);
-        float rough = ((b.air > 0 ? .15f : .35f + .8f * std::fabs(b.lean) + .7f * sp + 1.5f * fast * fast) * sat(b.speed / 6) + 7 * shake) * steady,
+        float rough = ((b.air > 0 ? .15f : .35f + .8f * std::fabs(b.lean) + .7f * sp + 1.5f * fast * fast + 1.6f * turbo) * sat(b.speed / 6) + 7 * shake) * steady,
               y = yaw + .05f * turn + wrapA(aim - yaw) * .30f + .0010f * rough * gn(t * 8, 5.f, 224u),
               pt = pitch + .0011f * rough * (gn(t * 11, 3.f, 222u) + .5f * gn(t * 23, 4.f, 223u)) - .05f * shake * steady,
               r = roll + .0020f * rough * gn(t * 9, 7.f, 226u);
         V3 p = pos;
-        float th = fov;
+        float th = fov + .17f * turbo;
         to(blendT, s.phase == READY ? 0.f : 1.f, 1.7f);
         float q = ss(0, .97f, blendT);
         if (q < 1) {

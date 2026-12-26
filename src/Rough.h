@@ -353,9 +353,9 @@ struct Rough {
                 }
                 if (!fits)
                     continue;
-                for (int g = 0; g < NGATE; g++) // a gate beside it can still be made from the way round
-                    if (w.gates[g].z > z0 - 8 && w.gates[g].z < z1 + 20)
-                        fits &= std::fabs(w.gates[g].x - w.xc(w.gates[g].z) - p.clean) < 3.4f;
+                for (auto& g : w.turns) // a turn of the line beside it can still be made from the way round
+                    if (g.z > z0 - 8 && g.z < z1 + 20)
+                        fits &= std::fabs(g.x - w.xc(g.z) - p.clean) < 3.4f;
                 for (auto& r : CO.rails) // never across the way on to a rail, or under one
                     if (z0 < r.z1 + 12 && z1 > r.z0 - 30) {
                         const float a = mn(r.dx0, r.dx1) - 2.5f, b = mx(r.dx0, r.dx1) + 2.5f;

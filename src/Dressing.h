@@ -434,8 +434,8 @@ static bool dressRoom(const World& W, const Life& L, float x, float z, float pad
     const float off = std::fabs(x - W.xc(z)) - W.hw(z);
     if (z < za || z > zb || off < .3f || !sceneryClear(W, x, z, pad) || std::fabs(x - liftX(L, z)) < 4.5f + pad)
         return false;
-    for (int i = 0; i < NGATE; i++)
-        if (std::fabs(z - W.gates[i].z) < 9 && std::fabs(x - W.gates[i].x) < 8 + pad)
+    for (auto& g : W.turns) // every turn of the line, with a gate on it or not
+        if (std::fabs(z - g.z) < 9 && std::fabs(x - g.x) < 8 + pad)
             return false;
     for (auto& g : W.poles)
         if (std::fabs(z - g.z) < 5 && std::fabs(x - g.x) < 4.5f + pad)

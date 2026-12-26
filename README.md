@@ -59,6 +59,7 @@ You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. [w
 | Boost | Shift | B | Circle |
 | Swap stance | C | X | Square |
 | Head torch | L | D-pad right | D-pad right |
+| Next song | N | D-pad left | D-pad left |
 | Pause | Esc | Menu | Options |
 
 Every key can be changed. The [full guide](GUIDE.md) has the rest: special tricks, modes, goals and every mountain.

@@ -462,8 +462,8 @@ struct Ghost {
         best.clear();
         bestTime = 0;
         float t = 0;
-        // a ghost saved before the last four numbers were added to Body is read with them at nothing
-        if (fread(h, sizeof h, 1, f) != 1 || h[0] != MAGIC || (h[1] != sizeof(Body) && h[1] != sizeof(Body) - 16) || h[2] > 30 * 700 || fread(&t, 4, 1, f) != 1)
+        // a ghost saved before the later numbers were added to Body (the special's four, then the turbo's one) is read with them at nothing
+        if (fread(h, sizeof h, 1, f) != 1 || h[0] != MAGIC || (h[1] != sizeof(Body) && h[1] != sizeof(Body) - 4 && h[1] != sizeof(Body) - 20) || h[2] > 30 * 700 || fread(&t, 4, 1, f) != 1)
             return false;
         std::vector<Body> b(h[2], Body{});
         for (Body& q : b)
@@ -635,6 +635,7 @@ struct Field {
         q.s.rival = q.s.deep = true;
         q.s.play = play;
         q.s.style = (uint32_t)i + 1;
+        q.s.eager = play == PLAY_PRACTICE ? 2.f : level == 0 ? .65f : level == 1 ? .4f : .25f; // cruising ones wait for a good tankful; company never lights it
         q.s.goofy = i % 3 == 1;
         q.s.careless = level == 0 ? .06f : level == 2 ? .06f : .1f; // cruising riders blunder into the bumps most
         q.wander = R.r(0, 100);

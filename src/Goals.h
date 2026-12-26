@@ -182,6 +182,7 @@ struct Goals {
     uint places = 0, cairns = 0, ridden = 0;
     int menElse = 0, placesElse = 0, cairnsElse = 0, riddenElse = 0, lettersElse = 0; // the last: collected higher up this run
     int letterFirst = 0; // which letter of the word is the first one here
+    uint lettersWere = 0; // and which were collected higher up, a bit for each of the word's
     float fastest = 0;   // through a speed trap, m/s
     V3 viewer{};         // whom the letters turn to face
     std::string here;    // this stage's page
@@ -200,6 +201,18 @@ struct Goals {
     std::string page; // the course's page of the record book, as load() was given it
     // ---- this run
     uint spelled = 0;     // letters collected
+    // The whole word in one run pays, once: WORD_BONUS on the score, flat, and a full meter (payWord). For the screen:
+    // wordPaid from then to the end of the run, wordAge the seconds since (9 or more: not just now)
+    static constexpr long WORD_BONUS = 10000;
+    bool wordNow = false, wordPaid = false; // completed on this tick; and this run
+    float wordAge = 99;
+    void payWord(Sim& s) const { // after step(). Only the window's own rides come here: the machines that set the medals never do
+        if (!wordNow)
+            return;
+        s.boost = 1;
+        if (s.play == PLAY_SCORE || s.play == PLAY_FREE || s.play == PLAY_PRACTICE)
+            s.score += WORD_BONUS;
+    }
     int smashed = -1;     // snowman ridden into on this tick
     std::string news;     // "Rail 12 of 34", when something advanced on this tick
     int added[5] = {0, 0, 0, 0, 0}; // this run's new snowmen, rails, drops, kickers, flags
@@ -372,6 +385,8 @@ struct Goals {
     // on to the next stage in the same run (after begin and load): the letters in hand and what the run has added come too
     void carry(const Goals& was) {
         lettersElse = was.lettersElse + countBits(was.spelled, NLETTER);
+        lettersWere = was.lettersWere | was.spelled << was.letterFirst;
+        wordPaid = was.wordPaid, wordAge = was.wordAge;
         for (int k = 0; k < 5; k++)
             added[k] = was.added[k];
         doneAtStart = was.doneAtStart;
@@ -461,6 +476,7 @@ inline void Goals::plan(const World& W) {
     flags = rivals = nReach = 0;
     places = cairns = ridden = 0;
     menElse = placesElse = cairnsElse = riddenElse = lettersElse = letterFirst = 0;
+    lettersWere = 0;
     fastest = 0;
     dirty = false;
     secretKind = -1;
@@ -613,7 +629,7 @@ inline void Goals::plan(const World& W) {
                 if (field)
                     add(GOAL_RIVALS, "Put 5 rivals down", 5);
             } else if (posts) {
-                const int n = std::clamp(5 * (int)std::lround(NGATE * .7f / 5), 15, 40);
+                const int n = std::clamp(5 * (int)std::lround(NGATE * .5f / 5), 10, 40);
                 add(GOAL_FLAGS, fmtText("Flatten %d flags", n), (float)n);
             }
         }
@@ -811,6 +827,8 @@ inline void Goals::begin(const Sim& s, bool everything, int rivalsDown) {
     fly = 0;
     wasAir = s.air;
     spelled = 0;
+    wordNow = wordPaid = false;
+    wordAge = 99;
     spotDeg = spotAir = 0;
     tricks0 = s.tricks;
     runTricks0 = realTricks(s);
@@ -818,6 +836,7 @@ inline void Goals::begin(const Sim& s, bool everything, int rivalsDown) {
     respawn0 = s.respawns;
     lastZ = s.p.z;
     lettersElse = 0;
+    lettersWere = 0;
     for (float& c : cover)
         c = 0;
     flags0 = s.flags;
@@ -934,6 +953,8 @@ inline bool Goals::achieved(size_t g, const Sim& s) const {
 inline int Goals::step(const Sim& s, int rivalsDown) {
     smashed = -1;
     news.clear();
+    wordNow = false;
+    wordAge = mn(99.f, wordAge + Sim::DT);
     if (full && s.phase == RIDE) {
         for (size_t i = 0; i < men.size(); i++) { // ridden into: within 1.6 m across, and at his height
             const Snowman& m = men[i];
@@ -945,7 +966,7 @@ inline int Goals::step(const Sim& s, int rivalsDown) {
                 news = fmtText("Snowman %d of %d", menElse + countBits(found, men.size()), (int)list[(size_t)std::max(0, find(GOAL_SNOWMEN))].need);
             }
         }
-        if (open(GOAL_LETTERS))
+        { // there to be had every run, done or not
             for (int i = 0; i < (int)letters.size(); i++) {
                 const V3 l = letters[(size_t)i];
                 if (!((spelled >> i) & 1u) && std::hypot(s.p.x - l.x, s.p.z - l.z) < 1.9f && std::fabs(s.p.y + 1 - l.y) < 2.4f) {
@@ -953,6 +974,9 @@ inline int Goals::step(const Sim& s, int rivalsDown) {
                     news = fmtText("%c   %d of %d", LETTER_WORD[letterFirst + i], lettersElse + countBits(spelled, NLETTER), NLETTER);
                 }
             }
+        }
+        if (!wordPaid && lettersElse + countBits(spelled, NLETTER) >= NLETTER)
+            wordNow = wordPaid = true, wordAge = 0;
         if (open(GOAL_SECRET) && std::hypot(s.p.x - secret.x, s.p.z - secret.z) < 2.f && std::fabs(s.p.y - secret.y) < 2.5f)
             credit(GOAL_SECRET); // told below, as it is done
         if (s.grind >= 0 && s.grindT > .25f && !railIn(rails, (size_t)s.grind)) {
@@ -1297,7 +1321,7 @@ inline void Goals::show(const World& W, float dt, bool spell, bool marks) {
             broken(W, i);
     }
     turn += dt;
-    const uint hideL = spell && open(GOAL_LETTERS) ? spelled : 31u;
+    const uint hideL = spell ? spelled : 31u;
     for (size_t i = 0; i < nl; i++) {
         const bool hidden = (hideL >> i) & 1u;
         if (!whole && hidden == (((shownLetters >> i) & 1u) != 0) && (hidden || dt <= 0))

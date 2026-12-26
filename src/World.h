@@ -263,6 +263,70 @@ struct Course {
                                 {487, 5},  {592, -4},    {642, 4},      {686, 0},  {802, -4}, {847, 3},     {889, 0},
                                 {986, -5}, {1050, 5},    {1137, -4.5f}, {1187, 4}, {1229, 0}, {1366, -3},   {1402, 1}};
     std::vector<std::string> credits;
+    // Every turn of the run as it was laid: the line down it (lineX), which timber, width and worn snow are built round. Gates
+    // stand at only some of them (thinGates). Empty: as written, a gate at every one
+    std::vector<GateK> line;
+    bool thinned() const { return !line.empty(); }
+    const std::vector<GateK>& turns() const { return line.empty() ? gates : line; }
+    static constexpr int GATES_LEAST = 20; // a knockout needs one for each rider to go, and five over (Field.h)
+    // Keeps the turns that mean something: before a lip, at the top of a bend, the fork; and well apart. A dynamic programme over
+    // which to keep, so the spacing is judged as a whole and not from the top down
+    void thinGates() {
+        const int n = (int)gates.size();
+        if (open || n <= 8)
+            return;
+        const int k = mode == MODE_RACE ? std::min(n, std::max(GATES_LEAST, (int)std::lround(n * .44f))) : std::max(8, (int)std::lround(n * .45f));
+        if (k >= n)
+            return;
+        line = gates;
+        std::vector<float> worth((size_t)n, 0.f);
+        for (int i = 0; i < n; i++) {
+            const GateK& g = gates[(size_t)i];
+            float w = 0;
+            auto ahead = [&](float z, float from, float to, float much) {
+                if (z - g.z > from && z - g.z < to)
+                    w = mx(w, much);
+            };
+            for (auto& q : kicks)
+                ahead(q.z, 14, 70, 1.4f);
+            for (auto& q : drops)
+                ahead(q.z, 14, 70, 1.2f);
+            for (auto& q : rails)
+                ahead(q.z0, 8, 55, .8f);
+            if (i > 0 && i + 1 < n) { // how far it stands off the straight line between its neighbours: the more, the more of a turn
+                const GateK &a = gates[(size_t)i - 1], &b = gates[(size_t)i + 1];
+                w += mn(1.5f, std::fabs(g.dx - lrp(a.dx, b.dx, (g.z - a.z) / mx(1.f, b.z - a.z))) * .22f);
+            }
+            worth[(size_t)i] = w + (i == fork ? 100.f : 0.f);
+        }
+        const float mean = finish / (k + .6f);
+        auto apart = [&](float gap) { const float d = (gap - mean) / mean; return 3.f * d * d + (gap < .55f * mean ? 20.f : 0.f); };
+        std::vector<float> best((size_t)n * k, -1e9f);
+        std::vector<int> from((size_t)n * k, -1);
+        for (int i = 0; i < n; i++) // the first within reach of the start: a checkpoint's bank has to get him there
+            best[(size_t)i * k] = worth[(size_t)i] - apart(gates[(size_t)i].z * 1.5f) - (gates[(size_t)i].z > 125 ? 30.f : 0.f);
+        for (int c = 1; c < k; c++)
+            for (int i = c; i < n; i++)
+                for (int j = c - 1; j < i; j++) {
+                    const float v = best[(size_t)j * k + c - 1] + worth[(size_t)i] - apart(gates[(size_t)i].z - gates[(size_t)j].z);
+                    if (v > best[(size_t)i * k + c])
+                        best[(size_t)i * k + c] = v, from[(size_t)i * k + c] = j;
+                }
+        int at = -1;
+        float top = -1e9f;
+        for (int i = k - 1; i < n; i++)
+            if (const float v = best[(size_t)i * k + k - 1] - apart(finish - gates[(size_t)i].z); v > top)
+                top = v, at = i;
+        std::vector<GateK> kept((size_t)k);
+        int split = -1;
+        for (int c = k - 1; c >= 0 && at >= 0; c--, at = from[(size_t)at * k + c + 1]) {
+            kept[(size_t)c] = gates[(size_t)at];
+            if (at == fork)
+                split = c;
+        }
+        gates = kept;
+        fork = split;
+    }
     int crowd = -1; // people at the finish; -1: by the course
     int edition = 0; // goes up when a mountain is re-laid: times, scores, ghosts and finds on the old one no longer count
     std::string book() const { return edition ? id + "~" + std::to_string(edition) : id; } // its page of the record book
@@ -330,6 +394,7 @@ struct Course {
                                {2010, 4}, {2070, -3}, {2205, 4}, {2260, 0}, {2365, -4}, {2420, 3}, {2468, 0}, {2565, -3}, {2678, 4},
                                {2712, 0}, {2800, -3}, {2830, 1}})
             c.gates.push_back(g);
+        c.thinGates();
         return c;
     }
 
@@ -560,7 +625,10 @@ struct Course {
         edition += mode == MODE_RACE || mode == MODE_PARK; // steepened, below
         if (fork >= (int)gates.size())
             fork = -1;
-        return gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 7100;
+        const bool ok = gates.size() >= 2 && gates.size() <= 60 && finish > 200 && finish < 7100;
+        if (ok)
+            thinGates();
+        return ok;
     }
     // The surveyed runs are gentler than they feel on snow, so a race or a park is tipped further downhill: the whole mountain is
     // sheared with it, near ground and far, so nothing comes apart. The start and the finish keep their own slope.
@@ -822,6 +890,7 @@ struct World {
     std::vector<Obst> obst;
     std::vector<std::vector<int>> bins;
     Gate gates[64], alternate;
+    std::vector<Gate> turns; // every turn of the line, gate or not (Course::turns)
     std::vector<Gate> poles; // the slalom, laid over the last stretch of the run: the middle of each pair
     float poleZ = 0;         // where it starts
     // ---- flags that go down when somebody rides over them: gates, slalom panels and the markers at the lips
@@ -1394,18 +1463,21 @@ struct World {
         gx = (H(x + e, z) - H(x - e, z)) / (2 * e);
         gz = (H(x, z + e) - H(x, z - e)) / (2 * e);
     }
-    // the line that threads every gate, used to keep timber off it and to steer the test rider
+    // the line that threads every turn of the run, used to keep timber off it and to steer the test rider
     float lineX(float z) const {
         if (CO.open)
             return open.ways.empty() ? xc(z) : open.x(0, z);
-        if (z <= gates[0].z)
-            return lrp(xc(z), gates[0].x, ss(gates[0].z - 45, gates[0].z, z));
-        for (int i = 0; i + 1 < NGATE; i++)
-            if (z < gates[i + 1].z && (gates[i + 1].z - gates[i].z > 130 || CO.bendy)) // few gates, or bends: follow the course between them
-                return xc(z) + lrp(gates[i].x - xc(gates[i].z), gates[i + 1].x - xc(gates[i + 1].z), ss(gates[i].z, gates[i + 1].z, z));
-            else if (z < gates[i + 1].z)
-                return lrp(gates[i].x, gates[i + 1].x, ss(gates[i].z, gates[i + 1].z, z));
-        return lrp(gates[NGATE - 1].x, xc(z), ss(gates[NGATE - 1].z, gates[NGATE - 1].z + 30, z));
+        if (turns.empty())
+            return xc(z);
+        const int n = (int)turns.size();
+        if (z <= turns[0].z)
+            return lrp(xc(z), turns[0].x, ss(turns[0].z - 45, turns[0].z, z));
+        for (int i = 0; i + 1 < n; i++)
+            if (z < turns[i + 1].z && (turns[i + 1].z - turns[i].z > 130 || CO.bendy)) // few gates, or bends: follow the course between them
+                return xc(z) + lrp(turns[i].x - xc(turns[i].z), turns[i + 1].x - xc(turns[i + 1].z), ss(turns[i].z, turns[i + 1].z, z));
+            else if (z < turns[i + 1].z)
+                return lrp(turns[i].x, turns[i + 1].x, ss(turns[i].z, turns[i + 1].z, z));
+        return lrp(turns[n - 1].x, xc(z), ss(turns[n - 1].z, turns[n - 1].z + 30, z));
     }
     float kickH(float x, float z) const {
         float b = 0;
@@ -1454,7 +1526,7 @@ struct World {
             for (int i = std::max(0, (int)((a - G.z0) / G.dz)); i <= std::min((int)n - 1, (int)((b - G.z0) / G.dz)); i++)
                 v[(size_t)i] = low ? mx(v[(size_t)i], x) : mn(v[(size_t)i], x);
         };
-        for (auto& g : GATES)
+        for (auto& g : CO.turns())
             zone(least, g.z - 14, g.z + 14, std::fabs(g.dx) + 5.6f, true);
         if (FORK_GATE >= 0)
             zone(least, GATES[(size_t)FORK_GATE].z - 40, GATES[(size_t)FORK_GATE].z + 130, 11.5f, true);
@@ -1592,6 +1664,9 @@ struct World {
         G.pcz = CO.longRun() ? 450 + .5f * (Z_FINISH - 1450) : 450.f;
         for (int i = 0; i < NGATE; i++)
             gates[i] = {xc(GATES[(size_t)i].z) + GATES[i].dx, 0, GATES[i].z};
+        turns.clear();
+        for (auto& g : CO.turns())
+            turns.push_back({xc(g.z) + g.dx, 0, g.z});
         // Leave room for two inner flag panels without colliding. Aim uphill of the big lip.
         alternate = FORK_GATE < 0 ? Gate{0, 0, -500} : Gate{xc(gates[FORK_GATE].z) - 5.0f, 0, gates[FORK_GATE].z};
     }
@@ -1726,7 +1801,7 @@ struct World {
             }
             poles.push_back({x, H(x, z), z});
             sd = x > xc(z) ? -1 : 1;
-            z += 23 + 3.5f * u01(hashu((uint)poles.size() * 97u + 5u));
+            z += 31 + 4.5f * u01(hashu((uint)poles.size() * 97u + 5u)); // a quarter fewer than there were, in the same rhythm
         }
         if (poles.size() < 8)
             poles.clear();
