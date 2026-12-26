@@ -102,7 +102,7 @@ static void drawConditions(UI& ui, const CondView& v, float a) {
             ui.quad(r.x, r.y, r.z, r.w, WHITE, a * .08f, 0, 10);
         static const char* const NAME[3] = {"TIME OF DAY", "WEATHER", "SNOW"};
         const Col lead = sel ? INK : loud::CYAN, main = sel ? INK : WHITE;
-        ui.text(UI::KEY, x + 94, y + 25, NAME[i], lead, a, 0, 1.8f);
+        ui.shout(x + 94, y + 30, 30, NAME[i], lead, a, sel ? UI::inked() : UI::Shout{});
         ui.quad(x + 4, y + 20, 66, 66, INK, a, 0, 33);
         const float cx = x + 37, cy = y + 53;
         if (i == CR_TIME)
@@ -113,7 +113,7 @@ static void drawConditions(UI& ui, const CondView& v, float a) {
             icoSnow(ui, cx, cy, v.snow, a);
         const char* name = i == CR_TIME ? COND_HOURS[std::clamp(v.hour + 1, 0, NHOURS - 1)] : i == CR_WEATHER ? condSky(v.weather) : SNOW_NAMES[v.snow];
         const char* note = i == CR_TIME ? COND_HOUR_NOTES[std::clamp(v.hour + 1, 0, NHOURS - 1)] : i == CR_WEATHER ? condSkyNote(v.weather) : SNOW_NOTES[v.snow];
-        ui.text(UI::HUD, x + 94, y + 64, name, main, a);
+        ui.text(UI::HUD, x + 94, y + 65, name, main, a);
         ui.text(UI::MED, x + 94, y + 93, note, main, a);
         ui.quad(x + w - 128, y + 36, 100, 40, loud::NIGHT, a, 0, 9);
         ui.capButton(x + w - 114, y + 62, "←", (Act)(A_COND_LESS + i), a);
@@ -126,7 +126,7 @@ static void drawConditions(UI& ui, const CondView& v, float a) {
             ui.selRow(r, a);
         else
             ui.plate(r.x, r.y, r.z, r.w, loud::VIOLET, a * .9f);
-        ui.shout(x + 22, y + 45, 42, "SURPRISE ME", sel ? INK : WHITE, a);
+        ui.shout(x + 22, y + 45, 42, "SURPRISE ME", sel ? INK : WHITE, a, sel ? UI::inked() : UI::Shout{});
         if (a > .5f)
             ui.hot.push_back({r, A_COND_SURPRISE});
         y += 74;
@@ -136,8 +136,8 @@ static void drawConditions(UI& ui, const CondView& v, float a) {
             ui.selRow(g, a);
         else
             ui.plate(g.x, g.y, g.z, g.w, loud::LIME, a * .9f);
-        ui.shout(x + 22, y + 58, 60, "RIDE!", INK, a);
-        ui.cap(x + 220, y + 47, ui.pad ? ui.pad->jump : "Return", a, INK);
+        ui.shout(x + 22, y + 56, 62, "RIDE!", go ? INK : WHITE, a, go ? UI::inked() : UI::Shout{}); // as Surprise me
+        ui.cap(x + 220, y + 47, ui.pad ? ui.pad->jump : "Return", a, go ? INK : WHITE);
         if (a > .5f)
             ui.hot.push_back({g, A_COND_GO});
     }
@@ -176,8 +176,8 @@ static void drawLockCard(UI& ui, const LockView& v, float x, float y, float a) {
     drawPadlock(ui, x + 82, y + 114, 78, {.62f, .68f, .78f}, a);
     const float tx = x + 170;
     ui.chip(tx, y + 46, "LOCKED MOUNTAIN", loud::PINK, a, 24);
-    ui.shout(tx, y + 108, 72, v.name, WHITE, a);
-    ui.text(UI::MED, tx, y + 144, "Win it: " + v.wins, loud::YELLOW, a);
+    ui.shout(tx, y + 110, 72, v.name, loud::YELLOW, a);
+    ui.text(UI::MED, tx, y + 144, "Win it: " + v.wins, WHITE, a);
     ui.quad(tx, y + 158, 320, 12, WHITE, .18f * a, 0, 6);
     if (v.part > 0)
         ui.quad(tx, y + 158, mx(12.f, 320 * sat(v.part)), 12, loud::LIME, a, 0, 6);
@@ -208,6 +208,7 @@ static void drawPrize(UI& ui, const std::vector<std::string>& names, float t, fl
     const std::string more = names.size() > 2 ? "and " + std::to_string(names.size() - 2) + " more" : "";
     const float h = 82 + 66 * (float)std::min<size_t>(names.size(), 2) + (more.empty() ? 0 : 28);
     const float x = ui.W - 52 - w + (1 - in) * (w + 70), q = a * sat(in * 3);
+    ui.burst(x + 30, y + 24, 66, loud::PINK, q, 16, ui.still() ? 0.f : t * .2f);
     ui.plate(x, y, w, h, loud::YELLOW, q, .08f, -.012f);
     ui.shout(x + 38, y + 56, 46, "NEW MOUNTAIN!", loud::PINK, q);
     float ly = y + 124;

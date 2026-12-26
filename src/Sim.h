@@ -12,6 +12,7 @@ struct Input {
     bool boost = false; // held: spend the meter
     bool stance = false; // pressed: turn the board round and ride the other foot first
     float lean = 0;     // weight: -1 on the tail .. +1 on the nose
+    bool focus = false; // pressed: Focus on, and pressed again off
 }; // flip: -1 back, +1 front; only a fresh press counts
 // What a hit was, so that each mistake has its own sound. Nothing in the ride reads any of this.
 enum { KNOCK_SLAM, KNOCK_TREE, KNOCK_ROCK, KNOCK_NET, KNOCK_CLIP, KNOCK_WASH, KNOCK_POLE, KNOCK_SNOWMAN };
@@ -24,6 +25,7 @@ struct Pulse {
     bool nitro = false, blow = false;  // the turbo lit with a kick; and let off
     bool lit = false;                  // the Aurora came up
     int special = 0;                   // a special trick was landed: its number + 1
+    int focus = 0;                     // Focus came on (1) or went off (-1)
 };
 struct Callout {
     std::string a, b;
@@ -540,6 +542,45 @@ struct Sim {
         if (deep && !rival && aurora <= 0 && phase == RIDE)
             glowM = sat(glowM + k);
     }
+    // Focus: for a few seconds the world goes slowly and the board is easier to keep. Whoever runs the steps feeds them
+    // time * timeK(), so everything slows alike (rivals, the clock) and a step is still a step. Its own times are real
+    // seconds, so they are counted in steps divided by the rate. Only the player has it
+    static constexpr float FOCUS_RATE = .4f, FOCUS_MIN = 2, FOCUS_MAX = 5, FOCUS_COOL = 12, FOCUS_EASE = .25f;
+    bool focusOn = false, prevFocus = false;
+    float focusLeft = 0, focusFor = 0, focusCool = 0, focusS = 0; // focusS: how far in, 0..1, eased
+    float timeK() const { return 1 + (FOCUS_RATE - 1) * focusS; }
+    float focusShare() const { return focusOn && focusFor > 0 ? sat(focusLeft / focusFor) : 0.f; }
+    void focusStep(const Input& in, float dt) {
+        const bool press = in.focus && !prevFocus;
+        prevFocus = in.focus;
+        if (!deep || rival)
+            return;
+        const float real = dt / timeK();
+        if (focusOn) {
+            focusLeft -= real;
+            if (focusLeft <= 0 || press || phase != RIDE || tumbleT > 0) { // cut short, it is ready again that much sooner
+                focusCool = FOCUS_COOL * mx(.25f, 1 - mx(0, focusLeft) / focusFor);
+                focusOn = false;
+                pulse.focus = -1;
+            }
+        } else if (focusCool > 0)
+            focusCool = mx(0, focusCool - real);
+        else if (press && phase == RIDE && tumbleT <= 0) {
+            focusOn = true;
+            focusFor = focusLeft = FOCUS_MIN + (FOCUS_MAX - FOCUS_MIN) * sat(glowM); // the glow is read, never spent
+            pulse.focus = 1;
+        }
+        focusS = mx(0, mn(1, focusS + (focusOn ? real : -real) / FOCUS_EASE));
+    }
+    // For what is done to the others (Field::felled, Items): points where the score is what counts, then glow, then turbo
+    bool scores() const { return play == PLAY_SCORE || play == PLAY_FREE || play == PLAY_PRACTICE; }
+    void earn(long pts, float shine, float fuel) {
+        if (scores())
+            score += pts;
+        stoke(shine);
+        if (deep && !rival && !scores())
+            boost = mn(1.f, boost + fuel);
+    }
     void feed(const std::string& key, int bare) { // a landed trick. Something different is worth far more than the same again
         uint32_t h = 2166136261u;
         for (char c : key)
@@ -852,7 +893,8 @@ struct Sim {
         }
         const float t = (float)time, g = railGrip() * (1 + .32f * std::fabs(pressS)) * (railSp >= 0 ? 1.2f : 1.f);
         // an inverted pendulum with a gust under it
-        balV += ((railHelp ? 3.6f : 5.4f) * g * kit.rail * bal + (railHelp ? 1.3f : 2.7f) * g * kit.rail * (gn(t * 1.7f, lastRail * 3.1f, 140u) + .5f * gn(t * 4.3f, lastRail * 7.7f, 141u)) + 9.5f * in.steer - (railHelp ? 2.6f : 1.5f) * balV) * dt;
+        const float still = 1 - .65f * focusS; // in Focus the balance wanders far less
+        balV += (still * ((railHelp ? 3.6f : 5.4f) * g * kit.rail * bal + (railHelp ? 1.3f : 2.7f) * g * kit.rail * (gn(t * 1.7f, lastRail * 3.1f, 140u) + .5f * gn(t * 4.3f, lastRail * 7.7f, 141u))) + 9.5f * in.steer - (railHelp ? 2.6f : 1.5f) * balV) * dt;
         bal += balV * dt;
         grindOff = grindOff * std::exp(-13 * dt);
         while (grindS >= q->L) { // on to the next piece, if it starts where this one stops
@@ -1353,11 +1395,11 @@ struct Sim {
             return false;
         }
         const float unsure = deep && swTake ? .30f : 0.f; // less forgiving, if that is how he left the snow
-        if (ferr > 1.05f - unsure + .45f * landHelp + kit.land) {
+        if (ferr > 1.05f - unsure + .45f * landHelp + .35f * focusS + kit.land) {
             crash("Under-rotated");
             return false;
         }
-        if (err > 1.12f - unsure + .45f * landHelp + kit.land) {
+        if (err > 1.12f - unsure + .45f * landHelp + .35f * focusS + kit.land) {
             crash("Caught an edge");
             return false;
         }
@@ -1524,7 +1566,7 @@ struct Sim {
             return false;
         bool over = false;
         if (leanPress) { // fine balance: hard over tips him off in a second and a half, eased a little it sits
-            manualV += (1.6f * manual * kit.rail + 2.2f * (in.lean * pressDir - .75f) + .8f * kit.rail * gn((float)time * 2.3f, 1.7f, 612u) - 1.8f * manualV) * dt;
+            manualV += ((1 - .65f * focusS) * (1.6f * manual * kit.rail + 2.2f * (in.lean * pressDir - .75f) + .8f * kit.rail * gn((float)time * 2.3f, 1.7f, 612u)) - 1.8f * manualV) * dt;
             manual = mx(-1, manual + manualV * dt);
             if (manual <= -1)
                 manualV = mx(0, manualV);
@@ -1884,12 +1926,12 @@ struct Sim {
         }
         if (big && tumbleT <= 0) {
             float tgt = std::round((spin + spinRate * .20f) / PI) * PI;
-            const bool soft = !kind(); // without help the board squares itself about half as hard
+            const bool soft = !kind() && focusS < .5f; // without help the board squares itself about half as hard
             bool settle = std::fabs(in.steer) < .3f || (ttg < .24f && std::fabs(tgt - spin) < (soft ? .55f : 1.0f));
             if (settle)
                 spinRate += ((tgt - spin) * (soft ? 34 : 62) - spinRate * (soft ? 11.5f : 15)) * dt;
             else if (airT > .08f)
-                spinRate += mx(-(lit() ? 34 : 26) * dt, mn((lit() ? 34 : 26) * dt, in.steer * spinRateMax() - spinRate));
+                spinRate += mx(-(lit() ? 34 : 26) * (1 + focusS) * dt, mn((lit() ? 34 : 26) * (1 + focusS) * dt, in.steer * spinRateMax() - spinRate));
             spin += spinRate * dt;
             specialStep(in, dt);
             bool g2 = in.jump && airT > .18f && (!kind() || ttg > .16f) && sp < 0; // without help, letting go is up to him
@@ -2422,9 +2464,7 @@ struct Sim {
         gateGlow = mx(0, gateGlow - dt * 1.4f);
         call.t += dt;
         to(steerS, in.steer,
-           std::fabs(in.steer) > std::fabs(steerS) || in.steer * steerS < 0
-               ? 13
-               : 18); // bites at once, lets go cleanly: a tap turns as far as before, only sooner
+           (std::fabs(in.steer) > std::fabs(steerS) || in.steer * steerS < 0 ? 13 : 18) * (1 + 1.2f * focusS)); // bites at once, lets go cleanly: a tap turns as far as before, only sooner
         const bool both = deep && in.up > .5f && in.brake > .5f; // a press, not a tuck and not a stop
         if (!both || !pressDir) {
             to(tuckS, in.brake ? 0 : in.up, 6);
@@ -2465,6 +2505,7 @@ struct Sim {
         if (barging)
             barge = tap, bargeT = 0;
         prevFlip = raw.flip;
+        focusStep(in, dt);
         nitroStep(in, dt);
         to(nitroS, burning ? 1.f : 0.f, burning ? 20.f : 5.f);
         V3 a = p;

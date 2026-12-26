@@ -120,6 +120,7 @@ struct FrameU {
     F4 night;       // lamps on the snow; 1 when the lamps that stand are burning; 0 0
     F4 gradeLo, gradeHi; // the hour's grade, as finalF has it (PostU n and m): w how much of it; w how much colour it takes
     F4 spot[MAXLAMP * 3]; // the lamps: where and how far; which way and the cosine of its edge; colour and how sharp the edge is
+    F4 aur;         // the northern lights: how strong, 0..1 (nothing: not there at all); 1 for calm; how much of night it is; how high the lowest hem hangs
     int W, Hh, nPrim, frame;
 };
 
@@ -153,6 +154,7 @@ struct PostU {
     F4 a, b;
     F4 s;    // the smear of speed: what a frame of motion (render pixels) is worth in picture widths and heights, the longest allowed, and 1 if there is motion to read
     F4 m, n; // the light of the hour: gain in the highlights, w how much colour is lost; gain in the shadows, w how much of all this
+    F4 f;    // Focus: where the rider is in the picture (-1..1, up positive), and how far in, 0..1
 }; // exposure, frame, vignette, desat; sun ndc xy, sun visible, fade
 struct UIQ {
     F4 r, uv, c, k, t; // t: turned (radians), leaning, and two numbers the kind reads

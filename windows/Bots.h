@@ -403,6 +403,43 @@ static int test(World& W) {
             const int once = shoved(1.4f, 1, 1), twice = shoved(1.4f, 1, 2), far = shoved(3, 1, 2), wrong = shoved(1.4f, -1, 2);
             check(once == 1 && twice >= 2 && !far && !wrong, "a shove knocks him off his line, two put him down", say("%d %d %d %d", once, twice, far, wrong));
         }
+        { // shoving and felling pay: points where the score counts, turbo where it does not, less each time on the same one
+            auto rig = [&](int play, Field& f, Sim& a) {
+                f.W = &W;
+                f.r.resize(1);
+                for (Sim* s : {&a, &f.r[0].s}) {
+                    s->deep = true;
+                    s->play = play;
+                    s->reset(&W);
+                    s->start();
+                    s->dropIn(W.xc(150), 150, W.spineYaw(150), 20);
+                    s->invuln = 0;
+                }
+                f.r[0].s.rival = true;
+                a.boost = a.glowM = 0;
+            };
+            Field f, g;
+            Sim a, b;
+            rig(PLAY_SCORE, f, a);
+            f.felled(a, 0, false);
+            const long shove = a.score;
+            f.r[0].paid = 0;
+            const bool went = f.floorRider(a, 0);
+            const long down = a.score - shove;
+            const bool named = a.call.a.size() > 5 && a.call.a.substr(a.call.a.size() - 5) == " down";
+            check(shove == Field::SHOVE_PTS && went && down == Field::DOWN_PTS && a.glowM > .2f && a.boost == 0 && named && f.floored == 1,
+                  "a shove pays 500 and a knockdown 2,500", say("%ld %ld, glow %.2f, %s", shove, down, a.glowM, a.call.a.c_str()));
+            check(!f.floorRider(a, 0) && f.floored == 1, "he cannot be felled while he is down", "");
+            for (int i = 0; i < 6; i++)
+                f.felled(a, 0, true);
+            check(a.score <= Field::SHOVE_PTS + Field::DOWN_PTS * 2, "the same one over and over stops paying", say("%ld", a.score));
+            rig(PLAY_RACE, g, b);
+            g.felled(b, 0, true);
+            check(b.score == 0 && b.boost > .25f && b.glowM > .15f, "in a race it is turbo and glow, not points", say("%ld, %.2f, %.2f", b.score, b.boost, b.glowM));
+            const float was = g.r[0].s.spd;
+            g.hinder(0, .5f, 1.f);
+            check(g.r[0].s.spd < was * .6f && g.r[0].s.wobble >= 1, "a rival can be slowed and set wobbling", say("%.1f to %.1f", was, g.r[0].s.spd));
+        }
         float ridden = 0;
         int falls = 0, early = 0;
         for (int lv = 1; lv < NLEVELS; lv++)

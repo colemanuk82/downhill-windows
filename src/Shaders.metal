@@ -156,6 +156,8 @@ static float spotShade(float3 P, constant FrameU& F) {
 static inline float3 auroraHue(float k) {
     return mix(float3(0.06f, 1.0f, 0.45f), float3(0.55f, 0.16f, 1.0f), sat(k));
 }
+// how far out from him and the board the glow stands, metres
+#define HALO 0.26f
 static inline float inSight(float3 p, constant FrameU& F) {
     float3 a = p - F.camP.xyz, b = F.rider.xyz + float3(0.0f, 1.0f, 0.0f) - F.camP.xyz;
     float la = max(length(a), 0.01f), lb = max(length(b), 0.01f);
@@ -182,6 +184,41 @@ static float3 sky(float3 d, float3 L, float time, texture2d<float> SK) {
                 k.x);
     }
     return c;
+}
+// The northern lights, up while the glow is: three tall folded curtains over the valley ahead, fine rays running up
+// them, a sharp bright hem with pink under it, green above and red going to violet at the top. e0 is how high the lowest
+// hem hangs: the CPU keeps it about a third of the way down the picture, so it crosses the faces of the far mountains.
+// All sums of sines and one hashed noise per curtain, and nothing of it is worked out unless it is showing
+static inline float rayNoise(float x, uint s) {
+    float i = floor(x), f = x - i;
+    f = f * f * (3.0f - 2.0f * f);
+    return mix(u01(hash2(int(i), 7, s)), u01(hash2(int(i) + 1, 7, s)), f);
+}
+static float3 northern(float3 d, float t, float calm, float e0) {
+    float e = d.y;
+    float3 sum = float3(0.0f);
+    if (e <= e0 - 0.08f || e >= 0.75f)
+        return sum;
+    float a = atan2(d.x, d.z);
+    for (int i = 0; i < 3; i++) {
+        float fi = float(i);
+        float w = a * 9.0f + t * 0.07f + fi * 2.1f;
+        float x = a + 0.070f * sin(w) + 0.025f * sin(a * 17.0f - t * 0.19f + fi); // the folds
+        float hem = e0 + 0.060f * fi + 0.030f * sin(x * 13.0f + t * 0.11f + fi * 1.7f) + 0.012f * sin(x * 29.0f - t * 0.17f + fi);
+        float up = e - hem;
+        float prof = up < 0.0f ? exp(up * 52.0f) : exp(-up / (0.140f + 0.040f * fi)) * (1.0f + 1.1f * exp(-up * 45.0f));
+        if (prof < 0.012f)
+            continue;
+        float rays = 0.66f * rayNoise(x * 85.0f + t * 0.55f, uint(31 + i)) + 0.34f * rayNoise(x * 33.0f - t * 0.32f, uint(47 + i));
+        float fold = 0.5f + 0.5f * cos(w); // thicker where the sheet doubles back on itself
+        float patch = (0.70f + 0.30f * sin(x * 3.0f + t * 0.05f + fi * 2.4f)) * (0.62f + 0.76f * fold * fold);
+        float pulse = calm > 0.5f ? 1.0f : 1.0f + 0.32f * sin(x * 5.0f - t * 1.5f + fi * 3.0f);
+        float3 col = mix(float3(0.10f, 1.00f, 0.36f), float3(0.62f, 0.09f, 0.50f), ss(0.08f, 0.30f, up));
+        col = mix(col, float3(0.42f, 0.14f, 0.85f), ss(0.26f, 0.50f, up));
+        col = mix(col, float3(1.00f, 0.16f, 0.60f), 0.6f * ss(0.010f, -0.022f, up));
+        sum += col * (prof * patch * pulse * (0.22f + 1.30f * rays * rays) * (1.0f - 0.24f * fi));
+    }
+    return sum * (0.66f + 0.26f * cos(a));
 }
 kernel void skyBake(uint2 id [[thread_position_in_grid]], texture2d<float, access::write> O [[texture(0)]]) {
     float az = ((float(id.x) + 0.5f) / float(O.get_width()) - 0.5f) * TAU,
@@ -271,7 +308,21 @@ static float3 air(float3 c, float3 o, float3 d, float t, constant FrameU& F, tex
             c = mix(c, aerial(SUNC * (0.07f + 0.36f * lit) + float3(0.19f, 0.30f, 0.50f), q, d, L), a);
         }
     }
-    return weatherFog(c, t, d, F);
+    c = weatherFog(c, t, d, F);
+    if (F.aur.x > 0.0f && t > 900.0f) {
+        float night = F.aur.z;
+        if (night > 0.0f) // the mist in the valley takes some of the green
+            c = underNight(c, float3(0.006f, 0.050f, 0.028f) * (F.aur.x * night * ss(900.0f, 2600.0f, t) * ss(0.02f, -0.10f, d.y - F.aur.w)), F);
+        // the curtains hang this side of the far range: nearer slopes, trees and the rider stand in front of them
+        float far = ss(2800.0f, 4200.0f, t);
+        if (far > 0.0f) {
+            float3 lights = northern(d, F.camP.w, F.aur.y, F.aur.w) * (F.aur.x * far * 0.72f * (1.0f - 0.55f * F.wx.x));
+            // by day bright snow would swallow them, so it is deepened just where they pass
+            c *= mix(float3(1.0f), float3(0.34f, 0.46f, 0.66f), (1.0f - night) * sat(dot(lights, float3(0.2f, 0.7f, 0.1f)) * 1.8f));
+            c = underNight(c, lights, F);
+        }
+    }
+    return c;
 }
 
 // ================================================================ sunlight
@@ -822,6 +873,8 @@ float tier = floor(y / 8.5f), yb = tier * 8.0f + fract(y / 8.5f) * (3.0f + floor
         float s = ss(-0.08f, 0.45f, n) * F.wx.z * (0.45f + 0.55f * F.wind.w) * (1.0f - ss(45.0f, 110.0f, t));
         col = mix(col, hazeCol(rd, F) * 1.25f, 0.75f * s);
     }
+    if (F.aur.x > 0.0f && F.aur.z > 0.0f)
+        col = underNight(col, float3(0.008f, 0.050f, 0.024f) * (F.aur.x * F.aur.z), F);
     if (F.night.x > 0.0f) {
         float3 to, e = spotLight(P, lampN, 0.10f, F, to);
         float much = dot(e, float3(0.3f, 0.55f, 0.15f));
@@ -842,8 +895,11 @@ float tier = floor(y / 8.5f), yb = tier * 8.0f + fract(y / 8.5f) * (3.0f + floor
     if (F.slope.z > 0.0f) { // its light on the snow about him
         float2 d = P.xz - F.rider.xz;
         float r2 = dot(d, d);
-        if (r2 < 16.0f && fabs(P.y - F.rider.y) < 5.0f)
-            col = mix(col, col * auroraHue(r2 / 7.0f) * 1.5f, 0.75f * F.slope.z * exp(-r2 * 0.35f));
+        if (r2 < 25.0f && fabs(P.y - F.rider.y) < 5.0f) { // the colour takes over from the white, which a tint alone would not show
+            float3 hue = auroraHue(0.5f + 0.5f * sin(sqrt(r2) * 2.6f - (F.slope.w > 0.5f ? 0.0f : F.camP.w * 3.0f)));
+            float k = F.slope.z * exp(-r2 * 0.28f);
+            col = mix(col, hue * (dot(col, float3(0.3f, 0.55f, 0.15f)) * 1.25f), (0.8f - 0.3f * F.night.x) * k) + hue * (0.12f * k * k * F.night.x);
+        }
     }
     return float4(air(col, F.camP.xyz, rd, t, F, Fb), 1.0f);
 }
@@ -877,7 +933,9 @@ fragment float4 skyF(SkyO in [[stage_in]], constant FrameU& F [[buffer(0)]], tex
     float2 sn = in.n - F.jit.xy;
     float3 d = normalize(F.camF.xyz + F.camR.xyz * (sn.x * F.camR.w) + F.camU.xyz * (sn.y * F.camU.w)), L = F.sun.xyz;
     float3 c = d.y > -0.02f ? sky(d, L, F.camP.w, SK) : aerial(float3(0.5f), 60000.0f, d, L);
-    float disk = ss(0.999982f, 0.999991f, dot(d, L));
+    float disk = ss(0.999982f, 0.999991f, dot(d, L)), veil = 0.0f; // veil: cloud in front of the northern lights
+    if (F.aur.x > 0.0f && d.y > 0.0f)
+        veil = 0.75f * SK.sample(sPan, float2(atan2(d.x, d.z) / TAU + 0.5f + F.camP.w * 0.00012f, 1.0f - sqrt(d.y)), level(0.0f)).x;
     if (F.wx.x > 0.0f) {
         float2 k = SK.sample(sPan, float2(atan2(d.x, d.z) / TAU + 0.5f + F.camP.w * (0.0003f + 0.0012f * F.wx.z),
                                           1.0f - sqrt(max(d.y, 0.0f))),
@@ -889,6 +947,13 @@ fragment float4 skyF(SkyO in [[stage_in]], constant FrameU& F [[buffer(0)]], tex
         c = mix(c, lid, F.wx.x * (0.74f + 0.24f * F.wx.y));
         c = mix(c, hazeCol(d, F), F.wx.y * (1.0f - ss(0.02f, 0.40f, d.y)));
         disk *= 1.0f - F.wx.x;
+    }
+    if (F.aur.x > 0.0f) {
+        float night = F.aur.z;
+        // by day there would be nothing to see, so the sky is deepened behind them
+        c *= mix(float3(1.0f), float3(0.38f, 0.50f, 0.74f), F.aur.x * (1.0f - night) * (1.0f - ss(0.30f, 0.65f, d.y - F.aur.w)));
+        float3 lights = northern(d, F.camP.w, F.aur.y, F.aur.w) * (F.aur.x * mix(1.00f, 0.92f, night) * (1.0f - veil) * (1.0f - 0.55f * F.wx.x));
+        c = underNight(c, lights, F);
     }
     return float4(c + float3(240.0f, 212.0f, 172.0f) * disk, 1.0f);
 }
@@ -1806,6 +1871,7 @@ static float3 paintCol(int i) {
     if (i == 40) return float3(0.20f, 0.22f, 0.24f); // a floodlight's glass, by day
     if (i == 31) return float3(0.95f, 0.16f, 0.004f); // a letter to collect, and the light about it
     if (i == 32) return float3(0.90f, 0.015f, 0.20f);
+    if (i == 33) return float3(0.006f, 0.002f, 0.018f); // spilt oil, black going violet
     if (i >= 60) { // the buildings' own (Buildings.h): windows, lanterns, timber, render, stone and roofs
         if (i == 60 || i == 61) return float3(0.022f, 0.034f, 0.055f);
         if (i == 62) return float3(0.75f, 0.52f, 0.22f);
@@ -2157,6 +2223,11 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
                 S.spec = 0.5f;
                 S.gloss = 40.0f;
             }
+            if (c == 33) { // spilt oil (Items.h)
+                S.spec = 0.6f;
+                S.gloss = 140.0f;
+                S.wrap = 0.1f;
+            }
             ao = in.ao;
             if (c >= 64) { // boards and their grain, the joints of stonework, the mottle of render
                 float3 g = in.P;
@@ -2217,6 +2288,8 @@ fragment PropO treeF(TreO in [[stage_in]], bool front [[front_facing]], constant
             col = underNight(float3(0.0f), float3(3.2f, 2.8f, 2.1f), F);
         else if (c == 31 || c == 32) // lit from within, not by the day
             col = S.alb * (1.25f + 1.1f * max(F.mood.x - 1.0f, 0.0f));
+        else if (c == 33) // and the oil gives back the sky, most where it is seen edge on
+            col += skyFill(float3(0.30f, 0.45f, 0.80f), F) * (0.008f + 0.22f * pow(1.0f - sat(abs(rd.y)), 4.0f));
     }
     if (m == M_PAINT && int(round(in.var * 255.0f)) >= 60 && int(round(in.var * 255.0f)) <= 63) { // a building's window or lantern
         int c = int(round(in.var * 255.0f));
@@ -3365,8 +3438,8 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     }
     if (F.slope.z > 0.0f) { // bands of it climbing him and the board, brightest round the edges
         float u = sat(1.0f + dot(d, S.N));
-        float3 hue = auroraHue(0.5f + 0.7f * sin((Q.y - F.rider.y) * 4.5f - F.camP.w * 3.5f));
-        c = mix(c, hue * 1.6f, F.slope.z * sat(0.04f + 1.2f * u * u * u)); // the edges, so the rider and jacket still read
+        float3 hue = auroraHue(0.5f + 0.7f * sin((Q.y - F.rider.y) * 4.5f - (F.slope.w > 0.5f ? 0.0f : F.camP.w * 3.5f)));
+        c = mix(c, hue * 1.7f, F.slope.z * sat(0.06f + 1.5f * u * u)); // the edges, so the rider and jacket still read
     }
     if (F.night.x > 0.0f) {
         float3 to, e = spotLight(Q, S.N, 0.2f, F, to);
@@ -3384,6 +3457,46 @@ fragment RidF riderF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2
     q.m = float4(motion(was - F.pP.xyz, rn, F), q.d, 1.0f);
 #endif
     return q;
+}
+
+// The glow standing off the player and his board: how near each ray comes to him. A pass of its own, blended over the
+// picture once the sky is in, testing depth and writing none, so that it shows on white snow and leaves the motion alone
+struct HaloF {
+    float4 c [[color(0)]];
+    float d [[depth(any)]];
+};
+fragment HaloF haloF(RidO in [[stage_in]], DEV const RiderTile* tiles [[buffer(2)]], constant FrameU& F [[buffer(0)]],
+                     DEV const Prim* P [[buffer(1)]], texture3d<float> NT [[texture(0)]]) {
+    float2 rn = in.n - F.jit.xy;
+    float3 o = F.camP.xyz, d = normalize(F.camF.xyz + F.camR.xyz * (rn.x * F.camR.w) + F.camU.xyz * (rn.y * F.camU.w));
+    float t0 = 0.05f, t1 = 900.0f;
+    if (!boxHit(o, 1.0f / d, F.bb0.xyz, F.bb1.xyz, t0, t1))
+        discard_fragment();
+    uchar ls[96];
+    int m = gather(o, d, P, tiles, uint2(in.pos.xy - F.own.xy), uint(F.own.z), ls, HALO), k;
+    if (m == 0)
+        discard_fragment();
+    float t = t0, dm = HALO, at = t0;
+    for (int i = 0; i < 30 && t < t1; i++) {
+        float r = riderD(o + d * t, P, ls, m, k, NT, false);
+        if (r < dm) {
+            dm = r;
+            at = t;
+        }
+        if (r < 0.004f)
+            discard_fragment(); // on him
+        t += max(r * 0.9f, 0.012f);
+    }
+    float a = 1.0f - sat(dm / HALO);
+    if (a * F.slope.z < 0.04f)
+        discard_fragment();
+    float3 W = o + d * at;
+    float3 hue = auroraHue(0.5f + 0.7f * sin((W.y - F.rider.y) * 3.0f - (F.slope.w > 0.5f ? 0.0f : F.camP.w * 2.5f)));
+    float cover = F.slope.z * min(0.85f, 1.25f * a * a);
+    HaloF g;
+    g.c = float4(hue * (1.15f + 1.5f * a * a * a) * cover, cover);
+    g.d = NEARZ / max(NEARZ, at * dot(d, F.camF.xyz));
+    return g;
 }
 
 // ================================================================ finishing
@@ -3588,6 +3701,12 @@ fragment float4 finalF(FinO in [[stage_in]], constant PostU& U [[buffer(0)]], te
              (st * 0.055f / (gl + 0.010f) * exp(-gl * 8.0f) + 0.10f * exp(-gl * 6.0f));
     }
     v *= 1.0f - U.a.z * r2;
+    if (U.f.z > 0.0f) { // Focus: the colour drains and the corners close, all but round the rider
+        float2 g = (in.n - U.f.xy) * float2(1.0f, sz.y / sz.x);
+        float kept = 1.0f - ss(0.08f, 0.34f, length(g * float2(1.7f, 1.0f))), y = dot(v, float3(0.2126f, 0.7152f, 0.0722f));
+        v = mix(v, float3(y) * float3(0.90f, 0.97f, 1.10f), 0.62f * U.f.z * (1.0f - kept));
+        v *= 1.0f - 0.34f * U.f.z * r2 * (1.0f - kept);
+    }
     if (U.n.w > 0.0f) { // golden hour, dusk or moonlight
         float y = dot(v, float3(0.2126f, 0.7152f, 0.0722f));
         float3 g = mix(U.n.xyz, U.m.xyz, ss(0.10f, 1.10f, y));

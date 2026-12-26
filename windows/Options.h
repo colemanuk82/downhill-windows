@@ -1,6 +1,7 @@
 // DOWNHILL for Windows - the player's settings: one table of rows drives the menu, the settings file and the tests.
 // Nothing here touches the window or the GPU. Offline modes never load it, so they always see the defaults.
 #pragma once
+#include "Version.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -9,12 +10,12 @@
 #include <vector>
 
 // riding actions that can be given other keys. Keys are scan codes (with 0x100 for the extended ones), so they stay put on any layout
-enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, B_BOOST, B_STANCE, B_TORCH, NBIND };
+enum Bind { B_LEFT, B_RIGHT, B_TUCK, B_BRAKE, B_JUMP, B_BACKFLIP, B_FRONTFLIP, B_MARK, B_RETURN, B_RESTART, B_HUD, B_PHOTO, B_TRACK, B_BOOST, B_STANCE, B_TORCH, B_ITEM, B_FOCUS, NBIND };
 inline constexpr const char* BIND_NAMES[NBIND] = {"Carve left", "Carve right", "Tuck", "Brake", "Jump and grab", "Backflip, shove left", "Frontflip, shove right",
-                                                  "Mark this spot", "Back on the line", "Restart", "Show or hide HUD", "Photo mode", "Skip music track", "Boost", "Swap stance", "Head torch on or off"};
-inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track", "boost", "stance", "torch"};
+                                                  "Mark this spot", "Back on the line", "Restart", "Show or hide HUD", "Photo mode", "Skip music track", "Boost", "Swap stance", "Head torch on or off", "Use pick-up", "Focus"};
+inline constexpr const char* BIND_IDS[NBIND] = {"left", "right", "tuck", "brake", "jump", "backflip", "frontflip", "mark", "return", "restart", "hud", "photo", "track", "boost", "stance", "torch", "item", "focus"};
 inline constexpr int BIND_DEF[NBIND][2] = {{0x14B, 0x1E}, {0x14D, 0x20}, {0x148, 0x11}, {0x150, 0x1F}, {0x39, 0}, {0x2C, 0}, {0x2D, 0},
-                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}, {0x2A, 0}, {0x2E, 0}, {0x26, 0}};
+                                           {0x10, 0}, {0x14, 0}, {0x13, 0}, {0x23, 0}, {0x21, 0}, {0x31, 0}, {0x2A, 0}, {0x2E, 0}, {0x26, 0}, {0x12, 0}, {0x2F, 0}};
 inline constexpr int FRAME_LIMITS[] = {0, 60, 90, 120, 144, 165, 240};
 
 inline int arrowCode(int scan) { // the number pad's arrows, with Num Lock off, count as the arrows
@@ -48,17 +49,18 @@ struct Options {
     // ---- display. fullScreen, dlss and frameGen mirror the window; it writes their keys itself
     int fullScreen = 0, dlss = 2, frameGen = 0, maxDetail = 0, vsync = 1, frameLimit = 0, fov = 75, exposure = 0, blur = 50, vignette = 50, showFps = 0;
     // ---- sound, 0..100. sound mirrors the M key
-    int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0, announcer = 2, announcerVol = 100;
+    int sound = 1, master = 100, effects = 100, music = 70, crowd = 100, musicOn = 1, muteAway = 0, announcer = 2, announcerVol = 100, announcerWho = 0;
     // ---- riding. rivals mirrors the title's V
-    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1, torch = 0, allOpen = 0;
+    int mph = 0, steerSens = 100, curve = 0, landingHelp = 0, lineHelp = 1, goofy = 0, balanceHelp = 0, autoReplay = 1, tips = 1, rivals = 1, camDistance = 1, shake = 100, camHeight = 1, torch = 0, allOpen = 0, updates = 1;
     // ---- pad
     int deadZone = 15, stickSens = 100, vibration = 100, swapTriggers = 0;
     // ---- accessibility
     int hudSize = 100, hudParts = 0, contrast = 0, calm = 0, tuckToggle = 0, gateArrow = 0, bigTips = 0;
+    int intro = 0; // the intro film: on, at the start only, off
     int bind[NBIND][2];
     // ---- told by the game and the music, never saved
     bool dlssOk = false, genOk = false, nextTrack = false, photoAsk = false;
-    std::string dlssWhy = "not available", nowPlaying = "Nothing yet";
+    std::string dlssWhy = "not available", nowPlaying = "Nothing yet", updateNote = "Version " DH_VERSION;
     std::function<std::string(int)> keyName; // names on the player's own layout; US names without it
 
     Options() { resetBinds(); }
@@ -117,7 +119,7 @@ struct Options {
 enum OptTab { T_DISPLAY, T_SOUND, T_RIDE, T_CONTROLS, T_ACCESS, NTAB };
 inline constexpr const char* TAB_NAMES[NTAB] = {"Display", "Sound", "Ride", "Controls", "Accessibility"};
 enum OptKind { K_TOGGLE, K_CHOICE, K_SLIDER, K_BIND, K_ACTION, K_INFO };
-enum OptDo { DO_NONE, DO_RESET, DO_NEXT_TRACK, DO_MUSIC_FOLDER, DO_REPLAYS, DO_TIPS };
+enum OptDo { DO_NONE, DO_RESET, DO_NEXT_TRACK, DO_MUSIC_FOLDER, DO_REPLAYS, DO_TIPS, DO_CHECK_UPDATE };
 enum OptFmt { F_PLAIN, F_PERCENT, F_STOPS, F_DEGREES };
 enum OptFlag { OF_EXTERNAL = 1, OF_KEEP = 2 }; // saved by the window itself; left alone by "Reset this page"
 
@@ -133,7 +135,9 @@ struct OptItem {
 
 inline const std::vector<OptItem>& optItems() {
     static const char* const WINDOWED[] = {"Window", "Full screen"};
+    static const char* const FILM[] = {"On", "At start only", "Off"};
     static const char* const CHATTY[] = {"Off", "Sometimes", "Often"};
+    static const char* const CALLER[] = {"By mountain", "Him", "Her"}; // Voice::Who
     static const char* const DLSSN[] = {"Off", "DLAA", "Quality", "Balanced", "Performance", "Ultra performance"};
     static const char* const DETAIL[] = {"Adaptive", "Maximum"};
     static const char* const LIMIT[] = {"Off", "60", "90", "120", "144", "165", "240"};
@@ -173,7 +177,10 @@ inline const std::vector<OptItem>& optItems() {
         slider(T_DISPLAY, "exposure", "Brightness", &O::exposure, -4, 4, 1, F_STOPS, "Exposure, up to one stop either way");
         slider(T_DISPLAY, "blur", "Motion blur", &O::blur, 0, 100, 5, F_PERCENT, "How far the rushing snow and scenery are drawn out. 50 is as designed");
         slider(T_DISPLAY, "vignette", "Vignette", &O::vignette, 0, 100, 5, F_PERCENT, "Darkened corners. 50 is as designed");
+        choice(T_DISPLAY, "introFilm", "Intro film", &O::intro, FILM, 3, "Before the menu, and again after half a minute's quiet on it");
         toggle(T_DISPLAY, "showFps", "Show frame rate", &O::showFps, "Ctrl+I switches too");
+        toggle(T_DISPLAY, "checkUpdates", "Check for updates", &O::updates, "Asks GitHub for a newer version, at most twice a day. Nothing about you is sent");
+        action(T_DISPLAY, K_INFO, "updateNow", "Check now", DO_CHECK_UPDATE, "Look for a newer version of the game");
 
         toggle(T_SOUND, "sound", "Sound", &O::sound, "Everything at once. M switches too", OF_EXTERNAL);
         slider(T_SOUND, "volMaster", "Master volume", &O::master, 0, 100, 5, F_PERCENT, "Over everything else");
@@ -182,6 +189,7 @@ inline const std::vector<OptItem>& optItems() {
         slider(T_SOUND, "volMusic", "Music volume", &O::music, 0, 100, 5, F_PERCENT, "The soundtrack");
         toggle(T_SOUND, "musicOn", "Music", &O::musicOn, "Play the soundtrack");
         choice(T_SOUND, "announcer", "Announcer", &O::announcer, CHATTY, 3, "The voice that calls the menus and your riding");
+        choice(T_SOUND, "announcerWho", "Announcer voice", &O::announcerWho, CALLER, 3, "Each mountain has its own, or keep to one");
         slider(T_SOUND, "volAnnouncer", "Announcer volume", &O::announcerVol, 0, 100, 5, F_PERCENT, "How loud the announcer calls");
         action(T_SOUND, K_INFO, "nowPlaying", "Now playing", DO_NEXT_TRACK, "Choose to skip to the next track");
         action(T_SOUND, K_ACTION, "musicFolder", "Open music folder", DO_MUSIC_FOLDER, "Add your own songs to the soundtrack");
@@ -229,7 +237,7 @@ inline const std::vector<OptItem>& optItems() {
 inline void Options::load(const std::function<int(const char*, int)>& read) {
     *this = [&] {
         Options o; // everything told by the game stays
-        o.dlssOk = dlssOk, o.genOk = genOk, o.dlssWhy = dlssWhy, o.nowPlaying = nowPlaying, o.keyName = keyName;
+        o.dlssOk = dlssOk, o.genOk = genOk, o.dlssWhy = dlssWhy, o.nowPlaying = nowPlaying, o.updateNote = updateNote, o.keyName = keyName;
         return o;
     }();
     vibration = read("vibration", 1) ? 100 : 0; // the old on/off switch, until a level has been chosen
@@ -243,15 +251,16 @@ inline void Options::load(const std::function<int(const char*, int)>& read) {
             const int k = read((std::string(s ? "key2_" : "key_") + BIND_IDS[i]).c_str(), BIND_DEF[i][s]);
             bind[i][s] = k && !keyReserved(k) ? k : 0;
         }
-    // a file from before the torch had a key may give L to something else: the torch moves over, the rest keep theirs
-    for (int spare : {0x22, 0x24, 0x25, 0x16}) { // G, J, K, U
-        bool taken = false;
-        for (int i = 0; i < NBIND; i++)
-            taken |= i != B_TORCH && bind[B_TORCH][0] && (bind[i][0] == bind[B_TORCH][0] || bind[i][1] == bind[B_TORCH][0]);
-        if (!taken)
-            break;
-        bind[B_TORCH][0] = spare;
-    }
+    // a file from before the torch or the pick-ups had keys may give L or E to something else: the newcomer moves over
+    for (int act : {(int)B_TORCH, (int)B_ITEM, (int)B_FOCUS})
+        for (int spare : {0x22, 0x24, 0x25, 0x16}) { // G, J, K, U
+            bool taken = false;
+            for (int i = 0; i < NBIND; i++)
+                taken |= i != act && bind[act][0] && (bind[i][0] == bind[act][0] || bind[i][1] == bind[act][0]);
+            if (!taken)
+                break;
+            bind[act][0] = spare;
+        }
     for (int i = 0; i < NBIND * 2; i++) // a file edited by hand into two uses of one key, or none for an action
         for (int j = 0; j < i; j++)
             bad |= bind[i / 2][i % 2] && bind[i / 2][i % 2] == bind[j / 2][j % 2];

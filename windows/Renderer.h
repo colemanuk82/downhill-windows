@@ -10,6 +10,7 @@
 #include <future>
 #include "../src/Rider.h"
 #include "../src/Field.h"
+#include "../src/Aura.h"
 #include "../src/Nitro.h"
 
 static double nowS() {
@@ -116,11 +117,12 @@ struct Renderer {
     float gain = 1, vignette = 1, shutter = 1; // the player's brightness, corners and motion blur, as designed at 1
     bool contrast = false, calm = false;       // yellow and black gates; no gate flash
     float turboBlur = 0;                       // the turbo burning, for a longer smear
+    float skyLit = 0, skyHem = 0;              // the northern lights, coming and going with the glow, and how high they hang
     World* W = nullptr;
     FrameU base;
     V3 sun, sunF;
     struct Pipes {
-        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, grain, flake, fall, wind, puff, glow, spark, fin;
+        MTLRenderPipelineState ter, far, sky, tree, life, imp, rider, halo, grain, flake, fall, wind, puff, glow, spark, fin;
         MTLComputePipelineState pow, light, shaft;
     } pipe[3]; // full, lite, temporal
     MTLRenderPipelineState pUp, pUI, pTreeSh, pTerSh, pImpB, pShade;
@@ -243,7 +245,7 @@ struct Renderer {
         o.clampDepth = o.bias = dep == MTLPixelFormatDepth16Unorm; // the sun maps
         if (lite == 2 && dep == F_DEP) { // the temporal scene pass carries the rider's motion beside the colour
             o.color.push_back(MTLPixelFormatRGBA32Float);
-            o.writes = strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") && strcmp(v, "fallV") && strcmp(v, "sparkV") ? 1 : 2; // and that of flags, crowd, Life.h, falling snow
+            o.writes = !strcmp(f, "haloF") || (strcmp(v, "riderV") && strcmp(v, "treeV") && strcmp(v, "lifeV") && strcmp(v, "fallV") && strcmp(v, "sparkV")) ? 1 : 2; // and that of flags, crowd, Life.h, falling snow
             o.samples = 1;
             o.coverage = false;
         }
@@ -482,6 +484,7 @@ struct Renderer {
             jobs.push_back([=, this] { p->imp = rend("impV", "impF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->shaft = kern("shafts", v); });
             jobs.push_back([=, this] { p->rider = rend("riderV", "riderF", F_HDR, F_DEP, ms, 0, true, v); });
+            jobs.push_back([=, this] { p->halo = rend("riderV", "haloF", F_HDR, F_DEP, ms, 1, false, v); });
             jobs.push_back([=, this] { p->tree = rend("treeV", "treeF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->life = rend("lifeV", "treeF", F_HDR, F_DEP, ms, 0, false, v); });
             jobs.push_back([=, this] { p->ter = rend("terrainV", "terrainF", F_HDR, F_DEP, ms, 0, false, v); });
@@ -1193,7 +1196,7 @@ struct Renderer {
         return size_t((w + RIDER_TILE - 1) / RIDER_TILE) * ((h + RIDER_TILE - 1) / RIDER_TILE);
     }
     static void binRider(RiderTile* tiles, int w, int h, const Rig& rig, int n, V3 origin, V3 right, V3 up, V3 forward,
-                         float halfWidth, bool sunMap) {
+                         float halfWidth, bool sunMap, float pad = 0) {
         const int pitch = (w + RIDER_TILE - 1) / RIDER_TILE;
         const float scale = .5f * w / halfWidth;
         memset(tiles, 0, riderTiles(w, h) * sizeof(*tiles));
@@ -1204,7 +1207,7 @@ struct Renderer {
                 c = c + v3(b.Y.x, b.Y.y, b.Y.z) * (.5f * b.o.w);
             c = c - origin;
             // Include both gather pads, plus a little slack for float error far down the run.
-            float r = b.e.w + b.m.z + .032f;
+            float r = b.e.w + b.m.z + .032f + pad;
             float x = dot(c, right), y = dot(c, up) * (sunMap ? 1.f : -1.f);
             float z = sunMap ? 1.f : dot(c, forward), dz = sunMap ? 0.f : r;
             int x0 = 0, y0 = 0, x1 = w - 1, y1 = h - 1;
@@ -1287,6 +1290,8 @@ struct Renderer {
     int board = 0; // the player's board graphic and height, likewise
     float size = 1;
     std::vector<Puff> puffs;
+    std::vector<std::pair<int, LInst>> extra; // pick-ups (src/ItemDraw.h): shapes posed by whoever runs the race, and their lights
+    std::vector<LifeGlow> extraGlow;
     uint32_t thingsSeen = 0, thingsNext = 0; // World::thingsSerial as last written to the card
     MTLBuffer thingsStage[4];                // more than can be in flight, so none is written while it is read
     std::vector<Prim> guestPrims[MAXGUEST];
@@ -1436,12 +1441,20 @@ struct Renderer {
                 landing = mx(landing, sat(s.em[i].v.w) * sat(s.em[i].p.w));
             // streaks follow the camera's own speed, so a still or paused view has none; less with calm, none with no motion blur
             const float rush = .85f * ss(13.f, 30.f, len(cv)) + (len(cv) > 8 ? .75f * b.nitro : 0.f);
-            F.fx = {landing, sat(rush) * sat(shutter * (1 + .5f * b.nitro)) * (calm ? .3f : 1.f), ss(1.25f, 1.9f, HOURS[CO.light].window), ss(9.f, 24.f, len(cv)) * (calm ? .3f : 1.f)};
+            F.fx = {landing, sat(rush) * sat(shutter * (1 + .5f * b.nitro)) * (calm ? .3f : 1.f) * (1 - .6f * s.focusS), ss(1.25f, 1.9f, HOURS[CO.light].window), ss(9.f, 24.f, len(cv)) * (calm ? .3f : 1.f)};
             float gx, gz;
             W->grad(b.p.x, b.p.z, 2.5f, gx, gz);
             F.slope = {gx, gz, 0, 0};
         }
         F.slope.z = b.glow; // the Aurora about him
+        F.slope.w = calm ? 1.f : 0.f;
+        // up over a second and a half when the glow is complete, away over three as it goes
+        const bool skyNew = skyLit <= 0;
+        skyLit = sat(skyLit + (b.glow > .01f ? dtc / 1.5f : -dtc / 3.f));
+        // the hem a third of the way down the picture, following the lens only slowly so that it stays put in the sky
+        const float hem = std::clamp(std::asin(std::clamp(F.camF.y, -1.f, 1.f)) + std::atan(.27f * F.camU.w), -.30f, .20f);
+        skyHem = skyNew ? hem : skyHem + (hem - skyHem) * (1 - std::exp(-dtc * 1.2f));
+        F.aur = {skyLit, calm ? 1.f : 0.f, CO.light >= 3 ? 1.f : CO.light == 2 ? .6f : CO.light == 1 ? .2f : 0.f, skyHem};
         Rig rig;
         rig.cut = worn.cut;
         if (deck)
@@ -1460,6 +1473,8 @@ struct Renderer {
         }
         V3 lo, hi;
         rig.bounds(lo, hi);
+        const float halo = b.glow > .02f ? .27f : 0.f; // room for the glow about him (HALO in the shader)
+        lo = lo - v3(halo, halo, halo), hi = hi + v3(halo, halo, halo);
         F.bb0 = f4(lo, 0);
         F.bb1 = f4(hi, 0);
         V3 rr = norm(cross(UP, sun)), ru = cross(sun, rr), rc = (lo + hi) * .5f;
@@ -1471,7 +1486,7 @@ struct Renderer {
         tileScratch.resize(sunTiles + riderTiles(T.W, T.H)); // built in ordinary memory: the mapped kind is slow to read back
         auto* tiles = tileScratch.data();
         binRider(tiles, rs, rs, rig, F.nPrim, rc, rr, ru, sun, F.rsO.w, true);
-        binRider(tiles + sunTiles, T.W, T.H, rig, F.nPrim, cp, cam.r, cam.u, cam.f, cam.tanH, false);
+        binRider(tiles + sunTiles, T.W, T.H, rig, F.nPrim, cp, cam.r, cam.u, cam.f, cam.tanH, false, halo);
         memcpy(S.tiles.contents, tiles, tileScratch.size() * sizeof(RiderTile));
         // the others: the same figure in his own colours. Each gets a tile map of just the part of the screen he covers
         std::vector<Drawn> drawn;
@@ -1562,7 +1577,12 @@ struct Renderer {
                 const float f = dot(q, cam.f), g = mx(f, 0);
                 return f > -rad && std::fabs(dot(q, cam.r)) < g * tH + rad * kH && std::fabs(dot(q, cam.u)) < g * tV + rad * kV;
             });
+            for (const auto& [m, i] : extra)
+                life.draw[m].push_back(i);
+            life.glows.insert(life.glows.end(), extraGlow.begin(), extraGlow.end());
+            extra.clear(), extraGlow.clear();
             nitroJet(life, b, wall, calm);
+            auraTrail(life, b, wall, calm);
             turboBlur = b.nitro;
             for (const Guest& g : guests)
                 if (!g.ghost && len(g.body.p - cp) < 90)
@@ -1946,6 +1966,7 @@ struct Renderer {
                     r.drawIndexedPrimitives(MTLPrimitiveTypeTriangle, mr[m].n, MTLIndexTypeUInt32, bMI, mr[m].i * 4, bucket[m].size(), (int)mr[m].v, off[m]);
                 }
         };
+        F4 haloQ = {1, 1, -1, -1}; // where the glow about him is drawn, once the sky is in
         { // rider: one quad over his bounds, marched per pixel
             F4 q = {1, 1, -1, -1};
             bool full = false;
@@ -1966,6 +1987,7 @@ struct Renderer {
                 q = {-1, -1, 1, 1};
             q = {mx(-1, q.x - .004f), mx(-1, q.y - .006f), mn(1, q.z + .004f), mn(1, q.w + .006f)};
             if (q.x < q.z && q.y < q.w) {
+                haloQ = q;
                 r.setRenderPipelineState(PL.rider);
                 r.setVertexBytes(&q, sizeof q, 1);
                 r.setFragmentBuffer(S.prim, 0, 1);
@@ -2070,6 +2092,16 @@ struct Renderer {
         r.setRenderPipelineState(PL.sky);
         r.setFragmentTexture(tSky, 0);
         r.drawPrimitives(MTLPrimitiveTypeTriangle, 0, 3);
+        if (F.slope.z > .02f && haloQ.x < haloQ.z) {
+            r.setRenderPipelineState(PL.halo);
+            r.setVertexBytes(&haloQ, sizeof haloQ, 1);
+            r.setFragmentBytes(&F, sizeof F, 0);
+            r.setFragmentBuffer(S.prim, 0, 1);
+            r.setFragmentBuffer(S.tiles, sunTiles * sizeof(RiderTile), 2);
+            r.setFragmentTextures({tNT});
+            r.drawPrimitives(MTLPrimitiveTypeTriangleStrip, 0, 4);
+            r.setFragmentTexture(tSky, 0);
+        }
         if (pow && pg.count) {
             r.setRenderPipelineState(PL.grain);
             r.setVertexBuffer(bGrain, 0, 1);
@@ -2163,6 +2195,11 @@ struct Renderer {
         }
         U.m = F.gradeHi;
         U.n = F.gradeLo;
+        { // Focus keeps its colour round the rider
+            const V3 d = b.p + UP * .8f - cam.p;
+            const float z = mx(.5f, dot(d, cam.f));
+            U.f = {dot(d, cam.r) / z / cam.tanH, dot(d, cam.u) / z / (cam.tanH * asp), s.focusS, 0};
+        }
         e.setBytes(&U, sizeof U, 0);
         e.setTexture(T.b0, 0);
         e.setTexture(T.b1, 1);

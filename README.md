@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/gameplay.gif" width="800" alt="A rider in orange launches off The Edge, lands a backflip 720 melon and rides out through powder.">
+  <img src="docs/gameplay.gif" width="800" alt="A rider in orange lands a double backflip, lights the nitro through a gate and flips again over the trees, with GLOW in big cartoon letters at the top.">
 </p>
 
 ## Credit where it is due
@@ -32,19 +32,26 @@ Both the original and the additions are under the [MIT license](LICENSE), copyri
 
 ## What's in it
 
-- **21 runs and 2 open mountains**, from village streets to a 20 minute descent
+- **21 runs and 2 open mountains**, won as prizes as you go
 - **A career**, race, slalom, time trial, knockout, checkpoint, score run and freeride
-- **Tricks** linked into combos: grabs, flips, spins, rails, presses, switch and 14 specials
-- **Night riding** under floodlights, with a head torch and fireworks
-- **Outfits, boards, riders and stats** to earn and choose
-- **An arcade announcer** and 32 songs
-- **NVIDIA DLSS** and Frame Generation, controllers, replays and photo mode
+- **Tricks and combos**, the big **GLOW** meter and **FROST** letters worth 10,000
+- **Nitro boost**, **Focus** to slow time, shoving that pays, and **Mad Racing**, with weapons from parcels
+- **Pick the time, weather and snow**, night riding under floodlights
+- **Outfits, boards, riders and stats**, loud sprayed menus
+- **Two arcade announcers**, a man and a woman, and 32 songs
+- **An intro film** before the menu and after 30 seconds of quiet; any button skips, and Options can turn it off
+- **NVIDIA DLSS** and Frame Generation, controllers, replays, a setup program and built-in updates
 
-| ![Racing rivals down an open slope.](docs/race.jpg) | ![A floodlit village street at night.](docs/night-village.jpg) |
+| ![The start of a race, six riders side by side.](docs/race.jpg) | ![The main menu in big sprayed letters.](docs/menu.jpg) |
 | --- | --- |
-| ![Clearing a gorge, with the stream far below.](docs/gorge.jpg) | ![Riding a long green pipe that bends down a canyon.](docs/gulch.jpg) |
+| ![Riding through a blue ice cave on nitro.](docs/ice-cave.jpg) | ![Fireworks over the floodlit finish at night.](docs/night.jpg) |
+| ![The Conditions page with a storm and fresh powder chosen.](docs/conditions.jpg) | ![Jumping the gorge on Larkspur Face.](docs/gorge.jpg) |
 
 ## Play
+
+Download `Downhill-Setup-1.0.0.exe` from the [latest release](https://github.com/colemanuk82/downhill-windows/releases/latest) and run it. It installs for you only, with no administrator rights.
+It is not signed, so Windows may show a SmartScreen notice: choose **More info**, then **Run anyway**.
+The game asks GitHub for a new version at most twice a day and installs one only if you say yes. Turn that off in Options, Display.
 
 You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. [windows/README.md](windows/README.md) covers building, settings and DLSS. On a Mac, play [the original](https://github.com/ethanplusai/downhill): the Mac build of this fork has not been tested.
 
@@ -57,8 +64,10 @@ You need Windows 10 (version 2004) or 11 and a graphics card with Vulkan 1.3. [w
 | Crouch, let go to jump, hold again to grab | Space | A | Cross |
 | Backflip / frontflip, or shove | Z / X | LB / RB | L1 / R1 |
 | Boost | Shift | B | Circle |
+| Focus | V | Both sticks in | L3 + R3 |
 | Swap stance | C | X | Square |
 | Head torch | L | D-pad right | D-pad right |
+| Use an item | E | Y | Triangle |
 | Next song | N | D-pad left | D-pad left |
 | Pause | Esc | Menu | Options |
 

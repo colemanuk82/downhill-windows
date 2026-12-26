@@ -78,7 +78,7 @@ static bool mapPlayed(const ReadInt& read, const std::string& id, const std::str
     for (int e = 1; e < 10; e++)
         pages.push_back(id + "~" + std::to_string(e));
     for (const std::string& b : pages) {
-        for (const char* k : {"bestScore", "bestTimeMs", "racePlace", "raceTimeMs", "trialMs", "slalomMs", "cpLeftMs", "cpDist", "koPlace"})
+        for (const char* k : {"bestScore", "bestTimeMs", "racePlace", "raceTimeMs", "itemracePlace", "trialMs", "slalomMs", "cpLeftMs", "cpDist", "koPlace"})
             for (int d = 0; d < NSNOW; d++)
                 if (read(recordKey(k, b, d), 0) > 0)
                     return true;

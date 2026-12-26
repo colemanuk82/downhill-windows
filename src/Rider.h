@@ -739,6 +739,7 @@ struct CamRig {
     float rush = 1; // how much of the sense of speed to give; less for a player who asked for calm
     float slowV = 0, surge = 0; // the lens is left behind when he pulls away, and he comes back to it when he brakes
     float turbo = 0;            // and flung back while the turbo burns
+    float skyUp = 0;            // and the eyes lifted to the northern lights while the glow is complete
     float tight = 1;            // drawn in, where timber or the ground comes between the lens and him: an open mountain only
     bool ready = false;
     Cam out{};
@@ -900,8 +901,10 @@ struct CamRig {
               y = yaw + .05f * turn + wrapA(aim - yaw) * .30f + .0010f * rough * gn(t * 8, 5.f, 224u),
               pt = pitch + .0011f * rough * (gn(t * 11, 3.f, 222u) + .5f * gn(t * 23, 4.f, 223u)) - .05f * shake * steady,
               r = roll + .0020f * rough * gn(t * 9, 7.f, 226u);
+        to(skyUp, s.lit() ? 1.f : 0.f, 1.3f);
+        pt += .034f * skyUp; // under two degrees: the aim must not feel any different
         V3 p = pos;
-        float th = fov + .17f * turbo;
+        float th = fov + .17f * turbo - (rush < 1 ? 0.f : .09f) * s.focusS; // Focus draws in a little; not for calm
         to(blendT, s.phase == READY ? 0.f : 1.f, 1.7f);
         float q = ss(0, .97f, blendT);
         if (q < 1) {

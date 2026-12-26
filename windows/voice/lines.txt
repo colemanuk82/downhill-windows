@@ -16,6 +16,9 @@ mode_trial_1 | Time trial!
 mode_slalom_1 | Slalom!
 mode_practice_1 | Free practice!
 mode_free_1 | Freeride!
+mode_checkpoint_1 | Checkpoint!
+mode_knockout_1 | Knockout!
+mode_mad_1 | Mad racing!
 mode_tour_1 | World tour!
 mountain_halden_1 | Halden!
 mountain_bruson_1 | Bruson!
@@ -29,7 +32,25 @@ mountain_amberwood_1 | Amber Wood!
 mountain_gulch_1 | Pipeworks Gulch!
 mountain_scrapyard_1 | Scrapyard Park!
 mountain_moonpipe_1 | Moon Pipe!
+mountain_powderbirch_1 | Powder Birches!
+mountain_ravenspines_1 | Raven Spines!
+mountain_cedarchute_1 | Cedar Chute!
+mountain_larchbends_1 | Larch Bends!
+mountain_longnight_1 | Longnight Sweep!
+mountain_schistribs_1 | Schist Ribs!
+mountain_cedarladder_1 | Cedar Ladder!
+mountain_chamoisstair_1 | Chamois Stair!
 mountain_skyhook_1 | Skyhook!
+mountain_larkface_1 | Larkspur Face!
+mountain_longfall_1 | The Long Fall!
+mountain_longfall2_1 | The Long Fall!
+mountain_longfall3_1 | The Long Fall!
+aurora_1 | Aurora!
+aurora_2 | Light it up!
+aurora_3 | Glow complete!
+aurora_4 | All lit up!
+special_1 | Signature move!
+special_2 | Outrageous!
 three_1 | Three!
 two_1 | Two!
 one_1 | One!
@@ -85,6 +106,7 @@ grind_2 | On the rail!
 grind_3 | Slide it!
 grind_long_1 | He's still on it!
 grind_long_2 | Still going!
+grind_long_3 | This rail goes on forever!
 combo_1 | Combo!
 combo_2 | Linking them up!
 combo_mega_1 | Mega combo!
@@ -110,6 +132,7 @@ fall_5 | Has anyone seen his hat?
 fall_6 | Snow for lunch!
 fall_7 | That was not the plan!
 fall_8 | Oh dear, oh dear!
+fall_9 | Up you get!
 tree_1 | Mind the tree!
 tree_2 | That tree was there first!
 tree_3 | Timber!
@@ -120,12 +143,15 @@ gate_2 | Wrong side of that one!
 gate_3 | The gate is over there!
 first_1 | First place!
 first_2 | Out in front!
+first_3 | Top of the pile!
 pass_1 | He's passed him!
 pass_2 | Straight past!
 pass_3 | He's through!
 pass_4 | What a move!
+pass_5 | Clean past!
 last_1 | Last place, come on!
 last_2 | Wake up at the back!
+last_3 | Dead last, get a shift on!
 final_1 | Final stretch!
 final_2 | Not far now!
 photo_1 | Photo finish!
@@ -158,17 +184,58 @@ promoted_1 | Season passed!
 champion_1 | Champion!
 unlocked_1 | Something new!
 points_1 | Stat points!
-mode_checkpoint_1 | Checkpoint!
-mode_knockout_1 | Knockout!
-mountain_powderbirch_1 | Powder Birches!
-mountain_ravenspines_1 | Raven Spines!
-mountain_cedarchute_1 | Cedar Chute!
-mountain_larchbends_1 | Larch Bends!
-mountain_longnight_1 | Longnight Sweep!
-mountain_schistribs_1 | Schist Ribs!
-mountain_cedarladder_1 | Cedar Ladder!
-mountain_chamoisstair_1 | Chamois Stair!
-aurora_1 | Aurora!
-aurora_2 | Light it up!
-special_1 | Signature move!
-special_2 | Outrageous!
+fall_big_1 | Wipe out!
+fall_big_2 | That's going to hurt!
+fall_big_3 | What a slam!
+fall_big_4 | They felt that one!
+fall_big_5 | Total demolition!
+argy_1 | There's some argy bargy!
+argy_2 | Elbows out!
+argy_3 | Shoulder to shoulder!
+argy_4 | No love lost there!
+shove_1 | Cheeky shove!
+shove_2 | Out of the way!
+downed_1 | Flattened!
+downed_2 | Sent packing!
+downed_3 | Straight into the snow!
+near_1 | That was close!
+near_2 | By a whisker!
+near_3 | Not a hair to spare!
+big_air_1 | Look at that air!
+big_air_2 | Pack a parachute!
+big_air_3 | Still going up!
+nitro_1 | Light the fuse!
+nitro_2 | Full burner!
+nitro_3 | Here comes the turbo!
+frost_1 | Frost complete!
+frost_2 | All five letters!
+focus_1 | Focus!
+focus_2 | Locked in!
+crowd_1 | Listen to that crowd!
+crowd_2 | They love it!
+fireworks_1 | Fireworks!
+fireworks_2 | What a show!
+passed_1 | Overtaken!
+passed_2 | Snatched away!
+ko_out_1 | That's one out!
+ko_out_2 | One less on the hill!
+ko_me_1 | Knocked out!
+mountain_open_1 | New mountain unlocked!
+mountain_open_2 | A new mountain awaits!
+item_box_1 | Goodie box!
+item_box_2 | What's inside?
+item_snowball_1 | Three snowballs!
+item_gum_1 | Sticky boards!
+item_slick_1 | Oil slick!
+item_wolf_1 | Wolf!
+item_candy_1 | Candy cane!
+use_snowball_1 | Snowball away!
+use_gum_1 | Stuck fast!
+use_slick_1 | Watch your step!
+use_wolf_1 | Release the wolf!
+use_candy_1 | Sugar rush!
+hit_them_1 | Direct hit!
+hit_them_2 | Splat!
+hit_me_1 | Ooh, that stung!
+hit_me_2 | Right in the face!
+wolf_near_1 | Look behind you!

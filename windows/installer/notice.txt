@@ -1,0 +1,12 @@
+Downhill is free software under the MIT licence, copyright ethanplusai and Downhill contributors.
+This is an unofficial fork of Downhill, made for Windows. The full text is in LICENSE.txt once installed.
+
+It comes as it is, with no warranty of any kind.
+
+NVIDIA DLSS, Frame Generation and Reflex
+The files sl.*.dll, nvngx_dlss.dll, nvngx_dlssg.dll and NvLowLatencyVk.dll are NVIDIA's, not part of this
+project, and stay NVIDIA's property. They are included to be used with this game only, under NVIDIA's own
+terms: you may not reverse engineer, change or pass them on by themselves. Their licences are in the
+licenses folder once installed. NVIDIA, DLSS, Reflex and GeForce are trademarks of NVIDIA Corporation.
+
+Music, fonts, terrain data and the rest are credited in CREDITS.txt, FONTS.txt and AUDIO.txt.

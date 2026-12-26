@@ -68,11 +68,11 @@ All 32 songs come from [Pixabay](https://pixabay.com/service/license-summary/), 
 
 ## Announcer
 
-The announcer's lines in `windows/voice` were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache 2.0), using the model files of [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx): a blend of its stock voices, then processed for an arcade cabinet by `windows/tools/announcer.py`, which can remake them. It is a synthetic voice and imitates nobody. The model itself is not part of the game.
+The two announcers' lines in `windows/voice` (his) and `windows/voice/her` (hers) were made with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache 2.0), using the model files of [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx): a blend of its stock voices for each, then processed for an arcade cabinet by `windows/tools/announcer.py`, which can remake them. Both are synthetic voices and imitate nobody. The model itself is not part of the game.
 
 ## Third-party parts of the Windows version
 
-- **NVIDIA Streamline** headers: [license](windows/third_party/streamline/LICENSE.txt). NVIDIA's DLLs are not included. NVIDIA, DLSS and GeForce are trademarks of NVIDIA Corporation.
+- **NVIDIA Streamline** headers: [license](windows/third_party/streamline/LICENSE.txt). NVIDIA's DLLs are not in this repository; the setup program carries them under [NVIDIA's licences](windows/installer/licenses). NVIDIA, DLSS, Reflex and GeForce are trademarks of NVIDIA Corporation.
 - **dr_mp3**, **dr_wav** and **dr_flac** by David Reid, and **stb_vorbis** by Sean Barrett and contributors: public domain or MIT-0/MIT, see [AUDIO.txt](windows/third_party/AUDIO.txt).
 - **stb_truetype** and **stb_image_write** by Sean Barrett and contributors: public domain or MIT, as stated in each file.
 - **Jost** and **Nunito Sans**: SIL Open Font License, in [FONTS.txt](windows/third_party/FONTS.txt).

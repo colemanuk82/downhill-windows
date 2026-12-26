@@ -1,0 +1,2 @@
+# Files an earlier version installed and this one no longer has, one a line, with backslashes: courses\old.course
+# The setup and the uninstaller remove them.

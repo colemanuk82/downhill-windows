@@ -21,6 +21,7 @@ enum LifeMesh {
     LM_SLED, LM_SIT0, LM_SIT1, LM_SIT2,                                // Company.h: a rescue sled and people sitting in the snow, set down
     LM_FARFOLK0, LM_FARFOLK1, LM_FARFOLK2,                             // the far crowd of an open mountain: three jackets, past 30 m
     LM_FLAREFAN,                                                       // a spectator holding a flare (Night.h)
+    LM_PARCEL0, LM_PARCEL1, LM_PARCEL2, LM_RING, LM_PADLIT, LM_PADDIM, LM_SNOWBALL, LM_GUM, LM_SLICK, LM_SHEENV, LM_SHEENT, LM_WOLF, LM_STAR, // ItemMesh.h
     LM_N
 };
 // how a vertex moves about its pivot: lifeV in Shaders.metal
@@ -907,6 +908,7 @@ static int fanPick(float q) { // more arms in the air than anything, a few of ev
 #include "Dressing.h"
 #include "Air.h"
 #include "Night.h"
+#include "ItemMesh.h"
 
 // ---------------------------------------------------------------- planning
 static void planCompany(World&, Life&); // Company.h
@@ -1127,6 +1129,7 @@ static void planLife(World& W) {
     gliderMesh(L.mesh[LM_GLIDER]);
     balloonMesh(L.mesh[LM_BALLOON]);
     planAir(W, L);
+    itemMeshes(L);
     // the cable the chairs ride: from the bottom station up one side, round the top wheel, down the other and round again
     if (L.towers.size() > 1) {
         const int n = (int)L.towers.size();

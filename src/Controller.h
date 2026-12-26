@@ -8,7 +8,7 @@
 enum Mode { M_TITLE = 0, M_RIDE = 1, M_PAUSE = 2, M_RESULTS = 3, M_REPLAY = 4 };
 enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE, A_WATCH, A_SKIP, A_SAVE, A_PORTRAIT,
            A_DLSS, A_GENERATE, // from here on, Windows only
-           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS, A_TORCH,
+           A_PREV, A_NEXT, A_SNOW, A_RIVALS, A_MENU, A_MARK, A_RETURN, A_HOUR, A_PHOTO, A_OPTIONS, A_TORCH, A_ITEM,
            A_BOOK, A_JACKET, A_WEATHER, // the records screen, and the next jacket
            A_SPECIALS,                  // the pause screen's list of special tricks, on and off
            A_KIT, A_RIDER_PREV, A_RIDER_NEXT, A_BOARD_PREV, A_BOARD_NEXT, A_WEAR_PREV, A_WEAR_NEXT, // rider, board and jacket: open or shut, and change
@@ -20,6 +20,7 @@ enum Act { A_NONE, A_START, A_RESUME, A_RESTART, A_MUTE, A_FULL, A_QUIT, A_PAUSE
            A_COND_GO, A_COND_BACK, A_COND_SURPRISE, A_COND_LESS, A_COND_MORE = A_COND_LESS + 3, // the Conditions page: one back or on, on its nth row
            A_FRONT = A_COND_MORE + 3, A_ROW0, // back to the front page, and A_ROW0 + n its nth row (windows/Menu.h)
            A_PLAY0 = A_ROW0 + 16, // A_PLAY0 + n picks the nth mode of the menu, the tour last
+           A_MAD = A_PLAY0 + 15, // Mad Racing: a race, with parcels and what is in them
            A_SWATCH = A_PLAY0 + 16, // and A_SWATCH + n the nth jacket
            A_MAP = A_SWATCH + 64, A_SPOT0 }; // the map of an open mountain, and A_SPOT0 + n the nth place to start from
 

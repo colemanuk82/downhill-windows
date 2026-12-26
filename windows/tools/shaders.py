@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Metal numbers vertex and fragment arguments separately. Here they share one descriptor set. Gpu.h uses the same offsets.
 VB, VT, FB, FT = 0, 8, 32, 40
-TWO = {"impV", "impF", "shafts", "riderV", "riderF", "treeV", "treeF", "lifeV", "terrainV", "terrainF", "farV", "farF", "skyV",
+TWO = {"impV", "impF", "shafts", "riderV", "riderF", "haloF", "treeV", "treeF", "lifeV", "terrainV", "terrainF", "farV", "farF", "skyV",
        "skyF", "grainV", "grainF", "flakeV", "fallV", "fallF", "windV", "windF", "puffV", "puffF", "glowV", "sparkV", "glowF", "finalV", "finalF", "powder", "lightVol"}  # built full and lite
 
 PRELUDE = r'''

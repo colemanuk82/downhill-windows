@@ -592,6 +592,50 @@ struct Turbo {
     }
 };
 
+// Focus: a deep rush going down as time gives way and coming up as it returns, a slow heartbeat while it lasts, and
+// everything but the announcer heard as through a hat (muffle)
+struct Slow {
+    Rng r{0x5103f0c5u};
+    Band rush{400., 1.1};
+    double level = 0., sweep = 10., beat = 0., phase = 0.;
+    bool was = false, down = false;
+    Stereo effects{}, tunes{};
+    void control(double to) {
+        const bool on = to > .5;
+        if (on != was)
+            sweep = 0., down = on, beat = 0.;
+        was = on;
+        level += (to - level) * lag(.03);
+        sweep += kStep;
+        beat += kStep;
+        if (beat > .92)
+            beat -= .92;
+        const double k = std::min(1., sweep / .45);
+        rush.retune(down ? 900. - 800. * k : 120. + 1100. * k, 1.1);
+    }
+    Stereo muffle(Stereo x, Stereo& held) const { // a low pass that closes as Focus comes on
+        if (level < 1e-3) {
+            held = x;
+            return x;
+        }
+        const double a = 1. - .91 * level;
+        held.l += a * (x.l - held.l);
+        held.r += a * (x.r - held.r);
+        return held;
+    }
+    Stereo tick() {
+        const double s = sweep < .6 ? fade(sweep, 0., .04) * std::exp(-sweep / .2) : 0.;
+        if (s < 1e-4 && level < 1e-3)
+            return {0., 0.};
+        const double since = beat > .24 ? beat - .24 : beat; // lub, dub
+        const double thump = std::exp(-since / .055) * fade(since, 0., .008) * (beat > .24 ? .7 : 1.);
+        phase += 52. * kDt;
+        phase -= std::floor(phase);
+        const double y = rush(r.noise()) * .42 * s + std::sin(kTau * phase) * thump * .20 * level;
+        return {y, y};
+    }
+};
+
 // Snow thrown off either side. It outlives edge contact by a moment.
 struct Spray {
     struct Fan {
@@ -1616,7 +1660,7 @@ struct Fader {
 
 enum class Cue : uint8_t {
     landing, hit, gate, finish, cheer, beep, chime,
-    trick, near_, miss, bump, passed, tree, goal, snowman, back, grab, ui, bang, whistle
+    trick, near_, miss, bump, passed, tree, goal, snowman, back, grab, ui, bang, whistle, item
 };
 struct Message {
     Cue cue = Cue::gate;
@@ -1629,6 +1673,7 @@ struct Controls {
     std::atomic<float> crowd{0.f}, crowdPan{0.f}, rival{0.f}, rivalPan{0.f}, rivalCut{0.f};
     std::atomic<float> wet{0.f}, spin{0.f}, gust{0.f}, hush{0.f}, groomer{0.f}, groomerPan{0.f};
     std::atomic<float> turbo{0.f}; // alight or not
+    std::atomic<float> focus{0.f}; // how far into Focus, 0 to 1
     std::atomic<int> knock{1}; // timber, for a caller that never says
     std::atomic<bool> airborne{false}, muted{false}, closing{false}, silent{false};
     std::atomic<int> mode{0}, rail{0}; // rail: 0 none, 1 steel, 2 wood or a deck, 3 a big pipe
@@ -1686,6 +1731,7 @@ class Engine {
     Spray spray;
     Rail rail;
     Turbo turbo;
+    Slow slow;
     double onRail = 0.;
     int railWas = 0;
     Cloth cloth;
@@ -1885,6 +1931,72 @@ class Engine {
         kit.tone(0., 2660., .045, .09);
         kit.add(false, 0., 160., 95., .002, .06, .3, 0.);
     }
+    // The pick-ups' own noises. The numbers are Items.h's Cue list.
+    void pickUp(int what, double g, double side) {
+        auto note = [&](double wait, double f0, double f1, double decay, double gain) { kit.add(false, wait, f0, f1, .004, decay, gain * g, side); };
+        auto rush = [&](double wait, double f0, double f1, double attack, double decay, double gain, double q) {
+            kit.add(true, wait, f0, f1, attack, decay, gain * g, side, q);
+        };
+        switch (what) {
+        case 0: // a parcel bursting: a pop, paper and a scatter of snow
+            note(0., 340., 90., .06, .5);
+            rush(0., 5200., 1400., .002, .09, .5, 1.);
+            for (int i = 0; i < 6; ++i)
+                rush(.03 * i + .02, air.logrange(2500., 6500.), 1800., .002, .018, .28, 2.5);
+            rush(.02, 900., 300., .01, .14, .3, .8);
+            break;
+        case 1: // yours: the draw ticks round and lands on it
+            for (int i = 0; i < 8; ++i)
+                note(.07 * i, 620. + 90. * (i % 3), 620. + 90. * (i % 3), .02, .16);
+            note(.6, 988., 988., .18, .24);
+            note(.66, 1319., 1319., .25, .2);
+            break;
+        case 2: // a throw: an arm through the air
+            rush(0., 500., 2600., .05, .06, .42, 1.6);
+            break;
+        case 3: // a snowball home: a wet thump
+            note(0., 190., 70., .07, .55);
+            rush(0., 1800., 260., .003, .13, .55, .9);
+            break;
+        case 4: // gum: a long squelch going down
+            note(0., 420., 130., .16, .28);
+            note(.02, 437., 122., .18, .2);
+            rush(.05, 1500., 350., .04, .2, .28, 4.);
+            note(.28, 150., 320., .05, .25);
+            break;
+        case 5: // oil poured out: three glugs
+            for (int i = 0; i < 3; ++i)
+                note(.11 * i, 150. + 25. * i, 330. + 40. * i, .045, .34);
+            break;
+        case 6: // and ridden over: the edge skating off, and a falling whistle
+            rush(0., 3000., 800., .02, .22, .4, 2.);
+            note(0., 1500., 420., .3, .2);
+            break;
+        case 7: // a howl, friendly: up, held and down, two voices a little apart
+            note(0., 290., 620., .5, .3);
+            note(0., 297., 606., .5, .18);
+            note(.62, 610., 340., .34, .24);
+            note(.62, 1215., 690., .25, .07);
+            break;
+        case 8: // a growl and a yap
+            for (int i = 0; i < 7; ++i)
+                note(.035 * i, 118. + 9. * (i % 2), 96., .03, .4);
+            rush(0., 420., 260., .03, .16, .35, 1.4);
+            note(.3, 380., 780., .045, .32);
+            break;
+        case 9: // candy: a jingle up the chord
+            for (int i = 0; i < 6; ++i) {
+                static constexpr double up[6] = {784., 988., 1175., 1568., 1976., 2349.};
+                note(.055 * i, up[i], up[i], .12, .2);
+            }
+            rush(0., 1200., 5200., .12, .2, .22, 1.2);
+            break;
+        default: // over a chevron: a quick swoosh upwards
+            rush(0., 600., 3400., .08, .14, .34, 1.3);
+            note(0., 220., 660., .12, .18);
+            break;
+        }
+    }
     // Menu sounds. They are heard paused and on the title, where the mountain is not.
     void menu(int what) {
         switch (what) {
@@ -1968,6 +2080,9 @@ class Engine {
             under(.5, .8);
             break;
         }
+        case Cue::item: // the pick-ups: which, and in the fraction how loud
+            pickUp(int(m.amount), double(m.amount) - int(m.amount), m.side);
+            break;
         case Cue::snowman: // two small bells and a puff of snow
             signals.add(0., 1318.5, 0., .3, .17, true);
             signals.add(.17, 1046.5, 0., .45, .17, true);
@@ -2150,6 +2265,7 @@ class Engine {
         spray.control(s, lip);
         cloth.velocity = v;
         turbo.control(riding && controls.turbo.load(relaxed) > .5f);
+        slow.control(riding ? controls.focus.load(relaxed) : 0.);
         cloth.amount.target = .02 * std::min(1.6, v * v) * (.55 + .75 * aloft);
         space.close.target = 1. - .85 * open;
         space.cave.target = controls.cavern.load(relaxed);
@@ -2313,7 +2429,8 @@ class Engine {
         mixdown += cued * eg;
         mixdown += turbo.tick() * eg;
         const double fx = volEffects.tick(), people = volCrowd.tick();
-        mixdown = mixdown * fx;
+        mixdown = slow.muffle(mixdown, slow.effects) * fx;
+        mixdown += slow.tick() * fx;
         mixdown += crowd.tick() * (people * (1. - .44 * under_)) + rival.tick() * (fx * clear) + signals.tick() * (awake * fx) + menus * fx;
 
         // Linear ramps reach exact digital silence in 20 ms.
@@ -2326,9 +2443,10 @@ class Engine {
                 float l = 0.f, r_ = 0.f;
                 music->tick(l, r_);
                 const double k = tunes * all * shown;
-                if (l != 0.f || r_ != 0.f) { // silence leaves the sound as it was, bit for bit
-                    y.l += l * k;
-                    y.r += r_ * k;
+                const Stereo song = slow.muffle({l, r_}, slow.tunes);
+                if (song.l != 0. || song.r != 0.) { // silence leaves the sound as it was, bit for bit
+                    y.l += song.l * k;
+                    y.r += song.r * k;
                 }
             }
             if (speaker) {
@@ -2419,6 +2537,8 @@ class SnowAudio {
     // A firework, already delayed by its distance: loudness 0..1 and side.
     void firework(float loud, float side, bool up) { cue(up ? snowaudio_detail::Cue::whistle : snowaudio_detail::Cue::bang, loud, side); }
     void snowman() { cue(snowaudio_detail::Cue::snowman, 0.f); }
+    // A pick-up's noise (Items.h's cues), how loud 0..1 and on which side.
+    void item(int what, float loud, float side) { cue(snowaudio_detail::Cue::item, float(what) + clean(loud, 0.f, 1.f) * .99f, side); }
     void backOnLine() { cue(snowaudio_detail::Cue::back, 0.f); }
     // The piste basher, apart from the helicopter in ambience().
     void groomer(float level, float pan) {
@@ -2427,6 +2547,7 @@ class SnowAudio {
     }
     void rail(int kind) { engine_->controls.rail.store(kind, std::memory_order_relaxed); }
     void turbo(float on) { engine_->controls.turbo.store(on, std::memory_order_relaxed); }
+    void focus(float in) { engine_->controls.focus.store(in, std::memory_order_relaxed); }
     // Finish-line crowd: nearness 0..1 and side -1..1.
     void cavern(float k) { engine_->controls.cavern.store(clean(k, 0.f, 1.f), std::memory_order_relaxed); }
     void crowd(float level, float pan) {

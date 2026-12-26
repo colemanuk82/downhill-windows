@@ -12,6 +12,9 @@ vocoder turns it into a shout: deep, the tune swung wide, the key vowel drawn ou
 peaks and an octave under it. Then a worn, overdriven speaker in a wooden box: clipping, crackle, a torn-cone buzz, hum
 and hiss. The most animated telling is kept; with --asr (a sherpa-onnx Whisper folder) it must also be understood.
 
+There is a second announcer, a woman, made the same way with --who her (her files go in voice/her, and she says
+every line he does). Her blend is of three of the American women, pitched and shaped as a woman's shout.
+
 A file is GROUP_N.ogg. The game picks among the takes of a group, so adding takes needs no code.
 """
 import argparse, difflib, os, re, sys, zlib
@@ -25,11 +28,24 @@ BLEND = {"am_michael": .6, "am_santa": .25, "am_fenrir": .15}
 # rest sit a tenth low, a big man with a big chest
 FORMANTS = ((0, 0), (150, 145), (300, 315), (600, 645), (900, 935), (1500, 1390), (2500, 2260), (4000, 3600), (12000, 12000))
 PITCH = 120     # Hz, the middle of every line; the stressed syllable goes well above and the end well below
+OCTAVE = (.28, .45)  # how much of an octave under: ordinary lines, the big ones
+LIMITS = (72, 300)   # Hz, no lower and no higher
+# her: the same, a woman's throat and chest
+HER = {"BLEND": {"af_bella": .5, "af_sarah": .3, "af_heart": .2},
+       "FORMANTS": ((0, 0), (300, 310), (600, 625), (900, 935), (1500, 1480), (2500, 2440), (4000, 3900), (12000, 12000)),
+       "PITCH": 225, "OCTAVE": (.07, .12), "LIMITS": (135, 540),
+       # what she has to be asked for to be understood, where his spelling will not do
+       "SAY": {"mountain_bruson_1": "Broo-zon!", "mountain_grindelwald_1": "Grinndel-vald!", "mountain_ladole_1": "La Dole!",
+               "mountain_zermatt_1": "Zurr-matt!", "mountain_amberwood_1": "Amber, Wood!", "mountain_cedarchute_1": "Cedar, Shoot!",
+               "mountain_schistribs_1": "Shist, Ribs!", "mountain_chamoisstair_1": "Shammy Stair!", "dropin_4": "Send it!",
+               "combo_1": "Kom-bo!", "pass_4": "What, a move!", "goal_1": "Gohl!", "career_1": "Kuh-reer!", "rival_2_1": "Bass-tee-on!",
+               "rival_3_1": "Dacks!", "rival_6_1": "Tah-ma!"}}
+SAY = {}              # nothing for him
 RATE = 48000
 LUFS = -7.8     # about 8 dB over the game's music at its default volume
 CEILING = .84   # and nothing over -1 dBFS once decoded from Vorbis
-BIG = ("title", "huge", "unbelievable", "amazing", "gold", "winner", "fall", "combo_max")  # the echoing, doubled ones
-FALLING = ("fall", "sketchy", "unlucky", "last", "tree", "net", "gate")                    # these drop further
+BIG = ("title", "huge", "unbelievable", "amazing", "gold", "winner", "fall", "combo_max", "fall_big", "frost", "mountain_open")  # the echoing, doubled ones
+FALLING = ("fall", "fall_big", "sketchy", "unlucky", "last", "tree", "net", "gate", "ko_me")                    # these drop further
 COUNT = ("three", "two", "one", "go")                                                      # short and dry
 # what the recogniser writes for the same sounds
 SAME = [("write", "right"), ("metal", "medal"), ("their", "there"), ("1st", "first"), ("sauce", "saas"),
@@ -53,6 +69,7 @@ LINES = {
     "mode_free": [("Freeride!", "Free ride!")],
     "mode_checkpoint": ["Checkpoint!"],
     "mode_knockout": ["Knockout!"],
+    "mode_mad": ["Mad racing!"],
     "mode_tour": ["World tour!"],
     "mountain_halden": ["Halden!"],
     "mountain_bruson": [("Bruson!", "Brew-zon!")],
@@ -75,8 +92,12 @@ LINES = {
     "mountain_cedarladder": ["Cedar Ladder!"],
     "mountain_chamoisstair": [("Chamois Stair!", "Shamwah Stair!")],
     "mountain_skyhook": [("Skyhook!", "Sky hook!")],
+    "mountain_larkface": [("Larkspur Face!", "Lark, spur face!")],
+    "mountain_longfall": ["The Long Fall!"],
+    "mountain_longfall2": ["The Long Fall!"],
+    "mountain_longfall3": ["The Long Fall!"],
     # ---- the special meter full, and a special landed
-    "aurora": ["Aurora!", "Light it up!"],
+    "aurora": ["Aurora!", "Light it up!", "Glow complete!", "All lit up!"],
     "special": ["Signature move!", "Outrageous!"],
     # ---- the start
     "three": ["Three!"],
@@ -111,7 +132,7 @@ LINES = {
     "spin_1260": ["Twelve sixty!"],
     "spin_1440": ["Fourteen forty!"],
     "grind": ["Grinding!", "On the rail!", "Slide it!"],
-    "grind_long": ["He's still on it!", "Still going!"],
+    "grind_long": ["He's still on it!", "Still going!", "This rail goes on forever!"],
     "combo": ["Combo!", "Linking them up!"],
     "combo_mega": ["Mega combo!"],
     "combo_max": ["Mountain-shaking combo!"],
@@ -121,14 +142,14 @@ LINES = {
     "sketchy": ["Ooh, just about!", "He'll take it!", "That'll do!", "Wobbly, but it counts!"],
     # ---- coming to grief
     "fall": ["Wipeout!", "Ouch!", "He didn't mean to do that!", "That's going to hurt tomorrow!",
-             "Has anyone seen his hat?", "Snow for lunch!", "That was not the plan!", "Oh dear, oh dear!"],
+             "Has anyone seen his hat?", "Snow for lunch!", "That was not the plan!", "Oh dear, oh dear!", "Up you get!"],
     "tree": ["Mind the tree!", "That tree was there first!", "Timber!"],
     "net": ["Straight into the net!", "Catch of the day!"],
     "gate": ["You missed the gate!", "Wrong side of that one!", "The gate is over there!"],
     # ---- racing
-    "first": ["First place!", "Out in front!"],
-    "pass": ["He's passed him!", ("Straight past!", "Straight, past!"), "He's through!", "What a move!"],
-    "last": ["Last place, come on!", "Wake up at the back!"],
+    "first": ["First place!", "Out in front!", "Top of the pile!"],
+    "pass": ["He's passed him!", ("Straight past!", "Straight, past!"), "He's through!", "What a move!", "Clean past!"],
+    "last": ["Last place, come on!", "Wake up at the back!", "Dead last, get a shift on!"],
     "final": ["Final stretch!", "Not far now!"],
     "photo": ["Photo finish!"],
     "rider_down": ["Rider down!", "Somebody's gone over!", "Down they go!"],
@@ -153,6 +174,39 @@ LINES = {
     "champion": ["Champion!"],
     "unlocked": ["Something new!"],
     "points": ["Stat points!"],
+    # ---- the hard falls (at speed or out of the air), and shoulders
+    "fall_big": ["Wipe out!", "That's going to hurt!", "What a slam!", "They felt that one!", "Total demolition!"],
+    "argy": ["There's some argy bargy!", "Elbows out!", "Shoulder to shoulder!", "No love lost there!"],
+    "shove": ["Cheeky shove!", "Out of the way!"],
+    "downed": ["Flattened!", "Sent packing!", "Straight into the snow!"],
+    # ---- daring
+    "near": ["That was close!", "By a whisker!", "Not a hair to spare!"],
+    "big_air": ["Look at that air!", "Pack a parachute!", "Still going up!"],
+    "nitro": ["Light the fuse!", "Full burner!", "Here comes the turbo!"],
+    "frost": ["Frost complete!", "All five letters!"],
+    "focus": ["Focus!", "Locked in!"],
+    "crowd": ["Listen to that crowd!", "They love it!"],
+    "fireworks": ["Fireworks!", "What a show!"],
+    # ---- places lost, the knockout, and a mountain opened
+    "passed": ["Overtaken!", "Snatched away!"],
+    "ko_out": ["That's one out!", "One less on the hill!"],
+    "ko_me": ["Knocked out!"],
+    "mountain_open": ["New mountain unlocked!", "A new mountain awaits!"],
+    # ---- pick-ups: what was in the box, using it, and being on either end of it
+    "item_box": ["Goodie box!", "What's inside?"],
+    "item_snowball": ["Three snowballs!"],
+    "item_gum": ["Sticky boards!"],
+    "item_slick": ["Oil slick!"],
+    "item_wolf": ["Wolf!"],
+    "item_candy": ["Candy cane!"],
+    "use_snowball": ["Snowball away!"],
+    "use_gum": ["Stuck fast!"],
+    "use_slick": ["Watch your step!"],
+    "use_wolf": ["Release the wolf!"],
+    "use_candy": ["Sugar rush!"],
+    "hit_them": ["Direct hit!", "Splat!"],
+    "hit_me": ["Ooh, that stung!", "Right in the face!"],
+    "wolf_near": ["Look behind you!"],
 }
 
 
@@ -380,7 +434,7 @@ def shape(take, big, count, end):
     new[first] -= np.linspace(4, 0, len(first))  # up into it, fast
     new += 12 * np.log2(PITCH * (1.06 if big else 1)) - np.median(new[v])
     new += .45 * np.convolve(np.random.default_rng(3).standard_normal(len(t) + 4), np.ones(5) / 5, "valid")
-    f0[v] = np.clip(2 ** (new[v] / 12), 72, 300)
+    f0[v] = np.clip(2 ** (new[v] / 12), *LIMITS)
     return f0, sp, ap
 
 
@@ -396,7 +450,7 @@ def shout(shaped, sr, big):
     y = rasp(pw.synthesize(f0, sp, ap, sr, frame_period=5), f0, sr)
     low = pw.synthesize(f0 / 2, sp, ap, sr, frame_period=5)  # an octave under him
     low = sig.sosfilt(sig.butter(2, 800, "lowpass", fs=sr, output="sos"), low)
-    y += (.45 if big else .28) * low[: len(y)] * np.std(y) / (np.std(low) + 1e-9)
+    y += OCTAVE[big] * low[: len(y)] * np.std(y) / (np.std(low) + 1e-9)
     if big:  # a second of him, a shade sharp and a moment late
         z = rasp(pw.synthesize(f0 * 1.018, sp, ap, sr, frame_period=5), f0, sr)
         d = int(.021 * sr)
@@ -460,6 +514,22 @@ def tellings(model, voice, group, spoken):
     return sorted(wild, key=lambda w: -w[0]), plain_
 
 
+def quickly(model, voice, group, spoken):
+    """The same shout, but one telling at a time, so that it can stop at the first that is understood (--quick)."""
+    loud = spoken.replace("!", "!!")
+    big, count = group in BIG, group in COUNT
+    ends = [7.0, 4.0] if group in FALLING else [4.0, 1.5]
+    held = stretched(model, loud)
+    said = [(loud, 1.15, False, ends[0]), (held, 1.25, True, ends[0]), (loud.upper(), 1.2, False, ends[0]), (spoken, 1.15, False, ends[1])]
+    for text, speed, phonemes, end in said:
+        if text:
+            x, sr = model.create(text, voice=voice, speed=speed * (1.1 if count else 1), lang="en-us", is_phonemes=phonemes)
+            yield (0, shape(analyse(x, sr), big, count, end), sr, f"x{speed} {'held' if phonemes else text} end{end:.0f}"), group
+    for speed, treat in ((1.1, group), (.95, "dry")):
+        x, sr = model.create(loud, voice=voice, speed=speed, lang="en-us")
+        yield (0, analyse(x, sr)[:3], sr, f"x{speed} plainer"), treat
+
+
 NUMBERS = [("fourteen forty", "1440"), ("twelve sixty", "1260"), ("ten eighty", "1080"), ("nine hundred", "900"),
            ("seven twenty", "720"), ("five forty", "540"), ("three sixty", "360"), ("one eighty", "180"),
            ("three", "3"), ("two", "2"), ("one", "1")]
@@ -499,8 +569,15 @@ def main():
     ap.add_argument("--models", required=True)
     ap.add_argument("--asr")
     ap.add_argument("--only", help="names beginning with any of these, separated by commas")
-    ap.add_argument("--out", default=os.path.join(here, "..", "voice"))
+    ap.add_argument("--who", choices=("him", "her"), default="him")
+    ap.add_argument("--missing", action="store_true", help="only the lines with no file yet")
+    ap.add_argument("--quick", action="store_true", help="fewer tellings: the first understood is kept")
+    ap.add_argument("--out")
     args = ap.parse_args()
+    if args.who == "her":
+        globals().update(HER)
+    if not args.out:
+        args.out = os.path.join(here, "..", "voice", "her" if args.who == "her" else "")
     from kokoro_onnx import Kokoro
     model = Kokoro(os.path.join(args.models, "kokoro-v1.0.onnx"), os.path.join(args.models, "voices-v1.0.bin"))
     voice = sum(model.get_voice_style(n) * w for n, w in BLEND.items()) / sum(BLEND.values())
@@ -511,10 +588,16 @@ def main():
         if args.only and not name.startswith(tuple(args.only.split(","))):
             continue
         group = name.rsplit("_", 1)[0]
-        wild, plainer = tellings(model, voice, group, spoken)
+        if args.missing and os.path.exists(os.path.join(args.out, name + ".ogg")):
+            continue
+        spoken = SAY.get(name, spoken)
         best = None
-        tried = [(w, group) for w in (wild[:7] + plainer if hear else wild[:1])]
-        tried += [(w, "dry") for w in plainer + wild[:4]] if hear else []  # last resort: no hall, no double
+        if args.quick:
+            tried = quickly(model, voice, group, spoken)
+        else:
+            wild, plainer = tellings(model, voice, group, spoken)
+            tried = [(w, group) for w in (wild[:7] + plainer if hear else wild[:1])]
+            tried += [(w, "dry") for w in plainer + wild[:4]] if hear else []  # last resort: no hall, no double
         for (_, shaped, sr, how), treat in tried:
             y = cabinet(shout(shaped, sr, treat in BIG), sr, name, treat)
             if not hear:
@@ -525,14 +608,14 @@ def main():
             score = max(difflib.SequenceMatcher(None, plain(t), plain(heard)).ratio() for t in (caption, spoken))
             if not best or score > best[0]:
                 best = (score, y, heard, how)
-            if score > .97:
+            if score > (.9 if args.quick else .97):
                 break
         score, y, heard, how = best
         save(os.path.join(args.out, name + ".ogg"), y)
-        if score < .97:
+        if score < (.9 if args.quick else .97):
             doubts.append((name, caption, heard, round(score, 2)))
         print(f"{name:24} {len(y) / RATE:4.2f} s  {heard:28} {how}", flush=True)
-    if not args.only:
+    if not args.only and args.who == "him":
         with open(os.path.join(args.out, "lines.txt"), "w", encoding="utf-8") as f:
             f.write("# The announcer's lines. Put a file of the same name here (.ogg, .mp3, .wav or .flac) to replace one,\n"
                     "# or add GROUP_N files to give him more to say.\n")

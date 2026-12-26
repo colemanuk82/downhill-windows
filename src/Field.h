@@ -142,8 +142,9 @@ struct Par {
         for (float& v : give)
             v = std::ceil(v * 10) / 10;
     }
-    static Sim ride(World& W, int play, bool tricks, bool flips = false, int way = 0) {
+    static Sim ride(World& W, int play, bool tricks, bool flips = false, int way = 0, float eager = .3f, bool saves = false) {
         Sim s;
+        s.eager = eager;
         s.way = way;
         s.dropAtTop = std::clamp(way, 0, std::max(0, (int)CO.dropAts.size() - 1));
         s.rival = s.deep = true;
@@ -151,7 +152,11 @@ struct Par {
         s.reset(&W);
         s.start();
         for (int i = 0; s.phase == RIDE && i < 120 * 700; i++) {
-            s.step(autopilot(s, tricks, 0, flips));
+            Input in = autopilot(s, tricks, 0, flips);
+            // saves the turbo for when the board is straight and there is room to the next gate
+            if (saves && !s.air && s.grind < 0 && s.boost > .2f && std::fabs(in.steer) < .3f && (s.nextGate >= NGATE || s.W->gates[s.nextGate].z - s.p.z > 35))
+                in.boost = true;
+            s.step(in);
             s.stamps.clear();
             s.pulse = Pulse();
         }
@@ -194,7 +199,11 @@ struct Par {
         if (canPlay(PLAY_CHECKPOINT, W))
             splits(W);
         plain = ride(W, PLAY_TRIAL, false).clock;
-        race = mn(plain, ride(W, PLAY_TRIAL, true).clock); // speed comes from landing things, so the pace to beat lands them
+        race = plain; // speed comes from landing things, so the pace to beat lands them
+        // and lights the turbo they fill. Lit at the wrong moment it only throws the machine off a lip, so it is ridden
+        // both ways, as the rivals spend it and saved for the straights, and the better is the pace
+        race = mn(race, ride(W, PLAY_TRIAL, true).clock);
+        race = mn(race, ride(W, PLAY_TRIAL, true, false, 0, 2.f, true).clock);
         // a score to aim at has flips in it; a mountain where the machine cannot make them stick still asks for more than tidy riding
         const long tidy = ride(W, PLAY_SCORE, true).score; // in a pipe a flip buys nothing, so the walls set the bar
         const long over = CO.mode == MODE_PIPE ? 0 : ride(W, PLAY_SCORE, true, true).score;
@@ -262,6 +271,7 @@ static int knockoutMedal(int place) { return place <= 0 ? 0 : place == 1 ? 1 : p
 struct MountainRecord {
     int medal[NPLAY] = {};   // by mode; practice and freeride have none
     bool ridden[NPLAY] = {}; // a best is held, on some snow
+    int madPlace = 0;        // the best place in Mad Racing (Items.h): its records are kept apart under "item"
     uint goals = 0, men = 0; // bit per goal done (Goals.h), bit per snowman smashed
     int goalsDone() const {
         int n = 0;
@@ -287,6 +297,9 @@ struct MountainRecord {
                     medal[p] = betterMedal(medal[p], knockoutMedal(v));
                 if (p == PLAY_CHECKPOINT)
                     ridden[p] |= read(recordKey("cpDist", now, d), 0) > 0;
+                if (p == PLAY_RACE)
+                    if (const int w = read(recordKey("itemracePlace", now, d), 0); w > 0)
+                        madPlace = madPlace ? std::min(madPlace, w) : w;
             }
         }
         // a page from when there were five goals counts what it had, until the mountain is next loaded and reads it properly
@@ -497,6 +510,7 @@ struct Rival {
     float ridden = 0, fallDue = 0; // seconds of riding since the last fall, and when the next mistake is owed
     bool out = false;              // knocked out: pulling up at the side, then gone
     int outGate = 0;               // the gate that did it, counted from 1
+    int paid = 0;                  // times the player has been paid for shoving or felling him
 };
 struct Standing {
     int who; // -1 the player
@@ -635,7 +649,7 @@ struct Field {
         q.s.rival = q.s.deep = true;
         q.s.play = play;
         q.s.style = (uint32_t)i + 1;
-        q.s.eager = play == PLAY_PRACTICE ? 2.f : level == 0 ? .65f : level == 1 ? .4f : .25f; // cruising ones wait for a good tankful; company never lights it
+        q.s.eager = play == PLAY_PRACTICE ? 2.f : level == 0 ? .85f : level == 1 ? .65f : .45f; // cruising ones wait for nearly a full tank; company never lights it
         q.s.goofy = i % 3 == 1;
         q.s.careless = level == 0 ? .06f : level == 2 ? .06f : .1f; // cruising riders blunder into the bumps most
         q.wander = R.r(0, 100);
@@ -864,11 +878,8 @@ struct Field {
             Sim* down = nullptr;
             if (knock(me, r[i].s, &down))
                 bumped = r[i].who;
-            floored += down == &r[i].s;
-            downed += down == &r[i].s;
-            if (down == &r[i].s && !r[i].grudge) {
-                r[i].grudge = true;
-                me.say(std::string(PEOPLE[r[i].who].name) + " is coming for you", "", 2);
+            if (down == &r[i].s) {
+                felled(me, (int)i, true);
                 bumped = -1; // the better line is already up
             }
             for (size_t j = i + 1; j < r.size(); j++)
@@ -933,6 +944,46 @@ struct Field {
             me.say(std::string(PEOPLE[q.who].name) + " is out", std::to_string(alive(me)) + " left", 1);
         }
     }
+    // What is done to a rival, by arm, shoulder or anything thrown. Pays the player and says so: half as much each time on
+    // the same one, and nothing from the fourth, so that nobody is worth following about. `down`: he fell
+    static constexpr long SHOVE_PTS = 500, DOWN_PTS = 2500;
+    void felled(Sim& me, int i, bool down) {
+        Rival& q = r[(size_t)i];
+        const float worth = q.paid < 3 ? 1.f / float(1 << q.paid) : 0;
+        q.paid++;
+        const long pts = std::lround((down ? DOWN_PTS : SHOVE_PTS) * worth);
+        me.earn(pts, (down ? .2f : .07f) * worth, (down ? .3f : .12f) * worth);
+        const std::string name = PEOPLE[q.who].name, got = me.scores() && pts ? "+" + Sim::commas(pts) : "";
+        if (!down) {
+            me.say("Shoved " + name, got, 1);
+            return;
+        }
+        floored++;
+        downed++;
+        me.say(name + " down", !got.empty() ? got : q.grudge ? "" : "Coming for you", 2);
+        q.grudge = true;
+    }
+    // knocks rival i over, if he is there to be knocked. `mine`: the player's doing. True if he went down
+    bool floorRider(Sim& me, int i, const char* why = "Put down", bool mine = true) {
+        Rival& q = r[(size_t)i];
+        if (q.out || q.s.phase != RIDE || q.s.tumbleT > 0 || q.s.invuln > 1 || q.s.grind >= 0)
+            return false;
+        const int was = q.s.crashes;
+        q.s.crash(why);
+        if (q.s.crashes == was)
+            return false;
+        if (mine)
+            felled(me, i, true);
+        return true;
+    }
+    // takes some of the pace off rival i (keep: the share of speed left him) and sets him wobbling for so many seconds
+    void hinder(int i, float keep, float shaken) {
+        Rival& q = r[(size_t)i];
+        if (q.out || q.s.phase != RIDE || q.s.tumbleT > 0)
+            return;
+        q.s.spd *= keep;
+        q.s.wobble = mx(q.s.wobble, shaken);
+    }
     // A shove with the arm, asked for by the player. It sends whoever is alongside off his line and off balance; catch him
     // on a hard edge, or before he has steadied himself, and he goes down. Thin air costs a little speed and the time to try again
     static constexpr float ARM = 1.95f;
@@ -965,19 +1016,12 @@ struct Field {
         him.dir += side * .15f;
         him.yaw += side * .15f;
         him.spd *= .92f;
-        const std::string name = PEOPLE[at->who].name;
-        if (him.wobble > 0 || std::fabs(him.lean) > .62f) {
-            const int was = him.crashes;
-            him.crash("Put down");
-            floored += him.crashes > was;
-            me.stoke(.10f);
-            downed++;
-            me.say(at->grudge ? name + " goes down again" : name + " is coming for you", "", 2);
-            at->grudge = true;
-        } else {
+        const int i = int(at - r.data());
+        if (him.wobble > 0 || std::fabs(him.lean) > .62f)
+            floorRider(me, i);
+        else {
             him.wobble = 1.5f;
-            me.stoke(.07f);
-            me.say("Shoved " + name, "", 1);
+            felled(me, i, false);
         }
     }
     // shoulders: both are pushed apart, and the faster one pays. A hard one from the side can put a rider down: `down` says who fell
@@ -1026,7 +1070,6 @@ struct Field {
             if (yours && closing > 1.8f) {
                 const int was = him.crashes;
                 him.crash("Put down");
-                you.stoke(.10f);
                 if (down && him.crashes > was)
                     *down = &him;
             } else if (!yours && his && closing > 2.0f * you.kit.tough) {

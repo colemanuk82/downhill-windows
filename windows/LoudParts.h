@@ -60,6 +60,11 @@
         Col ring = {0, 0, 0}; // a second line outside the ink, when ringW is more than nought
         float ringW = 0;
     };
+    static Shout inked() { // ink on a bright sticker: an edge or a shadow of ink would only thicken it into mud
+        Shout s;
+        s.edge = 0, s.drop = 0, s.gloss = 0, s.track = .03f;
+        return s;
+    }
     float shoutWide(float size, const std::string& t, int face = loud::BANGERS, float track = .01f) const {
         const loud::Sheet& sh = loud::sheet();
         const float u = size / loud::EM[face];
@@ -176,6 +181,33 @@
             turn(at, 0);
         }
         quad(cx - r * .34f, cy - r * .34f, r * .68f, r * .68f, c, a * (state == DIAL_FILLING ? .35f : 1.f), 0, r * .34f);
+    }
+    // a heading over a list: a small pink sticker
+    float label(float x, float y, const std::string& t, float a, int align = 0, Col c = loud::PINK) { return chip(x, y, t, c, a, 23, align); }
+    // a button: a lime sticker that turns yellow and jumps when it is the one. Returns how wide its word is
+    float wordWide(const std::string& t) const { return shoutWide(38, t); }
+    void buttonPlate(F4 r, const std::string& t, Col c, bool lit, float a) {
+        const float beat = lit && !still() ? std::sin(clock * 7) * 1.6f : 0.f;
+        plate(r.x - beat, r.y - beat, r.z + 2 * beat, r.w + 2 * beat, c, a, .16f, -.008f, .7f, .7f, 3);
+        Shout how;
+        how.edge = 0, how.drop = 0, how.gloss = 0, how.skew = .06f;
+        shout(r.x + 24, r.y + r.w * .5f + 13, 38, t, INK, a, how);
+    }
+    // the dressing of a menu: torn tape along the top and the foot
+    void menuTape(float a) {
+        plate(-20, -14, W * .62f, 22, loud::PINK, a, .5f, .004f, 1, 1, 0, false);
+        plate(W * .55f, -16, W * .5f, 20, loud::YELLOW, a, .5f, -.006f, 1, 1, 0, false);
+        plate(-20, 892, W * .4f, 22, loud::CYAN, a, .5f, -.004f, 1, 1, 0, false);
+        plate(W * .36f, 894, W * .7f, 20, loud::PINK, a, .5f, .003f, 1, 1, 0, false);
+    }
+    // what a screen drew since `first`, slid in from the left as it comes: menus snap rather than fade
+    void slide(size_t first, float a) {
+        if (still() || a >= .999f)
+            return;
+        const float dx = -(1 - a) * (1 - a) * 220 * k;
+        for (size_t i = first; i < out.q.size(); i++)
+            if (out.q[i].r.z < W * k * .5f) // the shades over the whole picture stay put
+                out.q[i].r.x += dx;
     }
     float chip(float x, float y, const std::string& t, Col c, float a, float size = 24, int align = 0) {
         const float w = shoutWide(size, t) + size * .9f, x0 = x - (align == 1 ? w * .5f : align == 2 ? w : 0);

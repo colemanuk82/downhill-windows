@@ -1,0 +1,11 @@
+Add your songs here
+===================
+
+Put MP3, OGG, WAV or FLAC files in this folder and they play along with the game's own.
+Updates never touch this folder.
+
+To name a song yourself, add a file called tracks.txt here, one line for each:
+file.mp3 | Title | Artist
+
+A list of good free songs is in MUSIC.md:
+https://github.com/colemanuk82/downhill-windows/blob/main/windows/MUSIC.md

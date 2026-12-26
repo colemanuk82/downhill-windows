@@ -64,7 +64,7 @@ static int nightTest() {
         check(first == A_TORCH && held == A_NONE && steered == 0 && in.steer == 0, "D-pad right switches the torch once a press and does not steer", "%d, %d", (int)first, (int)held);
         frame(pad, 0, M_RIDE, in);
         const Act left = frame(pad, K::Left, M_RIDE, in);
-        check(left == A_NONE && in.steer == 0, "D-pad left does nothing on the run", "%g", in.steer);
+        check(left == A_TRACK && in.steer == 0, "D-pad left skips the song and does not steer", "%d, %g", (int)left, in.steer);
         frame(pad, K::Up | K::Down, M_RIDE, in);
         check(in.up == 1 && in.brake == 1, "D-pad still tucks and brakes", "%g %g", in.up, in.brake);
         bool quiet = true;

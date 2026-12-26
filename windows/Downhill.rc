@@ -1,15 +1,20 @@
 #include <windows.h>
+#include "Version.h"
 1 ICON "Downhill.ico"
 1 24 "Downhill.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION DH_VERSION_MAJOR,DH_VERSION_MINOR,DH_VERSION_PATCH,0
+PRODUCTVERSION DH_VERSION_MAJOR,DH_VERSION_MINOR,DH_VERSION_PATCH,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
     BLOCK "040904b0"
     BEGIN
+      VALUE "CompanyName", "Coleman"
       VALUE "FileDescription", "Downhill"
+      VALUE "FileVersion", DH_VERSION
+      VALUE "ProductVersion", DH_VERSION
+      VALUE "OriginalFilename", "Downhill.exe"
       VALUE "ProductName", "Downhill"
       VALUE "LegalCopyright", "MIT License"
     END

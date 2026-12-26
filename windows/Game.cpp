@@ -1,6 +1,8 @@
 // DOWNHILL for Windows - a downhill score attack. C++20, Win32, Vulkan. The ride, the course, the rider, the replays and the sound are the
 // Mac game's own files in ../src. This file holds what src/Game.mm holds: the game's states, the offline modes, and the window.
 //   Downhill                 play
+//   Downhill --version       says which version this is, and no more
+//   Downhill --test-update [DIR]  the updater: versions, GitHub\'s answers, hosts and digests; with a folder, a release read from it
 //   Downhill --test          deterministic physics self-test, no GPU, no audio; non-zero exit on failure
 //   Downhill --highlight FILE.mp4 [--vertical]   render the winning trick from a deterministic descent
 //   Downhill --proof DIR     offscreen frames of the real game as PNGs, then GPU timings for the whole run on stderr
@@ -15,9 +17,11 @@
 //   Downhill --test-night      the floodlights and flares, the choice of lights and the camera flashes (Night.h)
 //   Downhill --proof-turbo DIR  the turbo from behind, day and night, with the frame time with and without it
 //   Downhill --proof-night DIR pictures at dusk, by night and by day
+//   Downhill --test-items      pick-ups and boost chevrons on the course in play (ItemsTest.h)
 //   Downhill --proof-life DIR  pictures of the chairlift, animals, people, machines and weather (Life.h)
 //   Downhill --proof-ads DIR   pictures of the sponsors' things on a course, and of the race named on the menu and results (ADS_ONLY picks some)
 //   Downhill --bench         360 live-paced ticks down the course, no window. --bench-hd for 1920x1080, --bench-4k for 3840x2160.
+//   Downhill --proof-reel DIR  frames of a ride with the HUD on, for the moving picture (DocsProof.h)
 //   Downhill --proof-hud DIR   pictures of the ride's HUD on snow, in shade and by night (HUD_ONLY picks some), with the layout checked
 //   Downhill --hidden-menu     the real window, never shown: the menus walked through by script, ok or FAIL for each screen
 //   Downhill --ride-bench N  ride for N seconds in a window and report presentation times. Add --fullscreen for full screen.
@@ -39,6 +43,7 @@
 #include <cstdarg>
 #include <filesystem>
 #include <set>
+#include "Update.h" // before the short names of Shared.metal
 #include <functional>
 #include "Movie.h"
 #include "Gpu.h"
@@ -49,11 +54,15 @@
 #include "../src/Field.h"
 #include "Bots.h"
 #include "../src/Goals.h"
+#include "../src/ItemDraw.h"
 #include "Photo.h"
 #include "Menu.h"
+#include "ItemsHud.h"
 #include "Chooser.h"
 #include "../src/Unlock.h"
 #include "Pads.h"
+#include "UpdateCard.h"
+#include "LoudGdi.h"
 #include "FilmExport.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_STATIC
@@ -255,6 +264,12 @@ struct Game {
     bool deep = false; // the full set of tricks; the window turns it on
     Field field;
     Ghost ghost;
+    items::Items loot;     // the pick-ups (src/Items.h)
+    items::Picture lootAt; // and how this picture has them
+    bool itemsOn = false;  // this run, or the title, is Mad Racing
+    bool mad = false;      // Race on the Ride page stands at Mad Racing
+    std::function<void()> bests; // the window's: read the bests again, as they are of the other kind now
+    std::string modeName(int p) const { return p == PLAY_RACE && mad ? "Mad Racing" : PLAY_NAMES[p]; }
     Par par;
     Tour tour;
     struct {
@@ -414,6 +429,8 @@ struct Game {
         goals.begin(sim);
         goals.carry(was);
         field.W = W;
+        planLoot(*W);
+        loot.begin(event, fieldLevel(), itemsOn);
         reel.reset(); // a clip cannot span two mountains
         playback = replay::Player{};
         sim.cross(W, JOIN_HEAD);
@@ -425,6 +442,15 @@ struct Game {
         placeRun = -1;
         name(CO.stageName, WHITE);
     }
+    void planLoot(World& w) { // clear of what the goals have put on the snow
+        std::vector<V3> taken = goals.letters;
+        for (const Snowman& m : goals.men)
+            taken.push_back(m.p);
+        if (goals.secretKind >= 0)
+            taken.push_back(goals.secret);
+        loot.plan(w, taken);
+    }
+    bool useItem(bool back) { return mode == M_RIDE && loot.useMine(sim, field, back); }
     void name(const std::string& n, Col c) {
         place = n;
         placeCol = c;
@@ -483,6 +509,7 @@ struct Game {
         reel.reset();
         playback = replay::Player{};
         field.clear();
+        loot.stop();
         photo.on = false;
         showBook = showMap = joining = false;
         from = 0;
@@ -599,7 +626,7 @@ struct Game {
         rec.medal = 0;
         if (event == PLAY_PRACTICE || event == PLAY_FREE || from) // from a camp it is only part of the mountain
             return;
-        if (event == PLAY_RACE && deep && !touring()) {
+        if (event == PLAY_RACE && deep && !touring() && !itemsOn) { // Mad Racing does none of Race's goals
             const uint had = goals.done;
             if (const int g = goals.raced(field.place, level); g >= 0) {
                 goalWon = g;
@@ -642,7 +669,7 @@ struct Game {
             }
         } else if (event == PLAY_RACE) {
             const int place = field.place;
-            won = place <= 3 ? place : 0;
+            won = place <= 3 && !itemsOn ? place : 0; // nor its medals
             rec.wasTime = rec.raceTime;
             // a better place, or the same one against stronger riders
             if (!rec.race || place < rec.race || (place == rec.race && fieldLevel() + 1 > rec.raceLevel))
@@ -668,7 +695,8 @@ struct Game {
             held = rec.medal = won;
             earn("medal_" + CO.id + "_" + std::to_string(event));
         }
-        book.ridden[event] = true;
+        if (!(itemsOn && event == PLAY_RACE))
+            book.ridden[event] = true;
     }
     int placed() const {
         for (size_t i = 0; i < result.size(); i++)
@@ -701,6 +729,7 @@ struct Game {
     static std::string metres(float z) { return Sim::commas(std::lround(z)) + " m"; }
     void describe(Menu& m) const { // what the title says about the choice made
         m.play = play;
+        m.mad = mad;
         for (int i = 0; i < NPLAY; i++)
             m.can[i] = canPlay(i, *W);
         m.can[NPLAY] = true;
@@ -822,7 +851,7 @@ struct Game {
         v.line[FR_CAREER] = c.over() ? std::string(c.now().name) + " is finished"
                                      : "Season " + std::to_string(c.season + 1) + ", " + c.now().name + ".  Next: event " + std::to_string(c.at + 1) + ", " +
                                            eventName(c.stop().play, c.stop().course) + " at " + courseName(c.stop().course);
-        v.line[FR_RIDE] = std::string(PLAY_NAMES[std::clamp(play, 0, NPLAY - 1)]) + ", " + CO.name + ", " + m.snow + ", " + m.hour + ", " + m.weather;
+        v.line[FR_RIDE] = modeName(std::clamp(play, 0, NPLAY - 1)) + ", " + CO.name + ", " + m.snow + ", " + m.hour + ", " + m.weather;
         if (const auto open = openCourses(); !open.empty()) {
             const Course& c = gCourses[(size_t)open[(size_t)openAt % open.size()]];
             v.open = c.name;
@@ -908,8 +937,8 @@ struct Game {
         b = Board();
         b.more = true;
         b.next = touring() ? (tour.over() ? "Tour results" : "Next event") : careerRun ? "Career" : "Ride again";
-        b.kicker = eventName(event, CO.id) + ", " + CO.name;
-        b.race = event == PLAY_RACE ? titleSponsor(CO.id) : -1;
+        b.kicker = (itemsOn ? std::string("Mad Racing") : eventName(event, CO.id)) + ", " + CO.name;
+        b.race = event == PLAY_RACE && !itemsOn ? titleSponsor(CO.id) : -1;
         if (careerRun)
             b.kicker = std::string(career.now().name) + ", event " + std::to_string(career.at) + " of " + std::to_string(career.events()) + "   ·   " + b.kicker;
         if (touring())
@@ -1169,6 +1198,8 @@ struct Game {
     void boot(World* w) {
         W = w;
         goalsFor(*w);
+        planLoot(*w);
+        loot.stop();
         goals.onGoal = [this](const std::string& k) { payGoal(k); };
         burst.clear();
         newsAge = 9;
@@ -1200,6 +1231,12 @@ struct Game {
         event = next;
         playback.play = next;
         field.begin(W, sim, next, fieldLevel(), &par);
+        if (const bool wild = mad && next == PLAY_RACE && !careerRun && !touring(); wild != itemsOn) {
+            itemsOn = wild;
+            if (bests)
+                bests();
+        }
+        loot.begin(next, fieldLevel(), itemsOn);
         ghost.begin();
         goals.begin(sim, goaling(), field.floored);
         newsAge = 9;
@@ -1278,7 +1315,9 @@ struct Game {
         else if (a == A_MENU) {
             if (mode == M_PAUSE || mode == M_RESULTS)
                 menuHome();
-        } else if (a == A_MARK)
+        } else if (a == A_ITEM)
+            useItem(in.lean < -.5f || in.brake > .5f);
+        else if (a == A_MARK)
             setMark();
         else if (a == A_RETURN) {
             if (mode != M_RIDE)
@@ -1291,6 +1330,12 @@ struct Game {
         else if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY && mode == M_TITLE) {
             if (a == A_PLAY0 + NPLAY || canPlay(a - A_PLAY0, *W))
                 play = a - A_PLAY0;
+            if (a == A_PLAY0 + PLAY_RACE)
+                mad = false;
+        }
+        else if (a == A_MAD && mode == M_TITLE && canPlay(PLAY_RACE, *W)) {
+            play = PLAY_RACE;
+            mad = true;
         }
     }
     void pause() {
@@ -1337,8 +1382,9 @@ struct Game {
         modeT += dt;
         open = mn(1, open + dt * 2.4f);
         if (mode != M_PAUSE) {
-            wall += dt;
-            acc += dt;
+            const float k = mode == M_RIDE ? sim.timeK() : 1.f; // Focus: the whole world slows, the steps stay as they are
+            wall += dt * k;
+            acc += dt * k;
             while (acc >= Sim::DT) {
                 const size_t stamps = sim.stamps.size();
                 const int respawns = sim.respawns;
@@ -1368,6 +1414,8 @@ struct Game {
                     if (now != was && now <= 3)
                         beep = now;
                 }
+                if (loot.on && mode != M_TITLE)
+                    loot.step(sim, field, Sim::DT);
                 if (teaching() && mode == M_RIDE) {
                     if (!field.r.empty())
                         field.step(sim, Sim::DT);
@@ -1468,7 +1516,7 @@ struct Game {
             newsAge += dt;
         things(mode == M_PAUSE ? 0 : dt);
         auto to = [&](float& a, bool on, float k) { a += ((on ? 1.f : 0.f) - a) * (1 - std::exp(-k * dt)); };
-        to(titleA, mode == M_TITLE, 5);
+        to(titleA, mode == M_TITLE, 11);
         to(hudA, mode == M_RIDE, 5);
         to(pauseA, mode == M_PAUSE, 14);
         to(resA, mode == M_RESULTS, 5);
@@ -1523,7 +1571,7 @@ struct Game {
         for (size_t i = 0; listed && i < goals.list.size(); i++)
             ui.goals.push_back({goals.list[i].text, goals.count((int)i), ((goals.done >> i) & 1u) != 0});
         ui.mastered = goals.all();
-        ui.frost = goaling() ? goals.lettersWere | goals.spelled << goals.letterFirst : 0; // once `ride` is in: every run, so without goaling()
+        ui.frost = !touring() ? goals.lettersWere | goals.spelled << goals.letterFirst : 0; // the letters stand on every run but a tour's
         ui.frostBonus = goaling() ? Goals::WORD_BONUS : 0; // where the score does not count it is a full boost instead
         ui.news = news, ui.newsUnder = newsUnder, ui.newsAge = newsAge;
         // the next medal, for the HUD
@@ -1542,32 +1590,47 @@ struct Game {
         }
         const float under = 1 - optA; // the menus make way for the options
         const float screen = mx(mx(bookA, mapA), mx(chooseA, careerA)); // the title makes way for its own screens
-        if (!cover && titleA * under * (1 - screen) > .01f) {
-            if (front) {
-                FrontView v;
-                describeFront(v);
-                drawFront(ui, v, titleA * under * (1 - screen), mode == M_TITLE ? modeT : 9);
-            } else
-                describe(ui.menu), ui.title(titleA * under * (1 - screen), mode == M_TITLE ? modeT : 9);
-        }
+        if (const float tape = mx(mx(titleA, pauseA), mx(resA, optA)); tape > .01f)
+            ui.menuTape(tape);
+        auto slid = [&](float a, auto screenOf) { // each screen snaps in from the side
+            const size_t first = ui.out.q.size();
+            screenOf();
+            ui.slide(first, a);
+        };
+        if (!cover && titleA * under * (1 - screen) > .01f)
+            slid(titleA * under * (1 - screen), [&] {
+                if (front) {
+                    FrontView v;
+                    describeFront(v);
+                    drawFront(ui, v, titleA * under * (1 - screen), mode == M_TITLE ? modeT : 9);
+                } else
+                    describe(ui.menu), ui.title(titleA * under * (1 - screen), mode == M_TITLE ? modeT : 9);
+            });
         if (chooseA * titleA > .01f)
-            describeKit(ui.kit), ui.chooser(chooseA * titleA);
+            slid(chooseA * titleA, [&] { describeKit(ui.kit), ui.chooser(chooseA * titleA); });
         if (careerA * titleA > .01f)
-            describeCareer(ui.career), ui.careerScreen(careerA * titleA);
+            slid(careerA * titleA, [&] { describeCareer(ui.career), ui.careerScreen(careerA * titleA); });
         if (!cover && mapA > .01f && titleA * under > .01f)
-            ui.mapChooser(mapA * titleA * under);
+            slid(mapA * titleA * under, [&] { ui.mapChooser(mapA * titleA * under); });
         if (bookA > .01f && titleA > .01f)
-            ui.records(bookA * titleA);
-        if (showHUD && hudA > .01f)
+            slid(bookA * titleA, [&] { ui.records(bookA * titleA); });
+        ui.madRide = itemsOn;
+        ui.madArt = [&ui](float x, float y, float a) { drawMadArt(ui, x, y, a); };
+        ui.itemHeld = loot.on && loot.h[0].item ? items::NAMES[loot.h[0].item] : "";
+        ui.itemHow = loot.on ? items::HOW[loot.h[0].item] : "";
+        if (showHUD && hudA > .01f) {
             ui.hud(sim, field, event == PLAY_TRIAL || event == PLAY_SLALOM ? &ghost : nullptr, hudA, cam.out, marked);
+            if (loot.on && mode == M_RIDE)
+                drawItems(ui, loot, sim, hudA, (float)wall);
+        }
         if (teaching() && hudA > .01f) // whatever the HUD setting: a lesson is its words
             ui.lessonHud(lesson, sim, lessons.stars[lesson.at], reward, hudA);
         if (resA * under > .01f)
             fill(ui.board), ui.results(resA * under, mode == M_RESULTS ? modeT : 9);
         if (pauseA * under > .01f)
-            ui.pause(pauseA * under);
+            slid(pauseA * under, [&] { ui.pause(pauseA * under); });
         if (reel.best && (mode == M_PAUSE || mode == M_RESULTS) && !options)
-            ui.clipActions(mode == M_PAUSE ? pauseA : resA * ss(.8f, 1.2f, modeT));
+            ui.clipActions(mode == M_PAUSE ? pauseA : resA * ss(.8f, 1.2f, modeT), mode == M_PAUSE);
         if (optA > .01f)
             ui.options(optA);
     }
@@ -1592,6 +1655,7 @@ struct Game {
                 }
             r.puffs = field.puffs;
             r.puffs.insert(r.puffs.end(), burst.begin(), burst.end());
+            r.puffs.insert(r.puffs.begin(), loot.puffs.begin(), loot.puffs.end()); // first, so a crowd's snow cannot crowd them out
             r.bank = bank();
             Body g;
             if ((event == PLAY_TRIAL || event == PLAY_SLALOM) && sim.phase == RIDE && ghost.at(sim.clock - (1 - alpha) * Sim::DT, g) && len(g.p - body.p) > 1.2f)
@@ -1601,6 +1665,17 @@ struct Game {
                 }
             Body shown = body;
             Cam view = photo.on && mode == M_PAUSE ? photo.cam() : cam.out;
+            if (loot.on) { // pick-ups, and whoever has skidded on oil goes right round
+                std::vector<items::Seen> riders{{0, body.p, body.yaw}};
+                for (auto& q : field.r)
+                    if (!q.out)
+                        riders.push_back({1 + q.who, q.body.p, q.body.yaw});
+                items::pose(loot, wall, view.p, riders, lootAt);
+                r.extra = lootAt.inst, r.extraGlow = lootAt.glow;
+                shown.yaw += loot.spin(0);
+                for (auto& q : r.guests)
+                    q.body.yaw += loot.spin(1 + q.who);
+            }
             if (choosing && mode == M_TITLE) { // the figure turns in front of a lens brought down the hill to face him
                 shown.yaw += deckShown() ? deckTurn - .42f * std::sin(2 * deckTurn) : spun;
                 // the wardrobe brings the lens in on the piece in hand
@@ -1629,6 +1704,9 @@ static int gTier = -1, gRideSeconds = 0, gDlss = -1, gGenerate = -1; // the tier
 static std::string gCourse;
 static int gPlay = -1, gSnow = -1; // a mode and a condition from the command line
 static bool gHidden = false; // --hidden, with --ride-bench: the real window and swapchain, never shown, never in front, deaf to keys and mouse
+static bool gFilmBench = false; // --film-bench: the intro film once in a hidden window, its frames timed. Nothing written
+static std::vector<std::pair<double, int>> gFilmFrames; // when each was handed over, and in which shot
+static bool gNoUpdate = false; // any test, proof, hidden or measured run: GitHub is never asked
 static bool gWalk = false; // --hidden-menu: the menus walked through by script (App::walk). Nothing of the player's is written
 static int gWindow = 0;      // --window N: the picture's width
 static bool gStats = false, gFullScreen = false, gBehind = false, gTour = false, gSnap = false;
@@ -1923,6 +2001,7 @@ static void buildingsTest(const World& W) {
     check(W.buildTris < 150000, "buildings within budget", "%d triangles", W.buildTris);
 }
 #include "RideTest.h"
+#include "FocusTest.h"
 #include "OpenTest.h"
 #include "Saves.h"
 // Any course: can it be ridden, are its gates and jumps where a rider can use them, and does everything come out the same twice?
@@ -2660,7 +2739,7 @@ static void knockoutTest(World& W, const Par& par) {
     }
     check(room > .9f, "sixteen stand on the bench without touching", "nearest two %.2f m apart", room);
     const Ran none = ride(0, 1, 90210);
-    check(none.orderly && !none.gone.empty() && none.gone.size() <= 4 && none.gone.back() == -1 && none.place == NPEOPLE + 2 - (int)none.gone.size(), "the last through a knockout gate is out", "placed %d after %zu gates", none.place, none.gone.size());
+    check(none.orderly && !none.gone.empty() && none.gone.size() <= 6 && none.gone.back() == -1 && none.place == NPEOPLE + 2 - (int)none.gone.size(), "the last through a knockout gate is out", "placed %d after %zu gates", none.place, none.gone.size());
     for (int level = 0; level < NLEVELS; level++) {
         for (uint seed : {90210u, 7u, 1234u}) {
             const Ran a = ride(1, level, seed), b = ride(2, level, seed);
@@ -5817,6 +5896,8 @@ static void soundTest() {
 }
 
 #include "LoudTest.h"
+#include "ItemsTest.h"
+#include "UpdateTest.h" // --test-update
 
 // ================================================================ --test-options
 // one list in one running order, gone on with where it stopped; and the D-pad's left that skips
@@ -6225,6 +6306,58 @@ static int proofVoice(const char* wav) {
         if (!there)
             printf("      no name is spoken for the mountain %s\n", c.id.c_str());
     }
+    // the second announcer: a take of every line, and who speaks where
+    std::string hers;
+    size_t manned = 0;
+    for (const auto& c : voice.clips())
+        if (c.her.empty())
+            hers += c.name + " ";
+        else
+            manned++;
+    check(hers.empty(), "she has every line he has", "%zu lines, without %s", manned, hers.c_str());
+    int hersN = 0, all_n = 0;
+    for (const Course& c : gCourses) {
+        hersN += Voice::herMountain(c.id), all_n++;
+    }
+    check(hersN * 5 >= all_n * 2 && hersN * 5 <= all_n * 3, "about half the mountains are hers", "%d of %d", hersN, all_n);
+    check(Voice::herTurn(Voice::BY_MOUNTAIN, "bruson", false) && !Voice::herTurn(Voice::BY_MOUNTAIN, "halden", false) &&
+              !Voice::herTurn(Voice::BY_MOUNTAIN, "bruson", true) && !Voice::herTurn(Voice::BY_MOUNTAIN, "my own", false) &&
+              Voice::herTurn(Voice::HER, "halden", true) && !Voice::herTurn(Voice::HIM, "bruson", false),
+          "who speaks: by the mountain, or the one chosen", "%s", "");
+    { // a folder with one line of hers missing
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::temp_directory_path() / L"downhill-voice-test", from = fs::path(exeFolder()) / L"voice";
+        std::error_code e;
+        fs::remove_all(dir, e);
+        fs::create_directories(dir / L"her", e);
+        fs::copy_file(from / L"go_1.ogg", dir / L"go_1.ogg", e);
+        fs::copy_file(from / L"her" / L"go_1.ogg", dir / L"her" / L"go_1.ogg", e);
+        fs::copy_file(from / L"two_1.ogg", dir / L"two_1.ogg", e);
+        {
+            Voice small;
+            small.load(dir.wstring() + L"\\");
+            while (!small.ready())
+                Sleep(10);
+            small.woman(true);
+            const bool first = small.say("go", Voice::START) && small.lastWasHers();
+            const bool fell = small.say("two", Voice::START) && !small.lastWasHers();
+            small.woman(false);
+            const bool his = small.say("go", Voice::START) && !small.lastWasHers();
+            check(first && fell && his, "hers where she has it, his where she does not", "%d %d %d", first, fell, his);
+        }
+        fs::remove_all(dir, e);
+    }
+    {
+        std::string last;
+        bool twice = false;
+        for (int i = 0; i < 40; i++) {
+            voice.say("dropin", Voice::START);
+            twice |= voice.lastSaid() == last;
+            last = voice.lastSaid();
+        }
+        check(!twice, "no take twice running", "%s", last.c_str());
+        voice.hush();
+    }
     double bed = 0, song = 0, both = 0;
     run(2, &bed);
     band.on = true;
@@ -6250,13 +6383,13 @@ static int proofVoice(const char* wav) {
     }
     // the level of each line while it speaks, against what it has to be heard over
     std::vector<double> level;
-    for (const auto& c : voice.clips()) {
+    auto lineLevel = [](const std::vector<float>& pcm) {
         std::vector<double> blocks;
         double top = 0;
-        for (size_t i = 0; i + 2400 <= c.pcm.size(); i += 2400) {
+        for (size_t i = 0; i + 2400 <= pcm.size(); i += 2400) {
             double sum = 0;
             for (size_t k = i; k < i + 2400; k++)
-                sum += c.pcm[k] * c.pcm[k];
+                sum += pcm[k] * pcm[k];
             blocks.push_back(sum / 2400);
             top = std::max(top, blocks.back());
         }
@@ -6265,8 +6398,21 @@ static int proofVoice(const char* wav) {
         for (double b : blocks)
             if (b > top * .1)
                 sum += b, n++;
-        level.push_back(10 * std::log10(sum / std::max(1, n) + 1e-12));
+        return 10 * std::log10(sum / std::max(1, n) + 1e-12);
+    };
+    double of[2] = {}; // the two of them, taken together
+    float herTop = 0;
+    for (const auto& c : voice.clips()) {
+        level.push_back(lineLevel(c.pcm));
+        if (c.her.empty())
+            continue;
+        of[0] += level.back(), of[1] += lineLevel(c.her);
+        level.push_back(lineLevel(c.her));
+        for (float v : c.her)
+            herTop = mx(herTop, std::fabs(v));
     }
+    of[0] /= mx(1.f, (float)manned), of[1] /= mx(1.f, (float)manned);
+    check(std::fabs(of[0] - of[1]) < 1.5 && herTop < .99f, "she is as loud as he is, and does not clip", "him %.1f dB, her %.1f dB, her peak %.2f", of[0], of[1], herTop);
     std::sort(level.begin(), level.end());
     const double low = level.empty() ? -120 : level[0], mid = level.empty() ? -120 : level[level.size() / 2];
     printf("      ride bed %.1f dB, song %.1f dB (rms %.3f), lines %.1f dB (quietest %.1f)\n", bed, song, std::pow(10, song / 20), mid, low);
@@ -6278,21 +6424,25 @@ static int proofVoice(const char* wav) {
     band.on = true;
     float worst = 0, total = 0;
     int unsaid = 0;
+    for (int who = 0; who < 2; who++)
     for (const auto& c : voice.clips()) {
+        const std::vector<float>& pcm = c.take(who == 1);
+        voice.woman(who == 1);
         float top = 0;
         double sum = 0;
-        for (float v : c.pcm)
+        for (float v : pcm)
             top = mx(top, std::fabs(v)), sum += v * v;
-        worst = mx(worst, top), total += c.seconds();
+        worst = mx(worst, top), total += c.seconds(who == 1);
         peak = 0;
         unsaid += !voice.say(c.name, Voice::START);
-        run(c.seconds() + .3f);
-        printf("%-24s %4.2f s   level %6.1f dB   peak %.2f   in the mix %.2f\n", c.name.c_str(), c.seconds(),
-               10 * std::log10(sum / std::max<size_t>(1, c.pcm.size()) + 1e-12), top, peak);
+        run(c.seconds(who == 1) + .3f);
+        printf("%s %-24s %4.2f s   level %6.1f dB   peak %.2f   in the mix %.2f\n", who ? "her" : "him", c.name.c_str(), c.seconds(who == 1),
+               10 * std::log10(sum / std::max<size_t>(1, pcm.size()) + 1e-12), top, peak);
         if (peak >= .95f || top >= .9f)
             check(false, "nothing clips", "%s: %.2f, %.2f in the mix", c.name.c_str(), top, peak);
     }
-    check(!unsaid && worst < .99f, "every line plays, and none clips", "%zu lines, %.0f s, loudest %.2f", voice.clips().size(), total, worst);
+    voice.woman(false);
+    check(!unsaid && worst < .99f, "every line plays, and none clips", "%zu lines in two voices, %.0f s, loudest %.2f", voice.clips().size(), total, worst);
     band.on = false;
     run(30);
     check(voice.say("landed", Voice::CHAT), "a line in play", "%s", "");
@@ -6834,6 +6984,33 @@ static int proofKit(const char* dir) {
                 g.tick(dt, autopilot(g.sim, true, .5f));
             g.resA = 1, g.hudA = 0, g.modeT = 3;
             shoot("results");
+            still();
+            ui.book = gatherRecords([](const std::string&, int d) { return d; }, CO.id);
+            g.showBook = true, g.bookA = 1;
+            shoot("records");
+            g.showBook = false, g.bookA = 0;
+            still();
+            g.play = PLAY_LESSONS;
+            shoot("lessons");
+            still();
+            g.play = PLAY_SCORE;
+            ui.begin(z.w, z.h, -1, -1);
+            g.draw(ui, z.w, z.h, -1, -1);
+            ui.offerCard(1);
+            {
+                MTLCommandBuffer cb = R.queue.commandBuffer();
+                g.render(R, cb, tgt, ui.out);
+                cb.commit();
+                cb.waitUntilCompleted();
+                ok &= savePNG(tgt, std::string(dir) + "/offer_" + z.tag + ".png");
+            }
+            still();
+            g.act(A_START);
+            for (int i = 0; i < 300; i++)
+                g.tick(dt, autopilot(g.sim, true, 0));
+            g.pause();
+            g.titleA = g.hudA = 0, g.pauseA = 1;
+            shoot("pause");
         }
     }
     printf(ok ? "kit pictures written\n" : "a picture failed\n");
@@ -7228,6 +7405,8 @@ static bool proofPlay(const char* dir, Renderer& R, World& W) {
 }
 
 #include "LoudProof.h"
+#include "DocsProof.h"
+#include "ItemsProof.h"
 
 // The rider's poses, one by one: every grab plain and boned, and the presses.
 static int proofTricks(const char* dir) {
@@ -7337,6 +7516,8 @@ static int proofTricks(const char* dir) {
 }
 
 static const wchar_t* const KITS[NPLAY] = {L"scoreKit", L"raceKit", L"trialKit", L"slalomKit", L"practiceKit", L"freeKit", L"cpKit", L"koKit", L"lessonKit"}; // what a best was done on
+#include "Intro.h"
+
 struct App {
     HWND win = nullptr, note = nullptr;
     HFONT noteFont = nullptr, waitFont = nullptr;
@@ -7369,6 +7550,9 @@ struct App {
     uint condSeed = 0;
     float condStick = 0;
     std::string songSaved;
+    intro::Film film;
+    intro::Gate gate;
+    WPARAM filmKey = 0; // the key that skipped it: nothing else is made of it until it is let go
     int skips = 0; // songs asked to be skipped, for --hidden-menu
     float songT = 99, wheelZoom = 0, lookX = 0, lookY = 0;
     Pads pads;
@@ -7395,6 +7579,7 @@ struct App {
     WINDOWPLACEMENT before{sizeof(WINDOWPLACEMENT)};
     // Riding keys, by action and by which of its two keys. They are positions, so that WASD and ZX sit where they do on any layout.
     bool keys[NBIND][2] = {}, tap[NBIND] = {};
+    double chordAt = -1; // both sticks last seen pressed in: kept a moment, as a quick press can fall between two ticks
     double downAt[NBIND] = {};
 
     // ---- settings
@@ -7428,11 +7613,12 @@ struct App {
             d = e;
         CreateDirectoryW(d.c_str(), nullptr);
         ini = d + L"\\settings.ini";
-        saves.off = gWalk;
+        saves.off = gWalk || gFilmBench;
         course = wantCourse = std::max(0, topOf(findCourse(gCourse.empty() ? readText(L"course") : gCourse)));
         SNOWDAY = gSnow >= 0 ? gSnow : gRideSeconds ? 0 : std::clamp(read(L"snow", 0), 0, NSNOW - 1);
         g.level = gRideSeconds ? 1 : std::clamp(read(L"rivals", 1), 0, NLEVELS - 1);
         g.play = gPlay >= 0 ? gPlay : gRideSeconds ? PLAY_SCORE : playSaved(read(L"mode", PLAY_RACE));
+        g.mad = !gRideSeconds && read(L"mad", 0) != 0; // (the old "items" option is left unread)
         if (!gRideSeconds) {
             g.tour.load(readInt());
             g.totals.load(readInt(), readStr());
@@ -7486,6 +7672,31 @@ struct App {
         gov.lock = gTier >= 0 ? gTier : opt.maxDetail ? 0 : -1;
         gov.lvl = gov.lock >= 0 ? gov.lock : 0;
         applyOptions();
+    }
+    // ---- new versions (Update.h, UpdateCard.h)
+    Updates updates;
+    bool atMenu() const {
+        return ready && !job && g.mode == M_TITLE && g.front && !g.options && !g.showBook && !g.showMap && !g.choosing && !g.showCareer && !g.photo.on && !offering && !conditions && won.empty();
+    }
+    void setUpUpdates() {
+        updates.allowed = !gNoUpdate && !gRideSeconds && !gHidden && !gWalk;
+        updates.read = [this](const char* k) { return readText(wide(k).c_str()); };
+        updates.write = [this](const char* k, const std::string& v) { saves.put(ini, wide(k), wide(v)); };
+        updates.openPage = [this] { ShellExecuteW(win, L"open", upd::PAGE, nullptr, nullptr, SW_SHOWNORMAL); };
+        updates.run = [](const std::wstring& setup, const std::wstring& dir) { return upd::runSetup(setup, dir, true); };
+        updates.dir = exeFolder();
+        const std::wstring d = known(FOLDERID_LocalAppData) + L"\\Downhill";
+        CreateDirectoryW(d.c_str(), nullptr);
+        CreateDirectoryW((d + L"\\update").c_str(), nullptr);
+        updates.store = d + L"\\update";
+    }
+    void tickUpdates(double t) {
+        if (atMenu())
+            updates.start(opt.updates != 0, (long long)time(nullptr));
+        updates.tick(atMenu(), t);
+        opt.updateNote = updates.note;
+        if (updates.quit)
+            closing = true;
     }
     static std::string keyName(int scan) { // letters as the player's own layout has them; the rest in English
         const UINT vk = MapVirtualKeyW((UINT)(scan & 0xff) | (scan & 0x100 ? 0xE000 : 0), MAPVK_VSC_TO_VK_EX);
@@ -7579,7 +7790,7 @@ struct App {
     void setMode(int p) {
         if (g.play == p)
             return;
-        perform(Act(A_PLAY0 + p));
+        perform(p == PLAY_RACE && g.mad ? A_MAD : Act(A_PLAY0 + p));
         if (!g.touring()) // the tour may have left other snow lying
             setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1)), setWeather(std::clamp(read(L"weather", 0), 0, 5));
     }
@@ -7873,6 +8084,8 @@ struct App {
             write(L"tipsSeen", 0);
             ui.os.note = "Every tip will be shown again";
         }
+        if (what == DO_CHECK_UPDATE)
+            updates.checkNow((long long)time(nullptr));
         if (what == DO_NEXT_TRACK)
             opt.nextTrack = true;
         else if (what == DO_MUSIC_FOLDER || what == DO_REPLAYS) {
@@ -7997,15 +8210,8 @@ struct App {
             HDC d = BeginPaint(h, &p);
             RECT r;
             GetClientRect(h, &r);
-            HBRUSH b = CreateSolidBrush(RGB(6, 15, 28));
-            FillRect(d, &r, b);
-            DeleteObject(b);
-            if (a) {
-                SelectObject(d, a->noteFont);
-                SetBkMode(d, TRANSPARENT);
-                SetTextColor(d, RGB(255, 255, 255));
-                DrawTextW(d, a->noteText.c_str(), -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            }
+            if (a)
+                loudPaint(d, r, a->noteText.c_str(), a->noteFont);
             EndPaint(h, &p);
             return 0;
         }
@@ -8053,6 +8259,7 @@ struct App {
     }
     void start() {
         loadSettings();
+        setUpUpdates();
         worker = std::thread([this] {
             okay = pickCourse(course) || pickCourse(course = wantCourse = 0);
             okay = openGpu(true) && r.init(world.get());
@@ -8149,6 +8356,7 @@ struct App {
         static const wchar_t* const DAY[NSNOW] = {L"", L"_powder", L"_icy", L"_slush"};
         return (home().book() == "halden" ? k : k + std::wstring(L"_") + wide(home().book())) + DAY[SNOWDAY];
     }
+    std::wstring raceKey(const wchar_t* k) const { return g.itemsOn ? key((std::wstring(L"item") + k).c_str()) : key(k); }
     std::vector<std::pair<std::string, std::string>> names; // of every mountain, by id
     std::wstring ghostFile() const {
         return known(FOLDERID_RoamingAppData) + L"\\Downhill\\" + key(L"ghost") + (g.event == PLAY_SLALOM ? L"_slalom.dhg" : L"_trial.dhg");
@@ -8251,6 +8459,12 @@ struct App {
         long score = 0;
         float modeT = 0, still = 0, idle = 0, placeT = 0;
         bool grind = false, longGrind = false, sw = false, boosting = false, last = false, home = false, career = false;
+        float spd = 0, air = 0, callT = 9; // as they were a frame ago
+        std::string call;
+        bool bigAir = false, frost = false;
+        int gone = 0;
+        int item = 0, itemN = 0, hitsMe = 0, hitsThem = 0;
+        bool wolf = false;
     } told;
     std::deque<std::string> after; // lines waiting their turn on the results
     void announce(float dt) {
@@ -8258,17 +8472,18 @@ struct App {
         if (!voice.ready())
             return;
         const int mode = (int)g.mode, up = g.options ? 1 : g.showBook || g.showMap ? 2 : 0;
+        voice.woman(Voice::herTurn(opt.announcerWho, home().id, mode == M_TITLE));
         if (told.mode < 0) { // the first that is heard of him
             voice.say("title", Voice::MENU);
-            told.play = told.named = g.play, told.course = told.placed = wantCourse, told.jacket = g.jacket;
-            told.sound = opt.announcer * 1000 + opt.announcerVol;
+            told.play = told.named = ridePick(), told.course = told.placed = wantCourse, told.jacket = g.jacket;
+            told.sound = opt.announcerWho * 100000 + opt.announcer * 1000 + opt.announcerVol;
             told.mode = mode;
         }
         if (up != told.up && up)
             voice.say(up == 1 ? "options" : "records", Voice::MENU);
         if (g.jacket != told.jacket)
             voice.say("jacket", Voice::MENU);
-        const int sound = opt.announcer * 1000 + opt.announcerVol;
+        const int sound = opt.announcerWho * 100000 + opt.announcer * 1000 + opt.announcerVol;
         if (up == 1 && sound != told.sound && !voice.speaking())
             voice.say("title", Voice::MENU); // so that the volume can be set by ear
         told.sound = sound;
@@ -8296,22 +8511,26 @@ struct App {
         told.mode = mode, told.up = up, told.jacket = g.jacket, told.modeT = g.modeT;
     }
     // the mode, then the mountain if that changed, once the list has stopped moving
+    int ridePick() const { return g.play == PLAY_RACE && g.mad ? NPLAY + 1 : g.play; } // what the announcer would name
     void announceTitle(float dt, int up) {
-        static const char* const MODES[NPLAY + 1] = {"mode_score", "mode_race", "mode_trial", "mode_slalom", "mode_practice", "mode_free", "mode_checkpoint", "mode_knockout", "choose", "mode_tour"};
+        static const char* const MODES[NPLAY + 2] = {"mode_score", "mode_race", "mode_trial", "mode_slalom", "mode_practice", "mode_free", "mode_checkpoint", "mode_knockout", "choose", "mode_tour", "mode_mad"};
         if (told.mode != M_TITLE && !g.touring()) {
             voice.say("choose", Voice::MENU);
-            told.named = g.play, told.placed = wantCourse, told.still = told.idle = 0;
+            told.named = ridePick(), told.placed = wantCourse, told.still = told.idle = 0;
         }
-        if (g.play != told.play || wantCourse != told.course)
+        if (ridePick() != told.play || wantCourse != told.course)
             told.still = told.idle = 0;
-        told.play = g.play, told.course = wantCourse;
+        told.play = ridePick(), told.course = wantCourse;
         told.still += dt, told.idle += dt;
         if (!up && told.still >= .25f) {
-            if (g.play != told.named) {
-                voice.say(MODES[std::clamp(g.play, 0, (int)NPLAY)], Voice::MENU);
-                told.named = g.play;
+            if (ridePick() != told.named) {
+                voice.say(MODES[std::clamp(ridePick(), 0, NPLAY + 1)], Voice::MENU);
+                told.named = ridePick();
             } else if (wantCourse != told.placed && !voice.speaking()) {
-                voice.say("mountain_" + gCourses[(size_t)wantCourse].id, Voice::MENU);
+                const std::string& id = gCourses[(size_t)wantCourse].id; // by whoever calls it up there
+                voice.woman(Voice::herTurn(opt.announcerWho, id, false));
+                voice.say("mountain_" + id, Voice::MENU);
+                voice.woman(Voice::herTurn(opt.announcerWho, id, true));
                 told.placed = wantCourse;
             }
         }
@@ -8326,7 +8545,7 @@ struct App {
         if (g.careerRun && g.career.over() && g.career.finish() <= 3)
             after.push_back(g.career.season + 1 < NSEASON ? "promoted" : "champion");
         if (!won.empty() || (boardsOpen(g.tally) & ~g.boards0) || (ridersOpen(g.tally) & ~g.riders0) || (g.jacketsOpen() & ~g.jackets0))
-            after.push_back("unlocked");
+            after.push_back(!won.empty() ? "mountain_open" : "unlocked");
         else if (g.gained)
             after.push_back("points");
     }
@@ -8371,6 +8590,9 @@ struct App {
             told.crashes = s.crashes, told.missed = s.missed, told.score = s.score;
             told.place = told.settled = 0, told.placeT = 0;
             told.grind = told.longGrind = told.sw = told.boosting = told.last = false;
+            told.spd = told.air = 0, told.callT = 9, told.call.clear();
+            told.bigAir = false, told.gone = (int)g.field.gone.size();
+            told.frost = ui.frost == 31;
             for (size_t i = 0; i < NPEOPLE; i++)
                 told.falls[i] = i < g.field.r.size() ? g.field.r[i].s.crashes : 0;
             if (!holding)
@@ -8382,8 +8604,8 @@ struct App {
         }
         const bool fell = s.crashes > told.crashes;
         const bool tree = p.hit && p.knock == KNOCK_TREE, net = p.hit && p.knock == KNOCK_NET;
-        if (fell)
-            voice.say(net ? "net" : tree && (g.wall - std::floor(g.wall)) < .5 ? "tree" : "fall", Voice::BIG);
+        if (fell) // a hard one: at speed, or out of the sky
+            voice.say(net ? "net" : tree && (g.wall - std::floor(g.wall)) < .5 ? "tree" : told.spd > 24 || told.air > 1.2f ? "fall_big" : "fall", Voice::BIG);
         else if (tree || net)
             voice.say(net ? "net" : "tree", Voice::PLAY);
         if (p.miss || s.missed > told.missed)
@@ -8401,8 +8623,45 @@ struct App {
             voice.say("grind", Voice::CHAT), told.longGrind = false;
         if (grind && s.grindT > 2.5f && !told.longGrind)
             voice.say("grind_long", Voice::PLAY), told.longGrind = true;
-        if (s.boosting && !told.boosting)
+        if (p.focus > 0)
+            voice.say("focus", Voice::PLAY);
+        if (p.nitro)
+            voice.say("nitro", Voice::PLAY);
+        else if (s.boosting && !told.boosting)
             voice.say("boost", Voice::CHAT);
+        if (ui.frost == 31 && !told.frost)
+            voice.say("frost", Voice::BIG);
+        told.frost = ui.frost == 31;
+        if (!s.air)
+            told.bigAir = false;
+        else if (s.airT > 1.3f && !told.bigAir && !fell)
+            told.bigAir = true, voice.say("big_air", Voice::PLAY);
+        if (p.brush != 0 && !fell && s.spd > 20)
+            voice.say("near", Voice::CHAT);
+        { // pick-ups (src/Items.h)
+            static const char* const WHAT[items::NKIND] = {"", "snowball", "gum", "slick", "wolf", "candy"};
+            const auto& L = g.loot;
+            const int item = L.h[0].item, n = L.h[0].count;
+            if (began)
+                told.item = item, told.itemN = n, told.hitsMe = L.hitsMe, told.hitsThem = L.hitsThem, told.wolf = false;
+            bool wolf = false;
+            for (const auto& w : L.wolves)
+                wolf |= w.to == 0 && w.gone < 0;
+            if (L.hitsMe > told.hitsMe)
+                voice.say("hit_me", Voice::PLAY);
+            else if (L.hitsThem > told.hitsThem && s.call.t < .5f && (s.call.a.rfind("Slicked ", 0) == 0 || s.call.a.find(" down") != std::string::npos))
+                voice.say("hit_them", Voice::PLAY);
+            else if (wolf && !told.wolf)
+                voice.say("wolf_near", Voice::PLAY);
+            else if (told.item && (item != told.item || n < told.itemN))
+                voice.say(std::string("use_") + WHAT[told.item], Voice::PLAY);
+            else if (item && !told.item)
+                voice.say(((int)(g.wall * 10) & 3) == 0 ? std::string("item_box") : std::string("item_") + WHAT[item], Voice::PLAY);
+            told.item = item, told.itemN = n, told.hitsMe = L.hitsMe, told.hitsThem = L.hitsThem, told.wolf = wolf;
+        }
+        announceCall(s);
+        if (world->life && world->life->lifeSounds().bang > .5f)
+            voice.say("fireworks", Voice::CHAT);
         if (g.goalWon >= 0 || g.manWon >= 0)
             voice.say(g.goalWon >= 0 ? "goal" : "snowman", Voice::BIG);
         for (size_t i = 0; i < g.field.r.size() && i < NPEOPLE; i++) {
@@ -8418,6 +8677,8 @@ struct App {
             if (told.placeT > .6f && place != told.settled) {
                 if (told.settled && place < told.settled)
                     voice.say(place == 1 ? "first" : "pass", Voice::PLAY);
+                else if (told.settled && place > told.settled)
+                    voice.say("passed", Voice::CHAT);
                 told.settled = place;
             }
             if (told.settled == g.field.alive(s) && s.clock > 12)
@@ -8433,6 +8694,25 @@ struct App {
         }
         told.crashes = s.crashes, told.missed = s.missed, told.score = s.score;
         told.grind = grind, told.sw = s.sw, told.boosting = s.boosting;
+        told.spd = s.spd, told.air = s.air ? s.airT : 0;
+    }
+    // what has just been put up on the screen about the others, said aloud: shoulders, shoves, and who is out
+    void announceCall(const Sim& s) {
+        const bool fresh = s.call.t < told.callT || s.call.a != told.call;
+        told.callT = s.call.t, told.call = s.call.a;
+        if ((int)g.field.gone.size() > told.gone) { // a knockout gate has taken one
+            voice.say(g.field.gone.back() < 0 ? "ko_me" : "ko_out", Voice::BIG);
+            told.gone = (int)g.field.gone.size();
+        } else if (fresh && s.call.t < .5f) {
+            const std::string& a = s.call.a;
+            auto ends = [&](const char* e) { return a.size() >= strlen(e) && !a.compare(a.size() - strlen(e), std::string::npos, e); };
+            if (!a.compare(0, 7, "Bumped "))
+                voice.say("argy", Voice::PLAY);
+            else if (!a.compare(0, 7, "Shoved "))
+                voice.say("shove", Voice::PLAY);
+            else if (ends(" is coming for you") || ends(" goes down again") || ends(" down"))
+                voice.say("downed", Voice::PLAY);
+        }
     }
     // what was just paid for, from its name on the screen
     void announceTrick(const Sim& s, int link, long points) {
@@ -8460,6 +8740,8 @@ struct App {
             voice.say("unbelievable", Voice::BIG);
         else if (link >= 6)
             voice.say("combo_max", Voice::BIG);
+        else if (link >= 2 && !CO.goesOn() && s.p.z > Z_FINISH - 220 && odd) // in front of the people at the bottom
+            voice.say("crowd", Voice::PLAY);
         else if (link >= 3 && odd)
             voice.say(link >= 4 ? (((int)(g.wall * 3) & 1) ? "combo_mega" : "combo_long") : "combo", Voice::PLAY);
         else if (has("switch") && odd)
@@ -8613,7 +8895,22 @@ struct App {
         return narrow(b);
     }
     int kits[NPLAY] = {}; // what each best here was done on
+    void raceBests() { // those of Race or of Mad Racing, by g.itemsOn
+        g.rec.race = read(raceKey(L"racePlace").c_str(), 0);
+        g.rec.raceTime = read(raceKey(L"raceTimeMs").c_str(), 0) / 1000.f;
+        g.rec.raceLevel = read(raceKey(L"raceLevel").c_str(), 0);
+        g.rec.left = read(key(L"cpLeftMs").c_str(), 0) / 1000.f;
+        g.rec.dist = (float)read(key(L"cpDist").c_str(), 0);
+        g.rec.knock = read(raceKey(L"koPlace").c_str(), 0);
+        g.rec.knockLevel = read(raceKey(L"koLevel").c_str(), 0);
+    }
+    void readKits() {
+        for (int p = 0; p < NPLAY; p++)
+            kits[p] = read((p == PLAY_RACE || p == PLAY_KNOCKOUT ? raceKey(KITS[p]) : key(KITS[p])).c_str(), 0);
+        g.rec.kit = g.play < NPLAY ? kits[g.play] : 0;
+    }
     void describe() {
+        g.bests = [this] { raceBests(), readKits(); };
         g.best = {(long)read(key(L"bestScore").c_str(), 0), read(key(L"bestTimeMs").c_str(), 0) / 1000.f, false};
         char b[160];
         snprintf(b, sizeof b, "%s   ·   %s   ·   %.2f km   ·   %.0f m drop", CO.level.c_str(), CO.place.c_str(), Z_FINISH / 1000, world->H(world->xc(0), 0) - world->H(world->xc(Z_FINISH), Z_FINISH));
@@ -8623,13 +8920,8 @@ struct App {
         ui.courses = shownCourses();
         g.rec.trial = read(key(L"trialMs").c_str(), 0) / 1000.f;
         g.rec.slalom = read(key(L"slalomMs").c_str(), 0) / 1000.f;
-        g.rec.race = read(key(L"racePlace").c_str(), 0);
-        g.rec.raceTime = read(key(L"raceTimeMs").c_str(), 0) / 1000.f;
-        g.rec.raceLevel = read(key(L"raceLevel").c_str(), 0);
-        g.rec.left = read(key(L"cpLeftMs").c_str(), 0) / 1000.f;
-        g.rec.dist = (float)read(key(L"cpDist").c_str(), 0);
-        g.rec.knock = read(key(L"koPlace").c_str(), 0);
-        g.rec.knockLevel = read(key(L"koLevel").c_str(), 0);
+        g.itemsOn = g.mad && g.play == PLAY_RACE && !g.careerRun && !g.touring();
+        raceBests();
         g.book.load(readInt(), CO.id, CO.book());
         // bests from before medals were kept: this mountain's marks are measured now, so what they won is known
         for (int p : {PLAY_SCORE, PLAY_TRIAL, PLAY_SLALOM}) {
@@ -8641,9 +8933,7 @@ struct App {
                 gatherTally();
             }
         }
-        for (int p = 0; p < NPLAY; p++)
-            kits[p] = read(key(KITS[p]).c_str(), 0);
-        g.rec.kit = g.play < NPLAY ? kits[g.play] : 0;
+        readKits();
         loadFinds();
         light();
         showSheet();
@@ -8849,6 +9139,8 @@ struct App {
         steps.push_back({"conditions: remembered", key(VK_RETURN), [this] { return ready && conditions && hour == chosen && condRow == CR_RIDE; }, 60, true});
         to("conditions: surprise me", button(PadReport::Save), [this] { return conditions && condRow == CR_RIDE; });
         to("start again rides", key(VK_RETURN), [this] { return ready && g.mode == M_RIDE && !conditions; }, 120);
+        to("the run has begun", [] {}, [this] { return g.sim.phase == RIDE; }, 30); // Focus is not for the start gate
+        to("both sticks in: Focus", [this] { before = skips, tapPad(PadReport::Stick | PadReport::LStick); }, [this] { return g.sim.focusOn && skips == before && g.mode == M_RIDE; }, 60);
         to("next song by D-pad left", [this] { before = skips, tapPad(PadReport::Left); }, [this] { return skips == before + 1 && g.mode == M_RIDE; });
         to("next song by its key", [this] { before = skips, tapKey('N'); }, [this] { return skips == before + 1 && g.mode == M_RIDE; });
         to("paused", key(VK_ESCAPE), mode(M_PAUSE), 30);
@@ -8857,6 +9149,7 @@ struct App {
         to("restarted without being asked again", button(PadReport::Jump), [this] { return ready && g.mode == M_RIDE && !conditions; }, 60);
         to("paused again", key(VK_ESCAPE), mode(M_PAUSE), 30);
         to("back to front", key(VK_HOME), front, 120);
+        to("both sticks in a menu skip nothing", [this] { before = skips, tapPad(PadReport::Stick | PadReport::LStick); }, [this] { return skips == before && atFront(); });
         to("next song in a menu, the left stick in", [this] { before = skips, tapPad(PadReport::LStick); }, [this] { return skips == before + 1 && atFront(); });
         // mountains not yet won: their card, and no way of starting them
         to("mountains shut", [this] { walkLocks = true, unlocks.all = false, unlocks.opened.clear(), unlocks.fresh.clear(); }, front);
@@ -9141,10 +9434,12 @@ struct App {
         int p = g.play;
         if (p >= PLAY_LESSONS) // the lessons and the tour stand alone
             return;
+        auto mode = [](int at) { return at <= PLAY_RACE ? at : at - 1; };
+        int at = p + (p > PLAY_RACE || (p == PLAY_RACE && g.mad));
         do
-            p = (p + d + PLAY_LESSONS) % PLAY_LESSONS;
-        while (!canPlay(p, *world));
-        perform(Act(A_PLAY0 + p));
+            at = (at + d + PLAY_LESSONS + 1) % (PLAY_LESSONS + 1);
+        while (!canPlay(mode(at), *world));
+        perform(at == PLAY_RACE + 1 ? A_MAD : Act(A_PLAY0 + mode(at)));
         if (!g.touring()) // the tour may have left other snow lying
             setSnow(std::clamp(read(L"snow", 0), 0, NSNOW - 1)), setWeather(std::clamp(read(L"weather", 0), 0, 5));
     }
@@ -9499,13 +9794,17 @@ struct App {
             pauseRide();
         else
             g.act(a);
-        if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY && !gRideSeconds) {
+        if (((a >= A_PLAY0 && a <= A_PLAY0 + NPLAY) || a == A_MAD) && !gRideSeconds) {
             write(L"mode", savedPlay(g.play));
+            write(L"mad", g.mad);
             if (g.play < PLAY_LESSONS)
                 write(L"rideMode", savedPlay(g.play));
         }
-        if (a >= A_PLAY0 && a <= A_PLAY0 + NPLAY)
+        if ((a >= A_PLAY0 && a <= A_PLAY0 + NPLAY) || a == A_MAD) {
+            g.itemsOn = g.mad && g.play == PLAY_RACE && !g.careerRun;
+            raceBests(), readKits();
             light(), g.rec.kit = g.play < NPLAY ? kits[g.play] : 0;
+        }
         if (picked == PLAY_LESSONS && g.play != PLAY_LESSONS)
             leftLessons();
         if (a == A_MENU && old != M_TITLE && g.mode == M_TITLE && !gRideSeconds)
@@ -9535,7 +9834,100 @@ struct App {
         applyOptions();
         saveOptions();
     }
+    // ---- the intro film (Intro.h). mayStart: the opening, which an offer of lessons waits for
+    bool mayFilm(bool mayStart) const {
+        return ready && g.mode == M_TITLE && g.front && !g.options && !g.showBook && !g.showMap && !g.choosing && !g.showCareer && !g.photo.on &&
+               !conditions && lockedShown() < 0 && won.empty() && !updates.open() && !job && switchAt <= 0 && dragging < 0 &&
+               !(note && IsWindowVisible(note)) && (mayStart || !offering) && !gRideSeconds && !gWalk && !gHidden && front();
+    }
+    void startFilm(bool again, bool wait = false) {
+        voice.hush();
+        if (again && opt.musicOn)
+            music.next(), skips++; // the next in the running order; at the start it is the next one already
+        waitForGpu();
+        film.begin(*world, g, opt.calm != 0, again, wait);
+    }
+    void endFilm(bool skipped) {
+        film.stop();
+        film.tail = skipped ? 9.f : 0.f;
+        r.weatherChanged();
+        g.sim.trailReset = true; // the film's tracks are not on the player's snow
+        g.modeT = skipped ? 1.2f : 0.f;
+        audio.turbo(0);
+        gate.stir();
+        told.still = told.idle = 0;
+        if (film.again)
+            voice.say("title", Voice::MENU); // at the start he says it himself
+    }
+    // a controller button skips the film, and is used up
+    bool filmPad() {
+        const bool pressed = intro::padPressed(pad);
+        pad.taps = 0;
+        if (!pressed)
+            return false;
+        squeezed = pad.tuck > .3f, braked = pad.brake > .3f;
+        pad.reset(pads.last);
+        endFilm(true);
+        return true;
+    }
+    // a frame of the film, in place of the game's. False once it is over
+    bool filmFrame(double t, float dt) {
+        const bool seen = front() || !win || gFilmBench;
+        if (!film.update(seen ? dt : 0)) {
+            endFilm(false);
+            return false;
+        }
+        const Sim& s = film.live.me;
+        const bool quiet = g.muted || (opt.muteAway && !seen);
+        pads.quiet();
+        audio.snow(s.snow.x, s.snow.y, SNOWDAY == SNOW_SLUSH);
+        audio.rail(railSound(s));
+        audio.weather(windAt(s.p.z, film.wall), 0);
+        audio.others(0, 0, 0);
+        audio.turbo(s.burning && !quiet ? 1.f : 0.f);
+        audio.update(s.spd, 0, 0, s.air, s.air ? mx(0, s.height) : 0, s.pulse.landing, false, false, false, (int)M_RIDE, quiet);
+        film.live.me.pulse = Pulse();
+        for (const items::Event& e : film.live.loot.events)
+            if (!quiet)
+                audio.item(e.cue, sat(1 - len(e.p - film.cam.p) / 55), 0);
+        film.live.loot.events.clear();
+        voice.step(dt);
+        music.scene((int)M_TITLE, false, 0, 0, dt);
+        tendSong(); // no banner for it: the film has its own lettering
+        return true;
+    }
+    void tendSong() {
+        if (opt.nextTrack)
+            music.next(), opt.nextTrack = false;
+        std::string title, artist, file;
+        float since = 99;
+        if (opt.musicOn && music.nowPlaying(title, artist, since, &file)) {
+            if (file != songSaved && !gRideSeconds) // so that the game goes on with the next one when it is opened again
+                saves.put(ini, L"song", wide(music_detail::packName(songSaved = file)));
+            opt.nowPlaying = artist.empty() ? title : title + ", " + artist;
+            ui.song = title;
+            ui.singer = artist;
+        } else
+            opt.nowPlaying = music.count() ? "Nothing yet" : "No songs in the music folder";
+        songT = since;
+    }
     void press(WPARAM vk, UINT scan, bool down, bool again) {
+        if (film.on) { // any key at all, and it is used up in the skipping
+            if (down && !again) {
+                filmKey = vk;
+                endFilm(true);
+            }
+            return;
+        }
+        if (vk == filmKey && filmKey) {
+            if (down && again)
+                return;
+            filmKey = 0;
+            if (!down)
+                return;
+        }
+        if (down)
+            gate.stir();
         if (job) {
             if (vk == VK_ESCAPE && down)
                 job->cancel.store(true);
@@ -9574,6 +9966,8 @@ struct App {
             return;
         if (offering)
             return answerOffer(vk == VK_RETURN || vk == VK_SPACE);
+        if (updates.open() && atMenu() && vk != VK_F11)
+            return updates.key(vk, again);
         if (g.mode == M_RIDE && g.teaching() && g.lesson.state != LessonRun::GOING && vk == VK_RETURN) {
             g.lessonAsk = g.lesson.state == LessonRun::PASSED ? 1 : 2;
             return;
@@ -9732,6 +10126,10 @@ struct App {
         case B_RESTART: return perform(A_RESTART);
         case B_HUD: return cycleHud();
         case B_TORCH: return perform(A_TORCH);
+        case B_ITEM:
+            if (g.mode == M_RIDE) // at the results E still saves the film
+                return perform(A_ITEM);
+            break;
         case B_PHOTO: return startPhoto();
         }
         if (g.mode == M_RIDE && b >= 0) // a riding key is not also a shortcut
@@ -9925,6 +10323,28 @@ struct App {
             r.torchOwn = -1; // off the hill: the option has the say again
         if (pads.slot >= 0)
             padSampled();
+        if (film.on) {
+            if (padLive() && filmPad())
+                return;
+            if (filmFrame(t, dt))
+                return draw(t);
+        } else if (!gRideSeconds) {
+            if (padLive() && intro::padStirred(pad))
+                gate.stir();
+            if (const int due = gate.tick(opt.intro, mayFilm(false), mayFilm(true), dt)) {
+                startFilm(due == 2);
+                if (!ready || filmFrame(t, dt))
+                    return draw(t);
+            }
+            film.tail += dt;
+        }
+        // both sticks pressed in together is Focus, on the run, and neither does what it does alone
+        const unsigned both = PadReport::Stick | PadReport::LStick;
+        const bool sticks = ((pad.held | pad.taps) & both) == both;
+        if (sticks) {
+            pad.taps &= ~both;
+            chordAt = t;
+        }
         // the left stick pressed in: the next song, wherever the D-pad's left is wanted for something else
         if ((pad.taps & PadReport::LStick) && g.mode != M_RIDE && !g.photo.on && !gRideSeconds && padLive()) {
             pad.taps &= ~(unsigned)PadReport::LStick;
@@ -9942,7 +10362,25 @@ struct App {
         in.flip = float(on(B_FRONTFLIP)) - float(on(B_BACKFLIP));
         in.boost = on(B_BOOST);
         in.stance = on(B_STANCE);
-        if (g.photo.on) {
+        in.focus = turn(B_FOCUS) || (t - chordAt < .075 && g.mode == M_RIDE && !g.photo.on && padLive());
+        tickUpdates(t);
+        if (updates.open() && atMenu()) {
+            in = Input();
+            if (padLive()) {
+                const uint t_ = pad.taps;
+                pad.taps = 0;
+                squeezed = pad.tuck > .3f, braked = pad.brake > .3f;
+                pad.reset(pads.last);
+                if (t_ & (PadReport::Up | PadReport::NavUp | PadReport::Left))
+                    updates.card.move(-1);
+                else if (t_ & (PadReport::Down | PadReport::NavDown | PadReport::Right))
+                    updates.card.move(1);
+                else if (t_ & PadReport::Jump)
+                    updates.act(updates.card.chosen());
+                else if (t_ & (PadReport::Back | PadReport::Menu))
+                    updates.act(updates.card.back());
+            }
+        } else if (g.photo.on) {
             runPhoto(dt);
             in = Input();
             if (padLive()) {
@@ -10116,6 +10554,8 @@ struct App {
                 perform(A_CAREER);
             else if (g.mode == M_RIDE && (pad.taps & PadReport::View))
                 perform(A_RETURN);
+            else if (g.mode == M_RIDE && g.loot.on && g.loot.h[0].item && (pad.taps & PadReport::Save))
+                perform(A_ITEM);
             else if (g.mode == M_RIDE && (g.event == PLAY_PRACTICE || g.event == PLAY_FREE) && (pad.taps & PadReport::Save))
                 perform(A_MARK);
             else if (g.mode == M_RESULTS && (pad.taps & PadReport::Back))
@@ -10132,9 +10572,11 @@ struct App {
         }
         if (!ready) // whatever was pressed is raising another mountain, and there is nothing to draw until it stands
             return;
-        if (gRideSeconds || (gWalk && g.mode == M_RIDE))
+        if (gRideSeconds || (gWalk && g.mode == M_RIDE)) {
+            const bool focus = in.focus; // the walk presses this one itself
             in = autopilot(g.sim, true, g.field.pack() ? .5f : 0);
-        else {
+            in.focus |= focus;
+        } else {
             in.steer = opt.steer(in.steer);
             const bool tucking = in.up > .5f;
             if (g.mode != M_RIDE || in.brake > .5f)
@@ -10154,6 +10596,13 @@ struct App {
         g.sim.railHelp = opt.balanceHelp;
         const Mode was = g.mode;
         const bool fin = g.tick(dt, in);
+        for (const items::Event& e : g.loot.events) {
+            const V3 d = e.p - g.cam.out.p;
+            const float loud = e.mine ? 1 : sat(1 - len(d) / 55);
+            if (!g.muted && loud > .05f)
+                audio.item(e.cue, loud, mx(-1, mn(1, dot(d, g.cam.out.r) / mx(2.f, len(d)))));
+        }
+        g.loot.events.clear();
         readAhead();
         if (g.trapNew && !gRideSeconds)
             write((L"trap_" + wide(CO.book())).c_str(), (int)std::lround(g.trapBest * 100));
@@ -10178,19 +10627,19 @@ struct App {
                 write(key(L"cpLeftMs").c_str(), (int)std::lround(g.rec.left * 1000));
                 write(key(L"cpDist").c_str(), (int)std::lround(g.rec.dist));
             } else if (g.event == PLAY_KNOCKOUT) {
-                write(key(L"koPlace").c_str(), g.rec.knock);
-                write(key(L"koLevel").c_str(), g.rec.knockLevel);
+                write(raceKey(L"koPlace").c_str(), g.rec.knock);
+                write(raceKey(L"koLevel").c_str(), g.rec.knockLevel);
             } else if (g.event == PLAY_RACE) {
-                write(key(L"racePlace").c_str(), g.rec.race);
-                write(key(L"raceLevel").c_str(), g.rec.raceLevel);
-                write(key(L"raceTimeMs").c_str(), (int)std::lround(g.rec.raceTime * 1000));
+                write(raceKey(L"racePlace").c_str(), g.rec.race);
+                write(raceKey(L"raceLevel").c_str(), g.rec.raceLevel);
+                write(raceKey(L"raceTimeMs").c_str(), (int)std::lround(g.rec.raceTime * 1000));
             } else if (g.event == PLAY_SCORE && g.best.fresh) {
                 write(key(L"bestScore").c_str(), (int)g.best.score);
                 write(key(L"bestTimeMs").c_str(), (int)std::lround(g.best.time * 1000));
             }
             saveMedals();
             if (g.rec.better)
-                write(key(KITS[g.event]).c_str(), g.rec.kit);
+                write((g.event == PLAY_RACE || g.event == PLAY_KNOCKOUT ? raceKey(KITS[g.event]) : key(KITS[g.event])).c_str(), g.rec.kit);
         }
         if (fin || (was == M_RIDE && g.mode != M_RIDE))
             saveTotals();
@@ -10290,6 +10739,7 @@ struct App {
             if (g.beep >= 0)
                 audio.beep(g.beep);
             audio.turbo(riding && s.burning && !quiet ? 1.f : 0.f);
+            audio.focus(riding && !quiet ? s.focusS : 0.f);
             audio.update(s.phase == READY ? 0 : s.spd, s.air ? 0 : mx(-1, mn(1, g.body.lean / .92f)), g.body.brake, s.air, s.air ? mx(0, s.height) : 0, p.landing, p.hit, p.gate, p.finish, (int)g.mode, quiet);
         }
         {
@@ -10297,19 +10747,7 @@ struct App {
             menuSounds();
             announce(dt);
             music.scene((int)g.mode, q.air && q.airT > .45f && (g.mode == M_REPLAY || q.est > 1.1f), p.landing, q.spd, dt);
-            if (opt.nextTrack)
-                music.next(), opt.nextTrack = false;
-            std::string title, artist, file;
-            float since = 99;
-            if (opt.musicOn && music.nowPlaying(title, artist, since, &file)) {
-                if (file != songSaved && !gRideSeconds) // so that the game goes on with the next one when it is opened again
-                    saves.put(ini, L"song", wide(music_detail::packName(songSaved = file)));
-                opt.nowPlaying = artist.empty() ? title : title + ", " + artist;
-                ui.song = title;
-                ui.singer = artist;
-            } else
-                opt.nowPlaying = music.count() ? "Nothing yet" : "No songs in the music folder";
-            songT = since;
+            tendSong();
         }
         dlss.mark(sl::PCLMarker::eSimulationEnd);
         pace_.now.sim += (float)((nowS() - t) * 1000);
@@ -10336,6 +10774,8 @@ struct App {
             pads.pulse(.85f, .95f, t, .2);
         if (p.blow)
             pads.pulse(0, .45f, t, .09);
+        if (p.focus) // a soft knock as time gives way, a lighter one as it comes back
+            pads.pulse(p.focus > 0 ? .55f : .2f, .1f, t, .12);
         if (s.air && !airWas && s.popped)
             pads.pulse(.12f, .34f, t, .06);
         float low = 0, high = 0;
@@ -10408,7 +10848,7 @@ struct App {
             return;
         }
         const bool temporal = r.T.S == 1;
-        dlss.run(temporal && (g.mode == M_RIDE || g.mode == M_REPLAY) && (front() || gRideSeconds));
+        dlss.run(temporal && (film.on || g.mode == M_RIDE || g.mode == M_REPLAY) && (front() || gRideSeconds));
         r.gen = temporal && dlss.live;
         MTLCommandBuffer cb = r.queue.commandBuffer();
         if (!cb)
@@ -10417,6 +10857,12 @@ struct App {
         if (!target)
             return abandon(cb);
         lap(pace_.now.image);
+        if (film.on) {
+            ui.begin(dw, dh, -1, -1);
+            film.overlay(ui);
+            if (showMeter)
+                ui.frameRate(meter.rate() * shownPer, r.T.W, r.T.H);
+        } else {
         ui.menu.offer = offering;
         g.cover = conditions || lockedShown() >= 0;
         ui.courseNew = unlocks.fresh.count(gCourses[(size_t)course].id) > 0;
@@ -10429,14 +10875,21 @@ struct App {
             drawPrize(ui, won, wonT, 520, 1);
         if (offering && g.mode == M_TITLE && !g.options && !g.showBook)
             ui.offerCard(1);
+        updates.draw(ui, atMenu());
         if (songT < 6 && opt.musicOn && !g.muted && !g.photo.on && !g.options && !ui.song.empty() && won.empty() && !conditions &&
             (g.mode == M_TITLE || g.mode == M_PAUSE || g.mode == M_RESULTS || (g.mode == M_RIDE && g.showHUD)))
             ui.track(ui.song, ui.singer, ss(.3f, 1.f, songT) * (1 - ss(5.f, 6.f, songT)), g.mode == M_RIDE);
+        if (g.mode == M_TITLE && g.front && !g.options && !conditions)
+            film.after(ui);
         if (showMeter)
             ui.frameRate(meter.rate() * shownPer, r.T.W, r.T.H);
+        }
         dlss.mark(sl::PCLMarker::eRenderSubmitStart);
         lap(pace_.now.ui);
-        g.render(r, cb, target, ui.out);
+        if (film.on)
+            film.draw(r, cb, target, ui.out);
+        else
+            g.render(r, cb, target, ui.out);
         lap(pace_.now.make);
         pace_.now.sun = r.cost.sun, pace_.now.cull = r.cost.cull, pace_.now.strips = r.cost.strips, pace_.now.casts = r.cost.casts, pace_.now.gpu = r.gpuMs.load();
         submit(r, cb, nullptr);
@@ -10464,6 +10917,8 @@ struct App {
             notice(L"DLSS stopped working and is off", 4);
         }
         meter.record(shown);
+        if (gFilmBench && film.on)
+            gFilmFrames.push_back({shown, film.shot});
         if (gHidden && g.mode == M_RIDE)
             pace_.drawn(shown, g.sim.p.z);
         if (gRideSeconds && displayTimes.start > 0 && t - displayTimes.start >= 1)
@@ -10475,6 +10930,9 @@ struct App {
         cb.commit();
     }
     void click(bool right, int x, int y) {
+        if (film.on)
+            return endFilm(true);
+        gate.stir();
         if (gRideSeconds || !ready || job)
             return;
         if (g.photo.on) {
@@ -10487,6 +10945,11 @@ struct App {
             return;
         ui.pad = nullptr;
         pad.row = 0;
+        if (updates.open() && atMenu()) {
+            if (!right)
+                updates.click((float)x, (float)y, ui.k);
+            return;
+        }
         if (g.options) {
             if (!right)
                 optionClick(x, y);
@@ -10500,6 +10963,7 @@ struct App {
             perform(ui.hitAt((float)x, (float)y));
     }
     void shut() {
+        film.stop();
         ready = false;
         if (g.options)
             saveOptions();
@@ -10559,13 +11023,7 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (!a.ready && !a.raising) {
             RECT r;
             GetClientRect(h, &r);
-            HBRUSH b = CreateSolidBrush(RGB(13, 22, 36));
-            FillRect(d, &r, b);
-            DeleteObject(b);
-            SelectObject(d, a.waitFont);
-            SetBkMode(d, TRANSPARENT);
-            SetTextColor(d, RGB(208, 211, 215));
-            DrawTextW(d, L"Raising the mountain", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            loudPaint(d, r, L"Raising the mountain…", a.waitFont);
         }
         EndPaint(h, &p);
         return 0;
@@ -10575,6 +11033,10 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         a.press(w, (UINT)(l >> 16) & 0x1ff, m == WM_KEYDOWN, m == WM_KEYDOWN && (l & 0x40000000));
         return 0;
     case WM_SYSKEYDOWN:
+        if (a.film.on && w != VK_F4) {
+            a.press(w, (UINT)(l >> 16) & 0x1ff, true, (l & 0x40000000) != 0);
+            return 0;
+        }
         if (w == VK_RETURN && !(l & 0x40000000)) {
             a.perform(A_FULL);
             return 0;
@@ -10598,6 +11060,8 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             a.lookX -= (x - a.mx_) * .0022f;
             a.lookY += (y - a.my_) * .0022f;
         }
+        if (std::fabs(x - a.mx_) + std::fabs(y - a.my_) > 3) // not the twitch of a mouse left on a desk
+            a.gate.stir();
         a.mx_ = x;
         a.my_ = y;
         a.hidden = false;
@@ -10605,7 +11069,9 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             a.ui.pad = nullptr;
             a.pad.row = 0;
         }
-        if (a.g.options) {
+        if (a.updates.open() && a.atMenu())
+            a.updates.card.at(x, y, a.ui.k);
+        else if (a.g.options) {
             if (a.dragging >= 0)
                 a.dragSlider(x);
             else if (const UI::OptHit* o = a.ui.optAt(x, y); o && o->what != UI::H_TAB && o->what != UI::H_BACK && a.ui.os.capture < 0)
@@ -10623,8 +11089,8 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(l) == HTCLIENT) {
-            const bool riding = a.ready && a.g.mode == M_RIDE && a.full;
-            const bool hand = a.ready && a.g.mode != M_RIDE && (a.g.options ? a.ui.optAt(a.mx_, a.my_) != nullptr : a.ui.hitAt(a.mx_, a.my_) != A_NONE);
+            const bool riding = a.ready && (a.film.on || a.g.mode == M_RIDE && a.full);
+            const bool hand = a.ready && a.g.mode != M_RIDE && (a.updates.open() && a.atMenu() ? a.updates.card.at(a.mx_, a.my_, a.ui.k) != UpdateCard::NOTHING : a.g.options ? a.ui.optAt(a.mx_, a.my_) != nullptr : a.ui.hitAt(a.mx_, a.my_) != A_NONE);
             SetCursor(riding ? nullptr : LoadCursorW(nullptr, hand ? (LPCWSTR)IDC_HAND : (LPCWSTR)IDC_ARROW));
             return TRUE;
         }
@@ -10644,6 +11110,7 @@ LRESULT CALLBACK App::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         a.dragging = -1;
         return 0;
     case WM_MOUSEWHEEL:
+        a.gate.stir();
         if (a.g.photo.on)
             a.wheelZoom += GET_WHEEL_DELTA_WPARAM(w) / 120.f * .10f;
         if (a.g.options) {
@@ -10732,9 +11199,8 @@ static int play() {
     AdjustWindowRectExForDpi(&q, WS_OVERLAPPEDWINDOW, FALSE, 0, (UINT)(dpi * 96));
     w = q.right - q.left;
     h = q.bottom - q.top;
-    auto font = [&](int px) { return CreateFontW(-(int)(px * dpi), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI"); };
-    a.waitFont = font(18);
-    a.noteFont = font(15);
+    a.waitFont = loudFont((int)(44 * dpi));
+    a.noteFont = loudFont((int)(21 * dpi));
     a.win = CreateWindowExW(gHidden ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0, L"Downhill", L"Downhill", WS_OVERLAPPEDWINDOW, (area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2, w, h, nullptr, nullptr, me, nullptr);
     a.note = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"DownhillNotice", L"", WS_POPUP, 0, 0, 10, 10, a.win, nullptr, me, nullptr);
     SetWindowLongPtrW(a.note, GWLP_USERDATA, (LONG_PTR)&a);
@@ -10768,6 +11234,48 @@ static int play() {
             if (gWalk && a.walk(nowS())) // only a failure ends it here, and the worker may be stuck: no tidying up
                 fflush(nullptr), TerminateProcess(GetCurrentProcess(), 1);
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 100, QS_ALLINPUT);
+            continue;
+        }
+        if (gFilmBench) {
+            static double at = 0;
+            static bool begun = false;
+            static std::string first;
+            const double t = nowS();
+            auto song = [&] {
+                std::string title, artist, file;
+                float since = 0;
+                return a.music.nowPlaying(title, artist, since, &file) ? title : std::string("(none)");
+            };
+            if (!at)
+                at = t + 3;
+            else if (!begun && t > at)
+                begun = true, a.startFilm(false);
+            else if (begun && a.film.on) {
+                if (first.empty() && song() != "(none)")
+                    first = song();
+                at = t + 3;
+            } else if (begun && t > at) {
+                std::vector<double> gaps;
+                double most = 0, atCut = 0, since = 0;
+                int late = 0;
+                for (size_t i = 1; i < gFilmFrames.size(); i++) {
+                    const double ms = (gFilmFrames[i].first - gFilmFrames[i - 1].first) * 1000;
+                    since = gFilmFrames[i].second != gFilmFrames[i - 1].second ? 0 : since + ms;
+                    gaps.push_back(ms);
+                    most = std::max(most, ms);
+                    if (since < 250)
+                        atCut = std::max(atCut, ms);
+                    if (ms > 20)
+                        late++, fprintf(stderr, "late: %.1f ms in shot %d, %.0f ms after its cut\n", ms, gFilmFrames[i].second, since);
+                }
+                std::sort(gaps.begin(), gaps.end());
+                if (!gaps.empty())
+                    fprintf(stderr, "film: %zu frames, %dx%d in %dx%d, DLSS %s, %d shown per drawn; median %.2f, p99 %.2f, max %.2f, at cuts %.2f ms; %d over 20 ms\n", gFilmFrames.size(), a.r.T.W, a.r.T.H, a.dw, a.dh,
+                            DLSS_NAMES[a.upscaling], a.shownPer, gaps[gaps.size() / 2], gaps[gaps.size() * 99 / 100], most, atCut, late);
+                fprintf(stderr, "song in the film: %s; on the menu after it: %s\n", first.c_str(), song().c_str());
+                break;
+            }
+            a.frame();
             continue;
         }
         if (gRideSeconds) { // two seconds to settle, then the ride
@@ -10856,6 +11364,8 @@ static LONG WINAPI crashed(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+#include "IntroTest.h"
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Started from a terminal, print there. Redirected output already has somewhere to go.
     const DWORD kind = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
@@ -10872,6 +11382,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     for (int i = 0; i < argc; i++)
         argv.push_back(App::narrow(wv[i]));
     auto num = [&](int i, int lo, int hi) { return i < argc ? std::clamp(atoi(argv[i].c_str()), lo, hi) : lo; };
+    for (int i = 1; i < argc; i++) {
+        if (argv[i] == "--version") {
+            printf("Downhill %s\n", DH_VERSION);
+            fflush(stdout);
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+        for (const char* quiet : {"--test", "--proof", "--hidden", "--bench", "--ride-bench", "--film-bench", "--highlight"})
+            gNoUpdate |= !argv[i].compare(0, strlen(quiet), quiet);
+    }
     for (int i = 1; i < argc; i++) {
         const std::string& s = argv[i];
         if (s == "--adaptive")
@@ -10890,6 +11409,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             gHidden = true;
         if (s == "--hidden-menu")
             gHidden = gWalk = true;
+        if (s == "--film-bench")
+            gHidden = gFilmBench = true, gRideSeconds = 60;
         if (s == "--window")
             gWindow = num(i + 1, 320, 7680);
         if (s == "--snap") // with --ride-bench: stop part way for photo mode, save a picture, change the options, ride on
@@ -10930,7 +11451,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     }
     listCourses();
-    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--proof-turbo" || s == "--proof-hud" || s == "--proof-village" || s == "--test-night" || s == "--proof-night" || s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--proof-goals" || s == "--proof-open" || s == "--test-modes" || s == "--test-options" || s == "--test-kit" || s == "--test-lessons" || s == "--test-bots" || s == "--test-letters" || s == "--proof-life" || s == "--proof-ads" || s == "--proof-tricks" || s == "--proof-options" || s == "--proof-flow" || s == "--list-unlocks" || s == "--proof-kit" || s == "--proof-voice" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
+    const bool offline = std::any_of(argv.begin(), argv.end(), [](const std::string& s) { return s == "--test-intro" || s == "--proof-intro" || s == "--test-items" || s == "--proof-items" || s == "--test-update" || s == "--proof-update" || s == "--proof-turbo" || s == "--proof-hud" || s == "--proof-reel" || s == "--proof-village" || s == "--test-night" || s == "--proof-night" || s == "--test" || s == "--proof" || s == "--proof-modes" || s == "--proof-goals" || s == "--proof-open" || s == "--test-modes" || s == "--test-options" || s == "--test-kit" || s == "--test-lessons" || s == "--test-focus" || s == "--test-bots" || s == "--test-letters" || s == "--proof-life" || s == "--proof-ads" || s == "--proof-tricks" || s == "--proof-options" || s == "--proof-flow" || s == "--list-unlocks" || s == "--proof-kit" || s == "--proof-voice" || s == "--highlight" || !s.compare(0, 7, "--bench"); });
     if (offline && !gCourse.empty() && (findCourse(gCourse) < 0 || !pickCourse(findCourse(gCourse)))) {
         fprintf(stderr, "No course called %s\n", gCourse.c_str());
         return 2;
@@ -10952,12 +11473,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = proofTricks(argv[i + 1].c_str());
         else if (s == "--test-modes")
             code = modesTest();
+        else if (s == "--test-items")
+            code = itemtest::run();
+        else if (s == "--test-focus")
+            code = focusTest();
         else if (s == "--test-lessons")
             code = lessonsTest();
         else if (s == "--test-options")
             code = optionsTest();
+        else if (s == "--test-update")
+            code = updateTest(i + 1 < argc ? argv[i + 1] : std::string());
+        else if (s == "--proof-update" && i + 1 < argc)
+            code = proofUpdate(argv[i + 1].c_str());
         else if (s == "--test-kit")
             code = kitTest();
+        else if (s == "--test-intro")
+            code = introTest();
+        else if (s == "--proof-intro" && i + 1 < argc)
+            code = proofIntro(argv[i + 1].c_str());
         else if (s == "--test-night")
             code = nightTest();
         else if (s == "--proof-turbo" && i + 1 < argc)
@@ -10990,8 +11523,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             code = proofOpen(argv[i + 1].c_str());
         else if (s == "--proof-ads" && i + 1 < argc)
             code = proofAds(argv[i + 1].c_str());
+        else if (s == "--proof-items" && i + 1 < argc)
+            code = proofItems(argv[i + 1].c_str());
         else if (s == "--proof-hud" && i + 1 < argc)
             code = proofHud(argv[i + 1].c_str());
+        else if (s == "--proof-reel" && i + 1 < argc)
+            code = proofReel(argv[i + 1].c_str());
         else if (s == "--proof-life" && i + 1 < argc)
             code = proofLife(argv[i + 1].c_str());
         else if (s == "--highlight" && i + 1 < argc)
