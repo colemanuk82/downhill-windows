@@ -9,3 +9,5 @@ The first release of Downhill for Windows.
 - From now on the game offers new versions itself
 
 **Install:** download `Downhill-Setup-1.0.0.exe` and run it. It is not signed, so Windows may show a SmartScreen notice: **More info**, then **Run anyway**. Needs 64-bit Windows 10 or 11 and Vulkan 1.3.
+
+**Teaser:** `Downhill-teaser.mp4` below, 48 seconds with sound. Music: "Skater Punk Rock" by NickPanek and music by David J. Barrios, both from Pixabay.

@@ -19,6 +19,11 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/colemanuk82/downhill-windows/releases/download/v1.0.0/Downhill-teaser.mp4"><img src="docs/teaser.jpg" width="800" alt="Watch the teaser: 48 seconds, with sound."></a><br>
+  <a href="https://github.com/colemanuk82/downhill-windows/releases/download/v1.0.0/Downhill-teaser.mp4">Watch the teaser</a> (48 seconds, 56 MB, with sound)
+</p>
+
+<p align="center">
   <img src="docs/gameplay.gif" width="800" alt="A rider in orange lands a double backflip, lights the nitro through a gate and flips again over the trees, with GLOW in big cartoon letters at the top.">
 </p>
 
