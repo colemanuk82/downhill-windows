@@ -20,7 +20,7 @@
 
 <p align="center">
   <a href="https://github.com/colemanuk82/downhill-windows/releases/download/v1.0.0/Downhill-teaser.mp4"><img src="docs/teaser.jpg" width="800" alt="Watch the teaser: 48 seconds, with sound."></a><br>
-  <a href="https://github.com/colemanuk82/downhill-windows/releases/download/v1.0.0/Downhill-teaser.mp4">Watch the teaser</a> (48 seconds, 56 MB, with sound)
+  <a href="https://github.com/colemanuk82/downhill-windows/releases/download/v1.0.0/Downhill-teaser.mp4">Watch the teaser</a> (48 seconds, 61 MB, with sound)
 </p>
 
 <p align="center">
